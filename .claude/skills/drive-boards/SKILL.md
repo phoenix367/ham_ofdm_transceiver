@@ -60,6 +60,13 @@ its output; foreground `sleep` is blocked in this harness, so waits go
   stranger splits its parts conservatively (window 8) because the
   record arrives too late to size it. A run that wants the ceilings
   measured needs the primer first.
+- **Both boards need a console attached for a whole run.** A radio
+  board with no host is IDLE: every receiver muted, nothing decoded or
+  acked (CLAUDE.md, RECEIVE STATE). A receiving board whose console
+  quits early stops hearing at once, and its peer's messages time out
+  and are dropped -- that looks exactly like a link failure. A SENDING
+  board whose console quits drops whatever it still had queued or
+  unacked: quit only after `status` shows nothing pending.
 - **B gets its own working directory.** `rx_<name>` and
   `rx_broadcast.bin` land in the console's cwd, and two runs in the
   same directory silently compare the wrong file.

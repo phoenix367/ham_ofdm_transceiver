@@ -69,6 +69,21 @@ architectural decisions they forced (re-anchoring the ZC scan, sizing
 the capture FIFO by the worst burst rather than the average) went the
 opposite way from the projection.
 
+\paragraph{The radio path's group delay, not its amplitude, placed the
+band.}  The article's 300--2400\,Hz looks comfortable through an FM
+radio: flat amplitude, 35--45\,dB of noise margin per subcarrier, and
+harmonics 45\,dB down.  Its group delay, however, spans 47\,ms
+against a 2.67\,ms cyclic prefix, because the sub-audio high-pass sits
+right under the band (Section~\ref{sec:fm_measure}).  That one
+property explained the radio stand's content-dependent failures that two
+correct, measured remedies --- the spreading interleaver and the
+rung-7 acknowledgement cap --- had worked around without naming.
+Moving the band four bins up removed the cause.  Rung-11 frames that
+failed on every retry went through first time, and speech over the
+radios went from a quarter lost to nothing lost.  An OFDM waveform's
+placement is a property of the channel it is deployed on, and the
+measurement that sets it has to include the delay.
+
 \subsection{Limitations}
 
 The sensitivities are measured on a simulation.  The channel model is
@@ -95,6 +110,14 @@ corpus away from training, the Russian results are one sentence and
 one narration, and the enrolment exchange is designed but not yet on
 the air.  The USB product ID is pid.codes' shared test identifier, and
 Windows has no binding.
+
+The system band (656--2719\,Hz) is chosen for the stand's FM radios.
+An SSB channel's 300--2700\,Hz filter would clip its top carriers, and
+nothing negotiates a band, because the preamble must be known before
+anything can be decoded.  The SDR path therefore needs a band choice of
+its own, and both ends of a link must run the same build.  Whether the
+rung-7 acknowledgement cap is still needed on the moved band has not
+been re-measured.
 
 \subsection{Future Work}
 

@@ -36,7 +36,14 @@ RESULT_NAMES = ber_vs_snr.png per_vs_snr.png per_stf_vs_newman.png \
                broadcast_fading.png
 RESULT_IMGS = $(addprefix images/,$(RESULT_NAMES))
 
-ALL_DIAGRAMS = $(MERMAID_IMGS) $(RESULT_IMGS)
+# Radio-stand plots (Section "FM Radios in the Path"), from the captures
+# in ../results/radio_captures (tools/baofeng/band_response.py,
+# carrier_snr.py, tap_spectrogram.py)
+CAPS_DIR = $(RESULTS_DIR)/radio_captures
+RADIO_IMGS = images/radio_path_response.png images/carrier_snr_article_band.png \
+             images/carrier_snr_system_band.png images/r11_frames_spectrogram.png
+
+ALL_DIAGRAMS = $(MERMAID_IMGS) $(RESULT_IMGS) $(RADIO_IMGS)
 
 # Build the PDF (default target — must come before pattern rules)
 all: $(ALL_DIAGRAMS) $(PDF_OUT)
@@ -45,6 +52,15 @@ images/%.png: images/%.mmd $(PUPPETEER_CFG)
 	mmdc -i $< -o $@ -s 3 -b white --puppeteerConfigFile $(PUPPETEER_CFG)
 
 $(RESULT_IMGS): images/%.png: $(RESULTS_DIR)/%.png
+	cp $< $@
+
+images/radio_path_response.png: $(CAPS_DIR)/2026-11-28_chirp_g6_A-to-B.png
+	cp $< $@
+images/carrier_snr_article_band.png: $(CAPS_DIR)/2026-11-28_r11_carrier_snr.png
+	cp $< $@
+images/carrier_snr_system_band.png: $(CAPS_DIR)/2026-11-28_band7_r11_carrier_snr.png
+	cp $< $@
+images/r11_frames_spectrogram.png: $(CAPS_DIR)/2026-11-28_r11_A-to-B_frames.png
 	cp $< $@
 
 $(BUILD_DIR):

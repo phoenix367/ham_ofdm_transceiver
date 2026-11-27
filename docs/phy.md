@@ -6,8 +6,9 @@
 |---|---|
 | Sample rate | 12 kHz (audio into an SSB transceiver, AGC off) |
 | FFT | 128 bins → 93.75 Hz spacing |
-| Band | 300–2400 Hz → bins 3..25, 23 subcarriers |
-| Pilots | 7, Zadoff-Chu root 3, bins 3 6 10 14 17 21 25 |
+| Band | **system**: bins 7..29 = 656–2719 Hz, 23 subcarriers (`modes.SYSTEM_BAND_BINS`, every link mode, the C port and the boards); **article** (`FullOFDMModem()`, `Transceiver()`): 300–2400 Hz → bins 3..25 |
+| Pilots | 7, Zadoff-Chu root 3, at the band's local positions 0 3 7 11 14 18 22 (system bins 7 10 14 18 21 25 29; article bins 3 6 10 14 17 21 25) |
+| TX clip-and-filter low-pass | the band's top bin + 7 bins: 3375 Hz system, 3000 Hz article (`OFDMModem.tx_lpf_hz`) |
 | Data carriers | 16 |
 | Cyclic prefix | 32 samples (25%) |
 | Symbol tiling | 4× / 16× / 64× by link mode (+6 dB per 4×, coherent) |
@@ -17,16 +18,46 @@
 
 ```mermaid
 flowchart LR
-    A["Newman tone comb A<br/>bins 8,12,16,20<br/>2T × 128 smp"] -->
-    B["Newman tone comb B<br/>bins 10,14,18,22<br/>T × 128 smp"] -->
+    A["Newman tone comb A<br/>bins 12,16,20,24<br/>(article 8,12,16,20)<br/>2T × 128 smp"] -->
+    B["Newman tone comb B<br/>bins 14,18,22,26<br/>(article 10,14,18,22)<br/>T × 128 smp"] -->
     C["CP + Zadoff-Chu × L<br/>root 17/19/21 by mode<br/>32 + L × 128 smp"] -->
     H["header<br/>6 symbols, always<br/>BPSK + conv 1/3"] -->
     D["data block<br/>N symbols<br/>mod/FEC from header"]
 ```
 
+**Why the system band is not the article's.** The article's 300–2400 Hz
+fits an SSB channel. Through the stand's FM radios it sits on their
+sub-audio high-pass. The end-to-end path, measured with the board's test
+chirp (`tools/baofeng/band_response.py`;
+`results/radio_captures/2026-11-28_chirp_*`, both directions, two levels),
+is flat to ±1 dB from 0.4 to 1.5 kHz and cut at ~300 Hz and ~3.15 kHz.
+What decides the placement is its GROUP DELAY:
+
+| Band (bins) | Hz | group-delay spread | worst carrier SNR (A→B / B→A) |
+|---|---|---|---|
+| 3..25 (article) | 281–2344 | 47 ms | 26 / 21 dB |
+| 5..27 | 469–2531 | 2.9 ms | 45 / 34 dB |
+| **7..29 (system)** | **656–2719** | **1.1 ms** | **44 / 36 dB** |
+| 11..33 | 1031–3094 | 4.3 ms | 39 / 38 dB |
+
+A spread past the 2.67 ms cyclic prefix is inter-symbol interference: on
+the article's band, rung-11 frames failed the same message on every retry
+in both directions (per-symbol errors repeating exactly with the content,
+`results/radio_captures/2026-11-28_r11_NOTES.txt`). The shift is exactly
+four bins so the Newman combs stay on their 4-bin grid (tone field A is
+a 32-sample block), and the preamble moves with the band unchanged.
+
+Measured after the move, on the same stand and the same runs: rung-11
+messages went through on the first transmission each way (4 for 4,
+against 7 for 4 with the same message failing every retry); every
+carrier read 24–29 dB (6–21 dB before); webvoice speech, 40 s each way
+at rung 12, lost nothing (68/68 frames each way, against 14–45 % of the
+bytes before).
+
 Header (25 bits): `ver(2) | typ(3) | mod(2) | spd(2) | len(8) | CRC-8`.
-`ver=2` marks an LDPC-coded data block; `len` is the data-packet bit count
-(≤255). Preamble tone and ZC bins carry gain (×√5.75 and ×2) so the whole
+`ver=2` marks an LDPC-coded data block, `ver=3` a convolutional block
+behind the **spreading interleaver** (below); `len` is the data-packet bit
+count (≤255). Receivers refuse any other `ver`. Preamble tone and ZC bins carry gain (×√5.75 and ×2) so the whole
 frame has uniform per-sample power — detection sensitivity depends on it.
 
 The header CRC-8 is seeded with `0xFF ^ net_key` (`packets.Header`,
@@ -213,6 +244,70 @@ loss and the reason the EOS event reports what arrived. The host twin
 of the same build-and-walk path is `make bcrepro` (part of
 `make robust`).
 
+## Interleaver: transpose (ver 1) and spreading (ver 3)
+
+The article's interleaver writes the padded coded block into a grid of
+16 columns (one per data carrier) and R rows, R = symbols × bits per
+carrier, and reads it out by column. That spreads consecutive coded bits
+across carriers, but a **dead subcarrier** lands on a pattern that
+depends on R mod 64 (16-QAM; R mod 16 for BPSK):
+
+| R mod 64 | two dead carriers, after deinterleaving |
+|---|---|
+| 0 | a contiguous 128-coded-bit hole every 1024 bits |
+| 32 | a 128-bit window, every second bit lost |
+| other | isolated losses, at most 25 % in any 64-bit window |
+
+So decode success depended on frame LENGTH, all-or-nothing and
+independent of SNR. Measured on the two-Baofeng stand, where each radio's
+sub-audio high-pass kills 281–469 Hz:
+- QAM16 R1/2 failed at 57 and 120 B, R2/3 at 77, 120 and 203 B, R3/4 at
+  40 B.
+- On a clean channel with just carriers 4–5 erased, the same table appears.
+- Over the real radios (HackRF → board), 57 B gave R1/2 0/5 and R2/3 5/5;
+  77 B the reverse.
+
+Any notch does this, including the receiver's own CW-carrier excision.
+
+**Spreading interleaver** (`interleaver.py` `spread_interleave`, C
+`bits.c` `spread_interleave_u8`): coded bit i goes to position
+(617 · i) mod n.
+- A dead carrier's positions form a lattice, and so do their preimages:
+  its losses arrive evenly spaced for every block size.
+- Over 1–3 adjacent dead carriers, 1–280 symbols and BPSK/QPSK/16-QAM, the
+  worst 64-bit window equals the average loss, and no lost run exceeds
+  1 bit.
+- 617 is prime, so the map is a permutation for every block shorter than
+  617 symbols. 617 ≡ 41 (mod 64), which keeps consecutive coded bits at
+  least 4 carriers apart at every modulation.
+- In C it is one add and compare per bit, with no tables.
+
+| measured | transpose | spreading |
+|---|---|---|
+| FEC level, 2–3 dead carriers anywhere, 31 lengths × 3 rates | 12–19 % of cases fail | none |
+| FEC level, per-carrier Rayleigh fading (PER at a fixed SNR, n = 600) | 19–34 % | 8–21 % |
+| FEC level, one unmarked garbage symbol (n = 800) | 22–70 % | 19–68 % |
+| C streaming RX, cheby1-10 @315 Hz high-pass, 25 dB: R1/2, R2/3 at 40–255 B | 5 of 12 lengths fail | all decode |
+| same, R3/4 | 40, 203, 255 B fail | 203 B 3/5, 255 B 0/5 |
+| article channel (float, paired), QPSK R1/2 at −4 dB, 4000 + 2000 trials | 5.10 % / 4.35 % | 5.75 % / 5.95 % |
+| article channel, the other 6 points (n = 400) | — | equal or better |
+
+The rest of R3/4 is a capacity limit, not structure: the high-pass also
+damages carriers 7–8, and R3/4 has the least redundancy.
+
+The QPSK point costs at most ~0.1 dB on the synthetic channel. A fresh
+4000-trial replication was not significant (McNemar p 0.16); pooled with
+the first run, p ≈ 0.01. 491 has less of that cost but gives back much of
+the dead-carrier and fading gain. Reproduce with
+`experiments/interleaver_ab.py`.
+
+ver 3 is **opt-in**:
+- the float and fixed models build it with `fec="cc2"`, C with
+  `TX_FEC_CC2`;
+- the station sends it only to a peer that declared `CAP_IL2`, never in a
+  CAPS frame or a broadcast;
+- the article reproduction and its checks still see only the transpose.
+
 ## Transmit chain
 
 ```mermaid
@@ -220,7 +315,7 @@ flowchart TD
     P["packet bits + CRC"] --> F{"FEC"}
     F -->|"conv K=7, R 1/3<br/>punctured 1/2 · 2/3 · 3/4"| I
     F -->|"LDPC IRA 768/256<br/>shortened (ver=2)"| I
-    I["pad to whole symbols →<br/>interleave over 16 carriers"] --> S["scramble<br/>15-bit LFSR, seed 0x5A"]
+    I["pad to whole symbols →<br/>interleave: 16-column transpose (ver 1)<br/>or spreading, 617·i mod n (ver 3)"] --> S["scramble<br/>15-bit LFSR, seed 0x5A"]
     S --> M["map: BPSK / QPSK /<br/>16-QAM Gray"]
     M --> O["OFDM symbol:<br/>data + ZC pilots +<br/>Hermitian mirror → IFFT"]
     O --> T["tile × sym_tile → add CP"]
@@ -269,6 +364,51 @@ flowchart TD
 - **The `STFOFDMModem` variant** places tones every 8 bins (period-16 comb),
   replacing the FFT-peak residual estimator with 802.11-style
   delay-and-correlate (lag-16 → lag-128), equal performance over ±300 Hz.
+- **Coloured-noise mode** (C streaming receiver only, `rx_stream.c`
+  `RXS_WHITEN`; the boards' detector). The tone contrast is right for
+  white noise and wrong for coloured noise. An FM radio with its squelch
+  open delivers hiss about 30 dB stronger at 300–1000 Hz than at
+  3–5 kHz, so the frequency search finds "contrast" with no tone
+  present: on the radio stand's own hiss about one NORMAL tone commit a
+  second.
+  - **When it engages.** Each receiver learns a log-domain noise shape
+    from noise-only search blocks and measures its tilt (median of the
+    lowest third of the comb's reach minus median of the highest). Above
+    1 octave the mode engages; below 0.6 it releases. FM hiss reads about
+    4.4 octaves.
+  - **What it changes.** The bins are whitened by the learned shape, and
+    the reference band shrinks to the bins the comb can reach (230–2580 Hz
+    at NORMAL), scaled to keep the white-noise baseline.
+  - **On white input** it never engages and is the shipped detector, bit
+    for bit. It is conditional because each change alone costs sensitivity
+    in white noise: about 1 dB at the EXTREME knee.
+  - **Results.** In noise coloured to the stand's hiss, the shipped
+    receiver decoded 0 of 200 frames at any SNR tried. The new one
+    decodes 196/200 at NORMAL −4 dB and 191/200 at EXTREME −9 dB.
+  - **Regression:** `test_stream` "coloured noise". Full measurements are
+    in the `RXS_WHITEN` comment.
+- **Receive gate** (C streaming receiver, `rxs_set_gate`/`rxs_carrier`;
+  on in the radio firmware, `config rx_gate`, off in the library). An
+  idle receiver starts nothing: a tone peak may begin a frame only if
+  carrier sense saw a carrier when its tone field began and still does.
+  The detector keeps running while idle (noise learning, notches and
+  history stay current), and a frame loses nothing, because its commit
+  comes at the end of the tone field, long after the carrier rose.
+  - **Why.** On an open-squelch radio the receivers still committed on
+    hiss every ~3 s with the coloured-noise mode, each one a stretch of
+    deafness, and at EXTREME a data block of tens of seconds.
+  - **Time-aligned flag.** The receiver can run seconds behind the air,
+    so the firmware's converter tick stamps a carrier bit per 256
+    captured samples and the receive loop pushes each chunk with its
+    bit.
+  - **Fail-safe.** A preamble 512x over the threshold starts a frame
+    without the flag. On the stand's recordings, commits on noise scored
+    at most 105x and every decoded frame 944x or more, so carrier sense
+    misjudging an input cannot make the board deaf.
+  - **Result** (`interf_rx -g` over six stand recordings): the same
+    frames decode with the gate on as off; every EXTREME false start on
+    idle input is refused.
+  - **Regression:** `test_stream` "receive gate".
 
 ### Interference handling
 

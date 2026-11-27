@@ -347,8 +347,14 @@ deadline that has just expired computes to exactly zero.
 ### 7.3 Host liveness
 
 The device counts a host as attached while a command has arrived
-within 3000 ms (OMHP §3.6); this drives only the LED. A host MAY keep
-it lit with `CMD_PING` at any period under 3 s.
+within 3000 ms (OMHP §3.6); this drives the LED. On the radio firmware
+a second, longer window decides whether the board receives and
+transmits at all (OMHP §3.7): a command within 10 000 ms, and no
+`CMD_DISCONNECT` since. When that ends the board goes IDLE and drops
+its queued and in-flight traffic. A host that wants anything received
+or delivered MUST therefore keep sending commands -- the reference
+hosts send `CMD_PING` once a second -- for as long as it wants that, and
+MUST NOT close before its messages are delivered.
 
 ## 8. Transport-level faults
 
@@ -416,6 +422,7 @@ there and mirrored in `host/ofdm_modem.py` (`VID`, `PID`, `EP_OUT`,
 | serial-string retry | 10 × 300 ms | host |
 | poll read timeout | 50 ms, ≥ 1 ms | host |
 | host-attached window | 3000 ms | device |
+| receive-state window (radio firmware; its end resets transfers) | 10000 ms | device |
 
 ## 12. Security considerations
 

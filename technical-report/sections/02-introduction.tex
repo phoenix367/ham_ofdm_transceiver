@@ -189,6 +189,14 @@ command/event model (Section~\ref{sec:cport_docs}).
           boards: first audio 3.6\,s after the talker starts, decoded
           as it arrives, 24 of 24 transmissions lossless once a
           receiver commit defect the mode alone could expose was fixed.
+    \item \textbf{FM radios in the path} --- two Baofengs at open
+          squelch: carrier sense rebuilt as a noise squelch, a receive
+          gate that keeps an idle receiver off the hiss, a board that
+          receives only for a host and resets when it leaves, and an
+          end-to-end measurement of the radio path whose group delay
+          (47\,ms across the article's band against a 2.67\,ms cyclic
+          prefix) moved the system band to 656--2719\,Hz --- after which
+          speech over the radios lost nothing.
 \end{itemize}
 
 
@@ -217,8 +225,11 @@ sound-card HF modes such as VARA~HF.
                         pilots), BPSK / QPSK / 16-QAM \\
     FEC               & convolutional $K{=}7$ rate 1/3 punctured to
                         1/2, 2/3, 3/4 (soft Viterbi); optional IRA LDPC \\
-    Bandwidth         & $\approx$2.1\,kHz occupied (bins 3--25 at
-                        93.75\,Hz spacing) \\
+    Bandwidth         & $\approx$2.1\,kHz occupied, 93.75\,Hz
+                        spacing: bins 3--25 (281--2344\,Hz) in the
+                        article's placement, bins 7--29 (656--2719\,Hz)
+                        in the system's, chosen for FM radios
+                        (Section~\ref{sec:fm_band}) \\
     Symbol rate       & 22.1 / 5.8 / 1.46\,symbols/s
                         (NORMAL / ROBUST / EXTREME tiling) \\
     ACF               & 10.7\,ms (intra-symbol tile);
@@ -274,7 +285,8 @@ Section~\ref{sec:fixed} is the fixed-point RTL reference model;
 Section~\ref{sec:cport} the C implementation as engineering ---
 bit-exactness, the streaming receiver, memory and processor budgets,
 hardening; Section~\ref{sec:radio} the radio firmware and the
-two-board stand; Section~\ref{sec:host} the USB interface and the host
+two-board stand; Section~\ref{sec:fmradio} FM radios in the path and
+the band move they forced; Section~\ref{sec:host} the USB interface and the host
 tools; Section~\ref{sec:cport_sdr} the SDR path; and
 Section~\ref{sec:cport_voice} voice at 250\,bit/s, evaluated and then
 on the air.

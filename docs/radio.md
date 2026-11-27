@@ -9,9 +9,13 @@ The board-to-board wire stays connected throughout; the radio uses its
 own pins.
 
 Everything here was measured on 2026-11-15/17 unless dated otherwise.
-The settings are described for operators in [console.md](console.md)
-and specified in [modem-protocol.md](modem-protocol.md) (CONFIG keys
-15–20).
+Since 2026-11-27 there is a second stand: **each board keys its own
+Baofeng** through the same pins, both radios at squelch 0 (open), and
+the two boards talk only over the air -- see "The two-radio stand"
+below. The settings are described for operators in
+[console.md](console.md) and specified in
+[modem-protocol.md](modem-protocol.md) (CONFIG keys 15–25);
+`demoapp/radio.conf` holds the stand's values (`ofdm_console --config`).
 
 ```mermaid
 flowchart LR
@@ -83,7 +87,10 @@ it there.
 | `rx_input` (17) | 0 = PA6 | 1 = PA0 | the receiver's input; switched between two conversions |
 | `mic_boost` (18) | 0 = mic | 0 | 1 releases PA3: line level |
 | `mic_gain` (19) | 0 dB | **−6 dB** (Wide channel) | digital gain on PA5 only, −40..0 dB |
-| `chirp` (20) | — | — | action: one 280–2700 Hz test sweep of N ms |
+| `chirp` (20) | — | — | action: one linear test sweep of N ms, `chirp_lo` → `chirp_hi` |
+| `rx_gate` (22) | 1 | 1; 0 on an SSB radio | the receive gate: a frame starts only where carrier sense saw a carrier ([phy.md](phy.md)) |
+| `bc_hold` (23) | 1 | 1 | broadcast PTT hold: a stream keeps the carrier up between its groups |
+| `chirp_lo`, `chirp_hi` (24, 25) | 280, 2700 Hz | 100, 4500 to find the path's edges | the test chirp's range |
 
 None of them persist across a reset: a reflash returns the board to
 PA6, mic_gain 0 and no lead.
@@ -99,6 +106,10 @@ PA6, mic_gain 0 and no lead.
 | `mic_sweep.py` | the frame-level `mic_gain` sweep below, end to end |
 | `chirp_measure.py` | the chirp linearity measurement below: records, or `--analyze` a recording |
 | `frontend_sim.py`, `kicad/` | the receive RC front end: simulation and schematic (the PDF predates PA0 and still says PA6) |
+| `band_response.py` | the END-TO-END path from a widened test chirp recorded by the far board: amplitude, group delay, harmonics, noise under the carrier, and every 23-subcarrier placement ranked |
+| `tap_spectrogram.py` | spectrograms of an audio-tap recording: full length per board, every received transmission zoomed, average spectrum in and out of transmissions |
+| `carrier_snr.py` | per-subcarrier SNR of each recorded frame, from the float demodulator's own estimate |
+| `../../host/audio_tap.py` | records what each board hears over USB (`--send` for traffic, `--at NAME:S:KEY=VAL` for a timed config such as a chirp) |
 
 ## Measurements
 
@@ -207,6 +218,36 @@ to −18 dB: below the limiter what limits it is additive — and that
 floor turned out to be mostly the HackRF's (next section), so these
 SNDR figures are lower bounds for the radio path.
 
+### End to end: board → Baofeng → Baofeng → board (2026-11-28)
+
+The two-radio stand, measured as the modem sees it: the board's test
+chirp widened to 100–4500 Hz (`config chirp_lo 100`, `chirp_hi 4500`,
+`chirp 8000`, a 1.5 s PTT lead whose unmodulated carrier is the noise
+reference), recorded by the other board's audio tap and deconvolved
+(`tools/baofeng/band_response.py`). Both directions, at `mic_gain` −6
+and −12 dB; plots and curves in
+`results/radio_captures/2026-11-28_chirp_g{6,12}_{A-to-B,B-to-A}.*`.
+
+- **Amplitude** (re 1 kHz, A→B at −6 dB): −30 dB at 250 Hz, flat within
+  ±1 dB from 0.4 to 1.5 kHz, −4 dB at 2.4 kHz, −6 dB at 3 kHz, then the
+  receiver's low-pass: −40 dB by 3.25 kHz. The pre-emphasis and
+  de-emphasis do not quite cancel (the top end sags ~6 dB).
+- **Group delay** (re a line over 0.8–2 kHz): +2 ms at 500 Hz and >5 ms
+  under 350 Hz (the sub-audio high-pass); +1 ms at 2.75 kHz, +2 ms at
+  3.0 kHz, +4 ms at 3.1 kHz (the low-pass).
+- **Harmonics**: H2 −45 to −50, H3 −49 to −60 dBc at both levels: the
+  limiter is not in play at a frame's RMS and `mic_gain` −6.
+- **Noise under the carrier**: a flat OFDM frame at a frame's RMS would
+  see 35–45 dB per carrier inside 0.5–3 kHz -- far above the 14–21 dB
+  the receiver measured inside real frames on the article's band. The
+  difference was self-interference, not noise.
+
+The modem's 23 subcarriers slid over the measured curves, the article's
+placement (bins 3..25, 281–2344 Hz) spans 47 ms of group delay against a
+2.67 ms cyclic prefix; bins 7..29 (656–2719 Hz) span 1.1 ms with every
+carrier at 35 dB or more. The system band moved there (docs/phy.md,
+"Why the system band is not the article's").
+
 ### The noise floor, and the HackRF's 244 Hz comb
 
 Keyed and silent (each sweep's PTT lead), the in-band floor as first
@@ -274,6 +315,59 @@ The EXTREME preamble, for reading such recordings: 3.41 s of a comb at
 750/1125/1500/1875 Hz, then 1.71 s of the comb two carriers up
 (937.5–2062.5 Hz), then the 8224-sample ZC symbol.
 
+## The two-radio stand (2026-11-27/28)
+
+Both boards on Baofengs, squelch open: the radios pass their receiver's
+hiss whenever nothing is on the air. Recordings, plots and notes are in
+`results/radio_captures/2026-11-27_*` and `2026-11-28_*`.
+
+**Open squelch.** Idle hiss is loud (rms ~13400 on A, ~7500 on B) and a
+received frame sits ~9 dB *under* it, because a carrier quiets the hiss.
+That inverted the energy carrier sense (0 of 6 messages, both boards
+holding their transmitters) and made the tone detector fire on the hiss
+about once a second. Three fixes, all on by default and described in
+[phy.md](phy.md) and [link.md](link.md): the receivers' coloured-noise
+mode, an FM noise squelch in carrier sense (busy when the hiss above
+3.6 kHz quiets 5 dB; the quieting measured 25 dB one morning and 8 dB
+that evening), and the receive gate.
+
+**The board listens only for a host.** With no program attached a
+board is IDLE: receivers muted, nothing decoded, acknowledged or
+transmitted; quitting a console also drops what it had queued
+([modem-protocol.md](modem-protocol.md) §3.7). Keep a console attached
+for as long as anything should be received or delivered.
+
+**Rung 11 failed by content, and the band moved.** On the article's
+band (281–2344 Hz) QAM16 frames failed their data CRC repeatably: the
+same message failed every retry, in both directions, at 16–20 dB per
+carrier. Per-symbol SNR repeated exactly with the content, so the error
+was self-interference, not noise. The end-to-end measurement below
+traced it to group delay: 47 ms across the band against a 2.67 ms
+cyclic prefix. The system band moved to 656–2719 Hz (1.1 ms). Same runs
+before and after:
+
+| | article band | system band |
+|---|---|---|
+| rung 11, 4 messages each way | 7 transmissions per direction | 4 per direction, every frame first try |
+| per-carrier SNR | 6–21 dB (lowest carrier 6–11) | 24–29 dB, every carrier |
+| warm-up after a reflash | 434 s, no handshake | 70 s, handshake both ways |
+
+**Voice** (webvoice, 40 s of speech each way, `host/board_bench.py
+--scenarios speech`; bytes lost A→B / B→A):
+
+| run | rung | lost |
+|---|---|---|
+| article band | 11 | 25.7 / 25.4 % |
+| article band, rung ceiling 10 | 10 | 72 / 69 % |
+| article band, rung ceiling 7 | 7 | failed: 2.3 s of air per ~1 s of speech |
+| article band, PTT held for the stream (`bc_hold 1`) | 11 | 22.9 / 44.6 % |
+| article band, a group per keying (`bc_hold 0`), same session | 11 | 28.9 / 13.9 % |
+| **system band** | 12 | **0.0 / 0.0 %**, 68/68 frames each way |
+
+Holding PTT for the stream engaged (one key-up for 30 of 31 groups) but
+bought nothing measurable: the loss was data-CRC failures inside frames
+whose headers decoded, not keying.
+
 ## Recommendations and open items
 
 - **`mic_gain −6`** on this Wide channel: frame peaks 3.1 kHz, ~3 dB
@@ -290,3 +384,11 @@ The EXTREME preamble, for reading such recordings: 3.41 s of a comb at
   rails at 16.2 dB; a message asking for a NORMAL reply would read the
   real frame SNR.
 - The receive front end's schematic PDF still shows PA6.
+- **The system band is chosen for these FM radios.** An SSB channel's
+  300–2700 Hz filter would clip its top carriers (2719 Hz); the SDR path
+  would need a band of its own.
+- **`rx_gate 0`** on an SSB radio, or for an FM carrier too weak to
+  quiet the hiss 5 dB; the gate's strong-preamble pass keeps it from
+  going deaf, but only for preambles 512x over the threshold.
+- **Keep consoles attached** through a transfer: a board with no host
+  is IDLE, and a quit drops what it had queued.

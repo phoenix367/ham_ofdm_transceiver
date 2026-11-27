@@ -8,9 +8,9 @@ self-verifying (PASS/FAIL exit codes where applicable).
 ```mermaid
 flowchart TD
     CH["change in…"] --> Q{"which layer?"}
-    Q -->|"ofdm_phy core<br/>(any file)"| VA["verify_article.py<br/>44 bit-exact article checks"] --> SM["smoke_e2e.py<br/>10 e2e cases incl. modes,<br/>STF, auto-mode"]
+    Q -->|"ofdm_phy core<br/>(any file)"| VA["verify_article.py<br/>44 bit-exact article checks"] --> SM["smoke_e2e.py<br/>15 e2e cases incl. modes,<br/>STF, auto-mode"]
     Q -->|"link/station"| SX["simplex_session.py<br/>two stations, one frequency,<br/>QoS both ways, mid-fade"]
-    Q -->|"fixed/"| FP["fixed_point.py<br/>23 checks: primitives, parity,<br/>LDPC+QAM16 TX+RX/HARQ/calibration"]
+    Q -->|"fixed/"| FP["fixed_point.py<br/>31 checks: primitives, parity,<br/>LDPC+QAM16 TX+RX/HARQ/calibration"]
     Q -->|"rf.py"| RC["rf_channel.py<br/>SSB transparency, LO-derived<br/>CFO, fading chain"]
     Q -->|"AFC"| AN["afc_netting.py<br/>netting + budget/anchor guards"]
 ```
@@ -20,7 +20,7 @@ flowchart TD
 | Script | Purpose | Typical runtime |
 |---|---|---|
 | `verify_article.py` | 44 bit-exact checks against the article's worked examples | seconds |
-| `smoke_e2e.py` | 10 end-to-end TX→channel→RX cases | ~1 min |
+| `smoke_e2e.py` | 15 end-to-end TX→channel→RX cases | ~1 min |
 | `shannon_limit.py` | article Tables 1–2 (capacity, efficiency) | seconds |
 | `ber_per_simulation.py [--modem stf] [--trials N]` | article Fig. 23/24: 8 mod/rate configs × 12 SNRs, multiprocess | ~2 min |
 | `adaptive_modes.py` | PER waterfalls for NORMAL/ROBUST/EXTREME | ~3 min |
@@ -29,7 +29,7 @@ flowchart TD
 | `compare_stf_newman.py` | overlay + 2σ statistical comparison of the two sweeps | seconds |
 | `llr_calibration.py` | LLR reliability measurement, temperature fit, LDPC A/B | ~3 min |
 | `ldpc` (inside `llr_calibration.py` / ad-hoc) | AWGN BLER conv vs LDPC | — |
-| `fixed_point.py [--trials N]` | fixed-point validation (23 checks) | ~2 min |
+| `fixed_point.py [--trials N]` | fixed-point validation (31 checks) | ~5 min |
 | `fixed_qam16_sweep.py [--trials N]` | QAM16 rung sensitivities, fixed vs float RX A/B | ~2 min |
 | `coarse_search_ab.py [--trials N]` | gated two-stage freq search vs full grid: PER waterfalls, float+fixed, parity-asserted | ~20 min |
 | `stream_mode.py [--trials N] [--blocks N] [--resync N]` | streamed bursts vs per-frame preambles: delivery + goodput, fitted dB cost | ~5 min |
@@ -41,6 +41,8 @@ flowchart TD
 | `viterbi_recal.py` · `ldpc_recal.py` · `llr_shape.py` · `fec_comparison.py` · `extreme_recal.py` · `qam16_recal.py` (all `[--trials N]`) | reproduction entry points for the report's calibration figures; 300 trials/point reference, JSON beside each PNG, non-default trial counts get suffixed filenames | ~5–20 min each |
 | `rf_channel.py` | RF layer validation (6 checks) | ~1 min |
 | `afc_netting.py` | AFC convergence + trim-budget/anchor scenarios | ~3 min |
+| `interleaver_ab.py [--trials N] [--workers W]` | spreading interleaver (header ver 3) vs the article's transpose, paired per trial, on the article channel and a dead-carrier arm (an FM radio's sub-audio high-pass) | ~1 min at 400 |
+| `retry_limit.py` | the Python station's retransmission limit, hold-off, sequence jump and ack rung cap over a pass-through PHY (twin of the C `test_link.c` cases) | ~1 s |
 | `link_adaptation.py` | controller-level two-station sim over a fading timeline | ~2 min |
 | `simplex_session.py` | whole-system simplex test, bit-exact delivery assert | ~5 min |
 | `demo_wav.py [--snr X] [--phy fixed]` | records the system demo WAV over the RF chain + blind transcript + timeline plot; `--phy fixed` runs stations and monitor on the full fixed-point pipeline | ~3–8 min |

@@ -221,11 +221,14 @@ none.
 ### 3.6 Host liveness
 
 The device considers a host **attached** if any command frame has
-arrived within `HOST_ALIVE_MS` = 3000 ms. Attachment drives only
-indication (the LED's "host attached" state); it gates no protocol
-behaviour. A host that wants the indication MAY send `CMD_PING` at any
-period under 3 s; the reference hosts use 1 s. Merely holding the USB
-handle open does not count: closing a program unmounts nothing.
+arrived within `HOST_ALIVE_MS` = 3000 ms. That drives the LED's "host
+attached" state. On the radio firmware attachment also makes the board
+**receive and transmit at all** (§3.7), over a longer window, and its
+end resets the board's transfers. A host MUST therefore send a command
+at least every 10 s for as long as it wants anything received or sent, and one that wants
+the indication as well at any period under 3 s; the reference hosts
+send `CMD_PING` once a second. Merely holding the USB handle open does
+not count: closing a program unmounts nothing.
 
 A host that exits normally SHOULD send `CMD_DISCONNECT` (§6.7) last:
 the device takes the indication down at once instead of after the
@@ -234,6 +237,42 @@ reference hosts send it on `quit`, on end of input and on Ctrl-C, and
 the Python driver sends it from `OfdmModem.close()` unless its last
 write already timed out (a device that is not reading would only make
 the goodbye wait out another timeout).
+
+### 3.7 Receive state (radio firmware)
+
+The radio board is **IDLE** unless a host is attached: every receiver
+is muted and the transmitter is held, so nothing is decoded, nothing is
+acknowledged and nothing is keyed. Input noise cannot start a frame,
+and a peer's message goes unanswered rather than acknowledged into a USB
+queue that nobody reads; the peer's sender times out and reports the
+drop (`max_tries`, key 21).
+
+The board is **RECEIVING** while a host is attached: a command arrived
+within `RX_HOST_GONE_MS` = 10000 ms and no `CMD_DISCONNECT` followed
+it. The window is longer than `HOST_ALIVE_MS` because the device blocks
+up to ~2.3 s in one receive commit (§3.5) and the pings queued behind
+it then arrive together. Receiving starts on the host's first command.
+
+Leaving RECEIVING -- the goodbye, or the window lapsing -- **resets the
+transfer state**: every queued and in-flight message is dropped (counted
+in the status frame's `dropped`), every reply owed to the peer
+(acknowledgment, burst bitmap, capability record, broadcast stats) is
+abandoned, and a broadcast stops keying. A frame on the air is cut
+short (the transmitter drops within ~0.2 s, after any PTT lead), and
+the peer fails it on its CRC. A host that wants its messages delivered must therefore
+stay attached until they are (`queues empty`, nothing pending). A
+broadcast cut short this way is closed on the air by the next `bcast`,
+as a superseded one is (§10). What survives the reset is the link's
+identity -- sequence numbers, rate ladder, peer record -- and the
+configuration; a partly sent message is abandoned by the retry-limit
+rules (sequence jump, poisoned burst id), so the peer discards what it
+holds of it.
+
+The beacon's `rx_state` field shows the state and counts openings and
+resets; `rx_dropped` counts the messages the resets dropped. The
+receivers learn the noise afresh after each IDLE period (a muted
+detector does not run); the receive gate (key 22) covers that first
+minute.
 
 ## 4. Framing
 
@@ -367,7 +406,7 @@ which is well-formed but declined, and is logged.
 | `0x84` | D→H | `EVT_DIAG` | `ev:u8, a,b,c,d:i32le, t_ms:u32le` |
 | `0x85` | D→H | `RSP_PONG` | `token:u32le` |
 | `0x86` | D→H | `EVT_LOG` | UTF-8 text, no terminator |
-| `0x87` | D→H | `EVT_AUDIO` | `int16le` samples (reserved, §7.7) |
+| `0x87` | D→H | `EVT_AUDIO` | receive audio tap: tick, N, lost, `int16le` samples (§7.7) |
 | `0x88` | D→H | `EVT_BCAST` | `flags:u8, ...` (§10.4) |
 
 Types `0x07`–`0x80` and `0x89`–`0xFF` are unassigned. Host→device types
@@ -422,7 +461,7 @@ Two forms.
 `EVT_LOG` line of the form
 
 ```
-config: rung_ceiling N  win_max N  burst_window N  burst_stream N  anchor N  diag_stream N  freq_trim_hz N  chan_snr N  chan_fade N  chan_delay N  ptt_lead N  ptt_tail N  rx_input N  mic_boost N  mic_gain N
+config: rung_ceiling N  win_max N  burst_window N  burst_stream N  anchor N  diag_stream N  freq_trim_hz N  max_tries N  chan_snr N  chan_fade N  chan_delay N  ptt_lead N  ptt_tail N  rx_input N  mic_boost N  mic_gain N  rx_gate N  bc_hold N  chirp_lo N  chirp_hi N
 ```
 
 The settings live on the board and survive a host reattach, so a host
@@ -473,10 +512,11 @@ Start, or continue, a non-ARQ broadcast. Full semantics in §10.
 
 Payload: none. No response. The host program is closing: the device
 drops its "host attached" indication (§3.6) immediately instead of
-`HOST_ALIVE_MS` after the last command. Nothing else changes -- queues,
-the station, the configuration and the delivered-message log are all
-untouched -- so a host that reconnects finds the modem exactly as it
-left it. A device that does not know the command (an older firmware)
+`HOST_ALIVE_MS` after the last command. On the radio firmware the board
+also goes IDLE at once and its transfer state is RESET: queued and
+in-flight messages and owed replies are dropped (§3.7). Everything else
+-- the configuration, the link's sequence numbers, ladder and peer
+record -- is untouched. A device that does not know the command (an older firmware)
 ignores it, as it ignores every unknown type.
 
 ## 7. Device-to-host responses and events
@@ -531,10 +571,41 @@ every line verbatim.
 
 ### 7.7 `EVT_AUDIO` (0x87)
 
-**Reserved.** Registered for a receive-path sample tap (`int16le`
-samples, decimated by configuration key 5) that no firmware emits; no
-shipped device sends it and hosts MUST ignore it. The reference host
-names it for display only.
+The receive audio tap: what the board's converter captured, streamed
+while configuration key 5 (`audio_tap`) is nonzero. The samples are the
+DC-blocked `int16` values in the firmware's capture FIFO, which is what
+its receivers decode. The tap is off by default. A device that
+implements it sets `UP_CAP_AUDIO_TAP` in `RSP_INFO`, and a device
+without the bit never sends this frame.
+
+| offset | field | type | meaning |
+|---|---|---|---|
+| 0 | `tick` | u32le | 12 kHz sample tick of the first sample, counted since boot |
+| 4 | `decim` | u8 | N, the key's value: samples are spaced N ticks apart |
+| 5 | -- | u8 | 0 |
+| 6 | `lost` | u16le | samples the tap skipped since the previous frame (saturating) |
+| 8 | `samples` | int16le × k | k ≤ 184 |
+
+- **Ticks.** The tick counts EVERY converter tick, including the ones
+  the board spends transmitting, so it gives the board's own timeline.
+  Ticks between the end of one frame (`tick + k·N`) and the next frame's
+  `tick` are time the board did not hear: its own transmission, a
+  capture-FIFO overrun, or samples it reported `lost`.
+- **Frame boundaries.** No frame spans such a gap. A frame shorter than
+  184 samples is sent only when a gap ends it.
+- **Decimation.** N = 1 is every sample (12 kHz, ~25 kB/s). N > 1 sends
+  the rounded mean of each N consecutive samples, which is a boxcar,
+  not an anti-alias filter. Samples in front of a gap that do not make
+  a whole group are skipped.
+- **Ordering and backpressure.** The tap reads the FIFO through its own
+  index, so reception is unaffected. It lags under load and catches up,
+  and only skips (`lost`) after falling a whole FIFO (5.5 s) behind. It
+  stages a frame only while the USB ring keeps room for the largest
+  `EVT_MESSAGE` plus an `EVT_STATUS`, so it never displaces either.
+- **Reference.** `host/audio_tap.py` records one or more boards into
+  time-aligned WAV files, silence where nothing was heard. The
+  reference host decodes this frame with `decode_audio`. Implementation:
+  `cport/src/audtap.c`; regression: `cport/tests/test_tap.c`.
 
 ### 7.8 `EVT_BCAST` (0x88)
 
@@ -564,7 +635,7 @@ Minimum decodable length: **24**. `msg_max` absent (older firmware)
 1024 while boards grew to 3328, and its parser then resynchronised past
 every delivered file part as garbage.
 
-### 8.2 `up_status_t` -- 44 bytes
+### 8.2 `up_status_t` -- 46 bytes
 
 | offset | field | type | meaning |
 |---|---|---|---|
@@ -588,6 +659,7 @@ every delivered file part as garbage.
 | 40 | `temp_q8` | i16le | die temperature, °C × 256; `UP_TEMP_NONE` = −32768 when no sensor |
 | 42 | `rung_now` | i8 | rung the **next** frame would go out at; −1 = none yet; `UP_RUNG_ABSENT` = −128 when the field is absent |
 | 43 | `peer_codecs` | u8 | `CODEC_*` bits the peer declared it can decode; 0 = never said |
+| 44 | `dropped` | u16le | messages abandoned at the retransmission limit (key 21, `max_tries`) since boot, saturating at 65535 |
 
 Minimum decodable length: **32**. Decoding rules for shorter frames
 (older firmware):
@@ -598,6 +670,15 @@ Minimum decodable length: **32**. Decoding rules for shorter frames
   the temperature to 0, which is a real temperature.
 - `len` < 43: `rung_now` = `UP_RUNG_ABSENT`.
 - `len` < 44: `peer_codecs` = 0.
+- `len` < 46: `dropped` = 0. Correct, not a default: a firmware that
+  predates the field had no retransmission limit and never dropped a
+  message.
+
+A message can leave the queues WITHOUT arriving. When `dropped`
+rises, the station gave up on one, and the same moment produces an
+`EVT_LOG` line (`message dropped: N bytes <qos>, M acknowledged, no
+answer after K tries`). A host that waits for "queues empty and
+nothing pending" to mean "delivered" MUST also check `dropped`.
 
 `snr_q8` = −25344 is a sentinel (`LC_SNR_NONE`), emitted whenever no
 SNR sample younger than 60 s exists -- at boot and whenever the peer has
@@ -638,7 +719,7 @@ The meaning of `a..d` depends on `ev` (Appendix B).
 | 2 | `burst_window` | operator ceiling on the selective-repeat window | `burst_window` ≥ 2 is what engages burst ARQ at all |
 | 3 | `burst_stream` | 0/1 | advertises `CAP_STREAM` to the peer |
 | 4 | `freq_trim_mhz` | LO trim, **millihertz**, signed | applied through the AFC |
-| 5 | `audio_tap` | 0 = off, else decimation factor | **reserved**: registered, accepted, ignored by every shipped firmware (§7.7) |
+| 5 | `audio_tap` | 0 = off, else decimation factor 1..48 | streams `EVT_AUDIO` (§7.7); radio firmware only (`UP_CAP_AUDIO_TAP`), ignored by the emulator |
 | 6 | `anchor` | 0/1 | AFC frequency reference |
 | 7 | `diag_stream` | 0/1 | default **0**; enables `EVT_DIAG` |
 | 8 | `win_max` | streamed-window ceiling accepted **and** sent | 1..16; declared to the peer; refreshes the caps record when set |
@@ -651,10 +732,14 @@ The meaning of `a..d` depends on `ev` (Appendix B).
 | 17 | `rx_input` | **receive input** (radio firmware): which pin the receiver samples | 0 = PA6, the board-to-board wire (default); 1 = PA0, a radio's audio through an RC front end. Switched between two ADC conversions; the DC blocker and carrier sense settle in ~0.1 s. The beacon's `rx_input` shows the input actually applied. Not station state. |
 | 18 | `mic_boost` | **radio mic output level** (radio firmware): DAC1_OUT2 (PA5) carries every transmitted sample into an AIOC-style mic network whose attenuator leg ends on PA3 | 0 = mic level (default: PA3 open-drain LOW, attenuator in, ~24 mV peak at our frame peaks); 1 = line level (PA3 released, ~0.3 V peak, 22 dB hotter -- overdrives a Baofeng). PA4 and the wire are unaffected. Not station state. |
 | 19 | `mic_gain` | radio mic output **digital gain** (radio firmware), whole dB | -40..0 (clamped), 0 = default. Scales DAC channel 2 (PA5) only, so a radio's level is set without touching the wire on PA4. Digital: -12 dB still spans ~+-385 of the 12-bit DAC's codes. Not station state. |
+| 21 | `max_tries` | **retransmission limit**: sends of a frame that expects an answer before its message is DROPPED | 0..100 (clamped); 8 = default; 0 = unlimited (the old behaviour). Per stop-and-wait fragment, or per ack-requesting burst window/probe (reset by any bitmap); counted per transmission, so a peer that talks but never acks is bounded too. After a drop the peer counts as gone and later messages get 2 tries each until any frame of its is decoded. Every drop: one `EVT_LOG` line (sent whether or not `diag_stream` is on) and `dropped` + 1 in the status frame. Station state. |
 | 20 | `chirp` | an **action**, not a setting (radio firmware): key ONE linear test sweep 280 -> 2700 Hz lasting N ms | N = 100..30000 (clamped; 0 = none). Starts when the transmitter is idle and goes the frames' way: PTT with `ptt_lead`/`ptt_tail`, both DAC channels, `mic_gain`/`mic_boost` on PA5, at the RMS of a modem frame (peak 18400). 10 ms raised-cosine ends. Phase law: inc[n] = (280 + n*2420/(N-1))/12000 cycles per sample. Announced by an `EVT_LOG` line; counted in `tx_frames`, never handed to the station. Not shown by the query. |
+| 22 | `rx_gate` | the **receive gate** (radio firmware): a receiver starts a frame only where carrier sense saw a carrier at its preamble, so an idle board ignores noise (an open-squelch radio's hiss) | 1 = on (default); 0 = off. A preamble far above any noise commit (512x the threshold) passes without the carrier; on a loud input carrier sense cannot judge (SSB-like noise) the gate stays open by itself. Set 0 for an FM carrier too weak to quiet the hiss 5 dB, or on an SSB radio. Beacon: `rx_gate`, `rx_gated`. |
+| 23 | `bc_hold` | **broadcast PTT hold** (radio firmware): a broadcast stream keeps the transmitter keyed between its groups, on mid-rail silence, so the stream pays one PTT lead and one squelch opening at the far radio instead of one per group | 1 = on (default); 0 = one keying per group. Released at the stream's end, for a block-stats reply window, after 4 s with nothing to send, after 40 s of continuous carrier (the peer's carrier-sense time constants must outlast a transmission; the next group then keys afresh), and when the host goes. Beacon: `bc_held` (groups keyed inside a hold: `ptt_keyups` + `bc_held` = `tx_frames`). |
+| 24, 25 | `chirp_lo`, `chirp_hi` | the **test chirp's sweep range**, Hz (radio firmware), read when a `chirp` (key 20) starts | default 280 and 2700 (the modem band of the original measurement); clamped to 50..5800; `lo >= hi` falls back to the default. Used to measure a radio path's edges end to end (`tools/baofeng/band_response.py`). |
 | 9 | `codecs` | `CODEC_*` bitmap the **host** can decode | low 8 bits; declared to the peer (§12); default 0 = never said |
 
-Keys 0, 11 and 17–255 are unassigned and MUST be ignored by the device.
+Keys 0, 11 and 26–255 are unassigned and MUST be ignored by the device.
 
 `codecs` exists because the board has no codec of its own -- it moves
 bytes -- so the only party that can answer "what voice can you play?" is
@@ -928,6 +1013,14 @@ holds for 300 s (`CAPS_RETRY_S`) before a re-probe. A record older than
 `CAP_STREAM` is advertised from the `burst_stream` configuration, never
 from whether the firmware happens to have a burst-receive hook.
 
+`CAP_IL2` (bit 6) is what switches a link to header **ver 3**: the
+convolutional code with the spreading interleaver instead of the
+article's transpose (`docs/phy.md`). A receiver older than ver 3 refuses
+such a header outright (rc −2), which is why it is only ever sent to a
+peer that declared the bit -- so a link starts on ver 1 and moves to ver 3
+with the first capability exchange (a bulk transfer, or a broadcast's
+hold-and-probe).
+
 ## 13. Diagnostic stream
 
 `EVT_DIAG` mirrors the station's `ST_EV_*` events (Appendix B). It is
@@ -1007,10 +1100,10 @@ never breaks an older implementation on the other side.
 | message types, device→host | `usb_proto.h` | `0x81`–`0x88` | `0x89`–`0xEF` | `0xF0`–`0xFF` |
 | configuration keys | `usb_proto.h` | 1–9 | 10–239, 0 | 240–255 |
 | `UP_CAP_*` bits | `usb_proto.h` | 0–4 | 5–31 | -- |
-| `CAP_*` bits (air record) | `station.h` | 0–5, 7 | 6 | -- |
+| `CAP_*` bits (air record) | `station.h` | 0–7 (all) | -- | -- |
 | `CODEC_*` bits | `station.h` | 0 (1–2 reserved) | 3–7 | -- |
 | broadcast payload types | `broadcast.h` | 0, 3, 15 (1–2 reserved) | 4–14 | -- |
-| diagnostic events | `station.h` | 0–16 | 17–255 | -- |
+| diagnostic events | `station.h` | 0–18 | 19–255 | -- |
 | `EVT_BCAST` flag bits | `usb_radio_main.c` | 7, 6 | 5, 4 | -- |
 | `CMD_BCAST` flag bits | `usb_radio_main.c` | 7, 6, 5 | 4 | -- |
 | `FILE:` envelope magics | `demoapp/app.c` | `0x01`–`0x04` | `0x05`–`0xFF` | -- |
@@ -1021,7 +1114,7 @@ meaning outside the pair of implementations that agreed on it. Bit 7 of
 a message type is the direction bit and MUST be preserved: a host→device
 type MUST have it clear and a device→host type MUST have it set.
 
-A **reserved** value (Codec2 bits and payload types, key 5, `EVT_AUDIO`)
+A **reserved** value (Codec2 bits and payload types)
 has a name but no implementation. It stays reserved until an
 implementation exists on both ends; a document that assigns it MUST
 also remove the reservation note here.
@@ -1035,6 +1128,7 @@ the appended field's "absent" value is assigned with it.
 |---|---|---|
 | status push period | 0.5 s | device |
 | host attached window (`HOST_ALIVE_MS`) | 3000 ms | device |
+| receive-state host window (`RX_HOST_GONE_MS`, radio firmware) | 10000 ms | device |
 | reference keepalive period | 1 s | host |
 | open drain quiet / cap | 150 ms / 2 s | host |
 | serial-string retry | 10 × 300 ms | host |
@@ -1154,7 +1248,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | 0 | `LDPC` |
 | 1 | `EXT_FRAMES` -- 255-byte payload frames |
 | 2 | `BURST` -- selective-repeat bursts |
-| 3 | `AUDIO_TAP` |
+| 3 | `AUDIO_TAP` -- streams `EVT_AUDIO` on key 5 (§7.7) |
 | 4 | `BCAST` |
 
 ### B.2 `CAP_*` (capability record `flags`, `peer_caps`)
@@ -1167,6 +1261,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | 3 | `BURST` | selective-repeat bursts at all |
 | 4 | `BCAST` | receives broadcasts |
 | 5 | `BC_STATS` | answers an end-of-block marker with a stats frame |
+| 6 | `IL2` | decodes header ver 3: the **spreading interleaver**. A peer that declared it is sent ver-3 data frames (`station_tx_fec`); CAPS frames and broadcasts stay ver 1 so anyone can read them |
 | 7 | `ACK` | this record answers yours (a leg, not a capability) |
 
 ### B.3 `CODEC_*` (`codecs` config, `peer_codecs`)
@@ -1213,6 +1308,8 @@ only voice codec in the system today.
 | 14 | `BURST_WIN` | ceiling | used | fragments | burst air time, s |
 | 15 | `BURST_REFRAG` | frag_size | rung | nfrags | |
 | 16 | `CAPS` | 0 sent / 1 sent as reply / 2 received / 3 peer assumed legacy | flags | msg_max | win_max |
+| 17 | `GIVEUP` | qos | message length | tries | bytes acknowledged |
+| 18 | `RX_DISCARD` | last seq | new seq (−1 = a burst took the buffer) | bytes discarded | |
 
 Only `ST_SOFF_NOACK` is a statement about the peer and is remembered
 across transfers; `TIMEOUT` and `BUILD` describe the channel and local
@@ -1254,9 +1351,9 @@ D→H  a5 5a 85 04 00 | ef be ad de          echoed verbatim
 H→D  a5 5a 07 00 00                           no payload, no response
 ```
 
-The next status frame shows nothing different -- attachment is
-indication only -- but the board's LED leaves its "host attached"
-state at once rather than 3 s later.
+The board's LED leaves its "host attached" state at once rather than
+3 s later, and a radio board goes IDLE and drops whatever it still had
+queued (§3.7).
 
 ### C.3 Submit an interactive message
 
@@ -1286,7 +1383,7 @@ capability record.
 ### C.5 An unsolicited `EVT_STATUS`, decoded
 
 ```
-D→H  a5 5a 83 2c 00 |                                      len = 44
+D→H  a5 5a 83 2e 00 |                                      len = 46
        00 00 00 00   rung            0
        00 9d ff ff   snr_q8          -25344  = -99.0 dB, no measurement (§8.2)
        00 00 00 00   tx_frames       0
@@ -1307,11 +1404,12 @@ D→H  a5 5a 83 2c 00 |                                      len = 44
        00 80         temp_q8         -32768  UP_TEMP_NONE: no sensor
        00            rung_now        0
        00            peer_codecs     0       never said
+       00 00         dropped         0       nothing given up on
 ```
 
 A 40-byte status from older firmware would end at `bc_free`; a decoder
 then reports `temp_q8` as `UP_TEMP_NONE`, `rung_now` as
-`UP_RUNG_ABSENT` and `peer_codecs` as 0 (§8.2) -- exactly the values
+`UP_RUNG_ABSENT` and `peer_codecs` and `dropped` as 0 (§8.2) -- exactly the values
 this full frame happens to carry, which is the point of choosing them.
 
 ### C.6 A chunked real-time broadcast (host side)

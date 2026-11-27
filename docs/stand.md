@@ -49,8 +49,8 @@ flowchart LR
 |---|---|---|
 | JTAG target (dual config) | **stmA**, first in the chain (nearest TDI) | **stmB** |
 | USB serial | `320047000851333438363436` | `240041000551333438363436` |
-| Wired to the radio | yes (PB14, PA5, PA3, PA0) | no |
-| Firmware | radio image with `rx_input`, `mic_*`, `chirp` | the previous radio image (its beacon says "rx_input not reported") |
+| Wired to the radio | yes (PB14, PA5, PA3, PA0) | yes since 2026-11-27, the same pins, its own Baofeng (the two-radio stand, [radio.md](radio.md)) |
+| Firmware | the radio image | the same radio image |
 
 The stmA ↔ board1 mapping was settled by measurement, not by the
 config's declaration order. With PB14 driven high over JTAG, stmA's pin

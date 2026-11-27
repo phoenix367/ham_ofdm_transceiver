@@ -92,6 +92,21 @@ second whenever the device is mounted; the diagnostic event stream is
 opt-in and yields to everything else, because a lost diagnostic costs
 nothing and a lost reply costs the session.
 
+\paragraph{The host is part of the modem.}  A host counts as attached
+while any command has arrived within 3\,s; the reference hosts ping
+once a second, and say goodbye (\texttt{CMD\_DISCONNECT}) on quit, end
+of input and Ctrl-C.  For a long time attachment drove only the LED.
+On the radio firmware it now decides whether the board works at all
+(Section~\ref{sec:fm_state}).  A board with no host is IDLE: nothing
+is decoded, acknowledged or transmitted.  A host's departure, by its
+goodbye or by 10\,s of silence, resets the board's transfers.  The
+reason is that acknowledging a message nobody will read is worse than
+silence.  The consequence for every host program is a protocol rule
+(OMHP~\S3.7): keep commanding for as long as anything should be
+received or delivered.  The one tool that went quiet while its own
+broadcast was still on the air, the voice broadcaster, now runs a
+keepalive thread.
+
 \begin{figure}[htbp]
     \centering
     \includegraphics[width=0.92\textwidth]{images/usb_session_seq.png}

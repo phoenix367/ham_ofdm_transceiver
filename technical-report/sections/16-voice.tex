@@ -1112,6 +1112,27 @@ desynchronised remainder.  The clean-wire campaign proved the
 tolerance works; the fix means it is no longer being spent on the
 receiver's own commit rule.
 
+\subsection{Over Two FM Radios}
+\label{sec:voice_fm}
+
+Everything above was measured over the board-to-board wire.  Put
+between two Baofengs at open squelch, the same benchmark (40\,s of
+speech each way, \texttt{host/board\_bench.py --scenarios speech})
+lost about a quarter of the bytes at rung~11: 25.7\,\% A$\to$B and
+25.4\,\% B$\to$A.  Lowering the rung did not help (rung~10 lost
+about 70\,\%, and rung~7 could not keep up with real-time speech).  Nor
+did holding PTT through the whole stream instead of keying every group:
+22.9 and 44.6\,\% with the hold, against 28.9 and 13.9\,\% without, in
+the same session.  The losses were data-CRC failures in frames whose
+headers decoded.  Their cause was the radios' group delay at the
+modem's lower band edge, measured and removed in
+Section~\ref{sec:fm_band}.  With the band moved to 656--2719\,Hz, the
+same run at rung~12 lost nothing: 68 of 68 frames each way, 41.1\,s of
+audio written at each receiver, first audio 3.4\,s after the talker
+started.
+That is the wire's result over two FM radios, with the broadcast's
+public interleaver unchanged.
+
 \subsection{Where This Leaves a Voice Mode}
 \label{sec:voice_status}
 

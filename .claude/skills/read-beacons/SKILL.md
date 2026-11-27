@@ -26,6 +26,10 @@ cd cport && make bridge                      # no-op if already listening on :33
   second session fails with "Error on socket ... Bad file descriptor"
   and reads like a dead probe. The consoles do NOT conflict -- they
   are USB -- so beacons can be read during a transfer.
+- **A read that takes 240 s per board and prints nothing is a hung
+  probe, not a hung board.** `/tmp/ofdm_bridge.log` then shows sessions
+  of `806 B to probe, 0 B back`. `make bridge-stop && make bridge`
+  recovers it; measured 2026-11-27: neither board reset (uptimes kept).
 - **`make bridge` first, always.** A flash attempt without it returns
   in four seconds with the socket error and NO "flashed and reset"
   line; the boards keep running the old image and everything after
@@ -62,6 +66,10 @@ key-ups 7, last (ms cs floor): 138040 13911 3837 ...
   packet type (4 DATA, 5 EXT_DATA, 6 BCAST, 0 BEACON). `start` is the
   absolute sample index of the header, so consecutive entries give
   the spacing of what the board heard.
+- **`listening none` with `receive state: IDLE` is a board with no
+  console attached**, not a fault: with no host every receiver is muted,
+  so events, decodes and `rx_gated` stand still. Attach a console to
+  measure an idle channel.
 - **Failed events on an idle wire are normal.** The quiet wire
   produces a header attempt every ~8 s at EXTREME on some runs and
   almost none on others (measured 30 of 37 events failed in one run,

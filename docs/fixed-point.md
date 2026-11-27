@@ -2,7 +2,7 @@
 
 An integer-only twin of the modem, structured the way an FPGA/ASIC datapath
 would be. It is the golden reference an RTL implementation verifies against;
-`experiments/fixed_point.py` (23 checks) cross-validates it against the
+`experiments/fixed_point.py` (31 checks) cross-validates it against the
 float model continuously.
 
 ## Receiver datapath

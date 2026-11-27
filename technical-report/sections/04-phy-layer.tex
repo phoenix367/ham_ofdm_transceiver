@@ -29,6 +29,19 @@ all taken from the article~\cite{habr_ofdm}.
     \end{tabular}
 \end{table}
 
+These are the article's values, and the reproduction keeps them
+(\texttt{FullOFDMModem()}, \texttt{Transceiver()}).  The system --
+every link mode, the fixed-point model, the C port and the boards --
+places the same grid four bins higher, at bins 7--29
+(656--2719\,Hz), because the FM radios' sub-audio high-pass puts
+47\,ms of group delay across the article's band
+(Section~\ref{sec:fm_band}).  The shift moves everything with the
+band and changes nothing else: pilots at bins 7, 10, 14, 18, 21, 25,
+29; tone combs 12, 16, 20, 24 and 14, 18, 22, 26 about bin 18; ZC
+symbol on bins 7--29.  The algorithms below are written with the
+article's bin numbers; the system's follow by adding 4 to every bin
+index.
+
 Two consequences of that grid are worth stating explicitly, because
 everything downstream is measured against them.
 
@@ -521,7 +534,10 @@ scrambled by a 15-bit LFSR, mapped (BPSK/QPSK/16-QAM Gray), and
 assembled into OFDM symbols with the ZC pilots and a Hermitian mirror
 so the time-domain signal is real.  After tiling and CP insertion the
 preamble is prepended and a clip-and-filter stage (clip at
-RMS+6\,dB, low-pass at 3\,kHz) bounds the PAPR.
+RMS+6\,dB, low-pass at 3\,kHz) bounds the PAPR.  The low-pass sits
+seven bins above the band's top bin (\texttt{OFDMModem.tx\_lpf\_hz}),
+which is exactly 3\,kHz for the article's band and 3375\,Hz for the
+system's; a fixed cutoff under a moved band would cut its top carriers.
 
 \begin{figure}[H]
     \centering

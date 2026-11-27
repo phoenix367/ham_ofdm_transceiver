@@ -1,0 +1,492 @@
+\section{FM Radios in the Path}
+\label{sec:fmradio}
+
+The two-board stand of Section~\ref{sec:radio} proved the modem over a
+wire.  This section puts real radios between the boards: first one
+Baofeng UV-5R class handheld keyed by a board, with a HackRF One as the
+far station, and from 2026-11-27 a Baofeng on \emph{each} board, the
+two talking only over the air at 479.975\,MHz NFM.  The firmware keys
+the radio on PB14, feeds its microphone from the second DAC channel
+through an attenuator network, and listens to its speaker on PA0
+through an RC front end; wiring, settings and the single-radio
+measurements are in \texttt{docs/radio.md}.
+
+The order is again chronological.  The first radio taught timing and
+two content failures whose cause was not understood at the time
+(Section~\ref{sec:fm_first}).  The second taught what an open squelch
+does to carrier sense and to an idle receiver
+(Sections~\ref{sec:fm_squelch}--\ref{sec:fm_state}).  Voice over the
+two radios then lost a quarter of its bytes
+(Section~\ref{sec:fm_voice}), and following that loss down led to a
+measurement of the whole radio path and to moving the modem's band
+(Sections~\ref{sec:fm_content}--\ref{sec:fm_band}).
+
+\subsection{What the First Radio Taught}
+\label{sec:fm_first}
+
+\textbf{Keying takes time on both ends.}  The transmitting radio needs
+a few hundred milliseconds to come up on frequency, and the receiving
+radio's squelch needs its own time to open.  The firmware therefore
+holds the DAC at mid-rail for \texttt{ptt\_lead} after keying and
+before the frame starts.  How much of the preamble a receiver can lose
+was measured by replaying a clean EXTREME frame with its start cut off:
+16.2\,dB whole, 7.4\,dB missing the first 0.4\,s, $-5.7$\,dB at 0.6\,s,
+no decode at 0.8\,s.  A late-opening squelch looks exactly like a bad
+channel.  The stand settled on a 400\,ms lead on both stations and no
+tail: a station replies 150\,ms after decoding, and a tail longer than
+the peer's lead put every acknowledgement into a radio that was still
+transmitting.
+
+\textbf{Frames failed by content.}  Over the radio, QAM16 frames failed
+or passed by their \emph{length}, all or nothing and independent of
+SNR: at rate 1/2 a 57-byte frame failed and a 77-byte frame passed, and
+at rate 2/3 the reverse.  The diagnosis at the time was dead
+subcarriers: the radio's sub-audio high-pass removes the band's lowest
+carriers, and the article's transpose interleaver turns a dead carrier
+into a contiguous 128-coded-bit hole whenever the block's
+symbol-times-bits product is a multiple of 64.  The \emph{spreading
+interleaver} (header version~3: coded bit $i$ goes to $617\,i \bmod n$)
+scatters those losses, about halves PER under fading and dead carriers,
+and costs at most 0.1\,dB on the article channel.  It is used only
+towards a peer that declares it.
+
+\textbf{Acknowledgements failed by content too.}  A one-way transfer's
+acknowledgement is resent identically, so a short bitmap ack that
+failed at rungs 9, 11 or 12 failed on every retry, and its sender never
+timed out.  B$\to$A transfers stalled for 70--150\,s every third or
+fourth message.  The fix was a cap: no-data frames, bitmaps and
+capability records go at rung~7 at most.
+
+Both remedies worked, and both were measured.  Neither explained
+\emph{why} rungs 9, 11 and 12 had a content-dependent distortion floor
+at good SNR.  Section~\ref{sec:fm_content} answers that.
+
+\subsection{Open Squelch and Carrier Sense}
+\label{sec:fm_squelch}
+
+With both radios' squelch set to 0 the receivers pass their hiss
+whenever nothing is on the air, and that hiss is loud: rms $\approx$13\,400
+on board A and $\approx$7\,500 on B.  A received frame sits $\approx$9\,dB
+\emph{under} it, because an FM carrier quiets the discriminator noise.
+That inverts energy carrier sense.  Each peer carrier pulled the floor
+tracker down, the returning hiss then read as busy until the 300-s
+rebase, and both boards held their transmitters: 0 of 6 messages
+delivered.
+
+Carrier sense now does what a radio's own noise squelch does: it
+watches the discriminator noise \emph{above} the voice band, where a
+frame has nothing.  The ISR runs every sample through a 6th-order
+elliptic high-pass, flat from 3.6\,kHz and 56\,dB down below 2.9\,kHz,
+into an 85\,ms average.  The channel is busy when that quiets 5\,dB under
+the learned hiss for 80\,ms, and idle again at 3\,dB under it.  Three of
+its rules came from failures on the stand:
+\begin{itemize}
+    \item \textbf{The quieting depth is not stable.}  B's carrier
+    quieted A's hiss by 25\,dB one morning and by 8\,dB that evening;
+    under a carrier, the far radio's own pre-emphasised transmit noise
+    comes through above 3.6\,kHz.  The first thresholds, $-8$/$-5$\,dB,
+    were set on the deep morning and let 39\,\% of the evening's carrier
+    windows read as idle.
+    \item \textbf{The hiss level must not learn from carriers.}  A
+    carrier's windows also sit well over the converter floor, so the
+    first rule took them as hiss, and within $\approx$2\,s the estimate
+    sank to the frame's own level.  The level now learns freely for 25
+    windows, then only from windows within 3\,dB of it.  A hiss that
+    really drops is caught by a 90-s quiet rebase.
+    \item \textbf{The converter floor climbs slowly.}  It drops at once
+    and climbs by a factor of 2 per 6\,h.  A climb of 2 per 10\,min lost
+    board B's weaker hiss after 40\,min of idle, and B then held its
+    transmitter for the energy detector's 300-s rebase.
+\end{itemize}
+On a recording of B's frames heard by A, busy now covers exactly B's
+4.4-s carrier (it read 64\,s before).  It goes busy 240\,ms into the
+400-ms PTT lead and idle 80\,ms after the carrier ends.  \texttt{cstest}
+replays each failure as a scenario (15 in all, 7--14 for the noise
+squelch).
+
+The hiss also fired the streaming receiver's tone detector, about one
+NORMAL commit a second.  Open-squelch hiss is $\approx$30\,dB louder at
+300--1000\,Hz than at 3--5\,kHz, and the article's contrast metric
+compares the comb's bins with the whole 0--6\,kHz band.  The
+receivers' \emph{coloured-noise mode} learns that spectral tilt from
+noise-only blocks, whitens it before the contrast, and engages only on
+a tilted input, so a white input runs the original detector bit for
+bit.
+
+\subsection{The Receive Gate}
+\label{sec:fm_gate}
+
+Even with the coloured-noise mode, the hiss made the receivers commit
+every few seconds.  Each commit is a stretch of deafness, and at EXTREME
+it is a data block of tens of seconds.  The \emph{receive gate} lets a
+tone peak start a frame only if carrier sense saw a carrier when the
+peak's tone field began, and still sees one.
+
+It has to be time-aligned.  After a commit the receiver can run seconds
+behind the air: one \texttt{rxs\_push} blocks up to 2.3\,s, and the
+backlog is decoded at many times real time.  The transmit gate's
+verdict, \texttt{cs\_busy()}, describes the channel \emph{now}, which
+is useless there.  So the ISR stamps one carrier bit per 256 captured
+samples beside the capture FIFO, using \texttt{cs\_carrier()} on that
+sample's own running averages.  The receive loop then pushes each chunk
+together with its bits.  The flag may rise up to 0.3\,s into the tone
+field, which is the noise squelch's delay without a PTT lead, and may
+drop out for up to 0.5\,s inside one transmission.
+
+Carrier sense can misjudge an input, and a gate that trusted it alone
+would make the board deaf.  So a preamble scoring at least
+$512\,\theta^2$ passes without the flag, where $\theta$ is the
+detection threshold.  Over all six stand recordings, commits on noise
+scored $1$--$105\,\theta^2$ and every decoded frame at least
+$944\,\theta^2$ (NORMAL at least $1953\,\theta^2$).  On an input
+carrier sense cannot judge -- a loud non-FM noise, or an FM radio
+before its hiss is learned -- the flag is always up and the gate is
+open.  The gate is \texttt{config rx\_gate}, on by default in the
+radio firmware; the library default is off, so every golden test is
+unchanged.
+
+Replaying the recordings through the host receiver with the firmware's
+stamping, the same frames decoded with the gate on as off, and every
+EXTREME false start on idle input was refused.  On the boards, steady
+idle hiss caused no failed starts per four-minute window with the gate
+on \emph{or} off: the coloured-noise mode already handles steady hiss.
+The gate's work turned out to be the first minutes after a reset (9 and
+6 starts refused while the noise shape was being learned) and the edges
+of traffic (25 and 40 refused across a 20-message A$\to$B run that
+delivered 20/20, median 3.1\,s).
+
+\subsection{A Board That Works for a Host}
+\label{sec:fm_state}
+
+The operator then asked for a stricter rule: a board should not take in
+signals unless it is receiving, and idle is its default.  The previous
+behaviour turned out to be worse than wasteful.  With no host attached,
+a board still decoded and \emph{acknowledged} the peer's messages, into
+a 4\,kB USB queue nobody read, so the sender believed they were
+delivered.
+
+The radio board is now IDLE unless a host is attached: every receiver
+is muted, so nothing is decoded or acknowledged and the transmitter is
+held.  It is RECEIVING while a command has arrived within 10\,s and no
+goodbye (\texttt{CMD\_DISCONNECT}) has arrived since.  Ten seconds, not
+the LED's three, because the main loop blocks up to 2.3\,s in one
+commit and the pings queued behind it then arrive together.  A liveness
+glitch must not mute a receiver mid-frame.
+
+The first version kept the board receiving after its host left, until
+its own queued traffic was delivered.  The operator found what that
+means within the hour: a console that quit with a message unacknowledged
+left the board keying it \emph{into the next session}, which had sent
+nothing.  Leaving RECEIVING is now a reset of the transfers.
+\texttt{station\_drop\_traffic()} drops every queued and in-flight
+message and every reply owed to the peer; the firmware drops the
+broadcast state, and cuts a frame already on the air by closing its
+generator.  The 2048-sample DAC FIFO then drains in 0.17\,s, and the
+normal end of transmission drops PTT.
+
+The reset keeps the link's identity: sequence numbers, ladder and peer
+record.  The peer still tracks them, and a restarted sequence number
+can land on the peer's last one and be taken for a duplicate.  A partly
+sent message is abandoned by the retransmission limit's give-up rules:
+a sequence jump for the legacy path, a poisoned id for a burst.
+
+On the stand, A's console quit with three messages queued.  A dropped
+them and keyed nothing in the 77\,s until the next console attached.
+A quit 4.8\,s into a 21.6-s EXTREME frame cut it there, with no
+truncation fault.  A killed console (no goodbye) left the board
+receiving at $+5$\,s and idle at $+25$\,s.  \texttt{test\_link} ``drop
+traffic'' checks the reset from two stations: nothing keyed afterwards,
+storage returned, the next session's message delivered alone.  Removing
+the sequence jump, the owed-reply clear, the capability clear or the
+queue clear each fails it.
+
+\subsection{Voice over Two Radios}
+\label{sec:fm_voice}
+
+The webvoice application (Section~\ref{sec:cport_voice}) sends speech
+as broadcast groups.  The two-board benchmark sends 40\,s of recorded
+speech each way through it; on the wire it lost 0\,\% and 2.3\,\%.
+Over the two radios it lost about a quarter (Table~\ref{tab:fm_voice}).
+
+\begin{table}[H]
+    \centering
+    \caption{Speech over the two radios, 40\,s each way, bytes lost
+        A$\to$B / B$\to$A.  ``Article band'' is the modem's original
+        placement, bins 3--25; Section~\ref{sec:fm_band} moved it.}
+    \label{tab:fm_voice}
+    \small
+    \begin{tabular}{@{}llr@{}}
+    \toprule
+    \textbf{Run} & \textbf{Rung} & \textbf{Lost} \\
+    \midrule
+    article band & 11 & 25.7 / 25.4\,\% \\
+    article band, ceiling 10 & 10 & 72 / 69\,\% \\
+    article band, ceiling 7 & 7 & failed: 2.3\,s of air per $\approx$1\,s of speech \\
+    article band, PTT held for the stream & 11 & 22.9 / 44.6\,\% \\
+    article band, a keying per group (same session) & 11 & 28.9 / 13.9\,\% \\
+    \midrule
+    \textbf{system band} & 12 & \textbf{0.0 / 0.0\,\%}, 68/68 frames each way \\
+    \bottomrule
+    \end{tabular}
+\end{table}
+
+Two explanations were tested and did not hold.  Rung~10 lost
+\emph{more} than rung~11, so a lower rung did not help, and rung~7 was
+too slow for real-time speech.  The second was the per-group keying.
+A broadcast keys every group separately, so each group pays the PTT
+lead, the far squelch and a fresh acquisition.  The operator asked for
+PTT to be held for the whole stream instead.  The firmware now keeps
+the transmitter keyed between groups on mid-rail silence fed by the
+main loop, so a firmware that stops still trips the starved-DAC PTT
+watchdog.  It releases at the stream's end, at a block-statistics reply
+window, after 4\,s with nothing to send, and after 40\,s of continuous
+carrier, which keeps under the peer's carrier-sense time constants
+(\texttt{config bc\_hold}, on by default).  The hold engaged: A sent 30
+of 31 groups on a single key-up.  It bought nothing measurable, because
+the loss was not in acquisition.  The receivers' event logs showed
+data-CRC failures inside frames whose \emph{headers had decoded}.
+
+\subsection{Failures That Repeat with the Content}
+\label{sec:fm_content}
+
+The voice loss was then isolated with four rung-11 messages each way,
+recorded at both receivers by the boards' audio tap.  All four arrived
+each way, but A needed seven transmissions and so did B.  Decoding the
+recordings offline with the boards' own receiver reproduced every
+outcome exactly, so the failure was in the audio, not in real-time
+processing on the boards.  Message~3 failed at rung~11 on every try, in
+both directions, and passed once the ladder dropped to rung~8 or 10.
+Message~2 passed at rung~11 both ways.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{images/r11_frames_spectrogram.png}
+    \caption{Rung-11 frames as the receiving radios delivered them (top:
+        board A hearing B's acknowledgements; bottom: board B hearing A's
+        data frames), each with the average spectrum inside and outside
+        transmissions.  The open-squelch hiss is cut at $\approx$300\,Hz
+        and $\approx$3.1\,kHz, and the data block's lowest carriers sit
+        on the lower cut.  Failed and decoded frames look alike.}
+    \label{fig:fm_frames}
+\end{figure}
+
+The float demodulator's per-carrier Es/N0 estimate
+(Figure~\ref{fig:fm_snr}, top) showed the lowest data carrier at
+375\,Hz 6--8\,dB under its neighbour, a dip at 750\,Hz, and 16--21\,dB
+on the best carriers.  That is far more than QAM16 at rate 2/3 needs,
+yet frames failed.  Per-carrier SNR did not even separate the failures:
+message~3 measured slightly \emph{better} on every carrier than message~2.
+The per-symbol estimate settled it.  Across the three tries of
+message~3 it repeated symbol for symbol (19.4, 15.7, 18.5, 13.2,
+21.1\,dB\ldots), and a different message had a different profile.  An
+error that is a deterministic function of the transmitted waveform is
+not noise: it is the channel distorting the signal, nonlinearly or
+over a time span longer than the cyclic prefix.  The ver-3 interleaver
+was already in use on these frames, so spreading the damage was not
+enough.
+
+\subsection{Measuring the Whole Path}
+\label{sec:fm_measure}
+
+The single-radio measurements covered the transmitting radio alone.
+The modem sees the board's DAC, the TX radio's pre-emphasis,
+high-pass and limiter, the air, the RX radio's discriminator,
+de-emphasis and filters, and the other board's ADC.  That path was
+measured end to end with the board's test chirp, widened for the
+purpose: \texttt{config chirp\_lo}/\texttt{chirp\_hi} now set the sweep
+range, which defaults to the original 280--2700\,Hz.  One board swept
+100--4500\,Hz over 8\,s at a frame's RMS, after a 1.5-s PTT lead whose
+unmodulated carrier gives the noise reference.  The other board
+recorded it over USB (\texttt{host/audio\_tap.py --at} sends the config
+commands mid-recording).  The sweep ran both directions, at
+\texttt{mic\_gain} $-6$ and $-12$\,dB.
+
+The analysis (\texttt{tools/baofeng/band\_response.py}) re-synthesises
+the chirp from the firmware's phase law and locates it in the
+recording.  It then deconvolves, windows the impulse response from
+10\,ms before its peak to 60\,ms after (a sweep's harmonics smear to
+other lags), and takes amplitude and group delay from the result.  It
+also tracks the second and third harmonics along the sweep, takes the
+noise PSD under the lead's carrier, and combines that noise with
+$|H|^2$ into the SNR a flat OFDM frame would get per subcarrier.
+
+One sweep cannot separate the two boards' sample-clock offset from a
+group-delay slope, because each moment of a linear sweep is one
+frequency.  The group delay is therefore reported against a straight
+line fitted over 0.8--2\,kHz.  On a synthetic chirp through a known
+6th-order high-pass and low-pass, with a 30\,ppm offset, the method
+recovered the amplitude response exactly and the group delay within
+0.1\,ms, except 0.7\,ms on the high-pass edge at 350\,Hz.  Its first
+version resampled with linear interpolation, which cut the highs by up
+to 4\,dB; that is gone.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.92\textwidth]{images/radio_path_response.png}
+    \caption{The end-to-end radio path, A$\to$B at \texttt{mic\_gain}
+        $-6$\,dB: amplitude re 1\,kHz, group delay, harmonics, and the SNR
+        a flat OFDM frame would get per subcarrier from the noise under
+        the carrier.  Grey: the article's band, 281--2344\,Hz.  The
+        $-12$\,dB and B$\to$A sweeps agree.}
+    \label{fig:fm_response}
+\end{figure}
+
+The path (Figure~\ref{fig:fm_response}) is flat to $\pm$1\,dB from
+0.4 to 1.5\,kHz.  It is $-4$\,dB at 2.4\,kHz and $-6$\,dB at 3\,kHz:
+pre-emphasis and de-emphasis do not quite cancel.  It is cut at
+$\approx$300\,Hz and $\approx$3.15\,kHz.  The harmonics are 45--60\,dB
+down at both levels, so the limiter plays no part at a frame's RMS.
+The noise under the carrier would allow 35--45\,dB per subcarrier, far
+above the 16--21\,dB the receiver measured inside real frames.  The
+difference is what the group delay shows.  The sub-audio high-pass adds
+2\,ms at 500\,Hz and more than 5\,ms below 350\,Hz; the low-pass adds
+1\,ms at 2.75\,kHz and 2\,ms at 3.0\,kHz.  Across the article's band
+the spread is 47\,ms, eighteen times the 2.67-ms cyclic prefix.  That
+is inter-symbol and inter-carrier interference set by the waveform,
+which is exactly the per-symbol fingerprint of
+Section~\ref{sec:fm_content}.
+
+\subsection{Moving the Band}
+\label{sec:fm_band}
+
+Sliding the modem's 23 subcarriers over the measured path ranks every
+placement (Table~\ref{tab:fm_band}).  The group-delay spread falls from
+47\,ms to its minimum at bins 7--29, 656--2719\,Hz, then rises again as
+the top of the band approaches the low-pass.  The worst carrier's SNR
+is at least 35\,dB anywhere in the flat region.
+
+\begin{table}[H]
+    \centering
+    \caption{Every placement of the 23-subcarrier band over the measured
+        path (\texttt{mic\_gain} $-6$\,dB).  SNR is the worst carrier's,
+        from the noise under the carrier; spread is the group delay's
+        maximum minus minimum inside the band.}
+    \label{tab:fm_band}
+    \small
+    \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    \textbf{Band (bins)} & \textbf{Hz} & \textbf{GD spread} & \textbf{worst SNR A$\to$B / B$\to$A} \\
+    \midrule
+    3--25 (article) & 281--2344 & 47\,ms & 26 / 21\,dB \\
+    4--26 & 375--2438 & 7.3\,ms & 44 / 32\,dB \\
+    5--27 & 469--2531 & 2.9\,ms & 45 / 34\,dB \\
+    6--28 & 562--2625 & 1.3\,ms & 45 / 35\,dB \\
+    \textbf{7--29 (system)} & \textbf{656--2719} & \textbf{1.1\,ms} & \textbf{44 / 36\,dB} \\
+    8--30 & 750--2812 & 1.3\,ms & 44 / 37\,dB \\
+    11--33 & 1031--3094 & 4.3\,ms & 39 / 38\,dB \\
+    12--34 & 1125--3188 & 4.3\,ms & 14 / 24\,dB \\
+    \bottomrule
+    \end{tabular}
+\end{table}
+
+The change is a frequency shift of the whole waveform and nothing else.
+\texttt{modes.SYSTEM\_BAND\_BINS} = (7, 29) is the band every link mode
+uses, and so do the fixed-point model, the C port and the boards:
+\texttt{gen\_vectors.py} takes every constant from
+\texttt{make\_modem}.  \texttt{FullOFDMModem()} and
+\texttt{Transceiver()} keep the article's bins 3--25, so the
+reproduction of Part~\ref{part:phy} and its figures are unchanged.  In
+AWGN a shifted waveform performs identically, so the ladder's measured
+sensitivities, the SNR output map and the LLR calibrations still hold.
+The fixed-point SNR estimate tracks the float model within 0.2, 0.4 and
+1.0\,dB at $-7$, 0 and $+15$\,dB.
+
+\textbf{The preamble moves with it.}  The Newman combs and the ZC
+symbol occupy the same band and are placed relative to its centre.  The
+shift is exactly four bins on purpose: the C port stores tone field~A
+as a repeated 32-sample block and field~B as a 64-sample one, which
+needs the comb centre at bin $\equiv 2 \pmod 4$.  The centre moves from
+14 to 18, the combs from bins 8, 12, 16, 20 / 10, 14, 18, 22 to 12, 16,
+20, 24 / 14, 18, 22, 26, and the pilots to bins 7, 10, 14, 18, 21, 25,
+29.  The preamble structure is otherwise unchanged.
+
+\textbf{The transmitter's low-pass follows the band.}  The clip-and-filter
+cutoff was a fixed 3\,kHz.  The 33-tap fixed-point FIR is already
+$-1.4$\,dB at 2.72\,kHz, so a moved band would have lost its top
+carriers to its own transmitter.  It is now the band's top bin plus 7
+bins (\texttt{OFDMModem.tx\_lpf\_hz}), which is exactly 3000\,Hz for
+the article's band and 3375\,Hz for the system band.
+
+Regenerating the golden vectors exposed two things.  The dead-carrier
+regression filtered its frame through the radio's 315\,Hz edge and
+required the old interleaver to \emph{fail}; with the band moved, that
+edge no longer reached any carrier.  The test now moves its simulated
+edge up with the band, so it still exercises the interleaver, and a new
+check requires the real 315\,Hz edge to cost the system band nothing.
+The sanitisers also found a latent left shift of a negative LLR in
+\texttt{rxd\_calibrated\_llrs}, undefined in C, which the new vectors
+were the first to reach.  It is now a multiplication, as in the Python
+twin.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\textwidth]{images/carrier_snr_article_band.png}\\[2mm]
+    \includegraphics[width=0.9\textwidth]{images/carrier_snr_system_band.png}
+    \caption{Per-subcarrier SNR of the rung-11 frames, the float
+        demodulator's estimate.  Top: the article's band (data carriers
+        375--2250\,Hz), lowest carrier at 6--11\,dB.  Bottom: the system
+        band (750--2625\,Hz), every carrier 23.5--29\,dB and no edge
+        dip.  Note the different vertical scales.}
+    \label{fig:fm_snr}
+\end{figure}
+
+On the boards, the same runs before and after the move
+(Table~\ref{tab:fm_after}):
+
+\begin{table}[H]
+    \centering
+    \caption{The radio stand before and after the band move, same runs.}
+    \label{tab:fm_after}
+    \small
+    \begin{tabular}{@{}p{4.6cm}p{4.6cm}p{4.6cm}@{}}
+    \toprule
+    & \textbf{Article band} & \textbf{System band} \\
+    \midrule
+    rung 11, 4 messages each way & 7 transmissions per direction,
+        message~3 failing every retry & 4 per direction, every frame
+        first try \\
+    per-carrier SNR & 6--21\,dB (lowest carrier 6--11) & 24--29\,dB on
+        every carrier \\
+    per-symbol SNR & 12--22\,dB, repeating with the content & 21--30\,dB \\
+    warm-up after a reflash & 434\,s, no capability handshake & 70\,s,
+        handshake both ways \\
+    speech, 40\,s each way & 14--45\,\% lost & 0.0\,\% lost, 68/68
+        frames each way at rung~12 \\
+    \bottomrule
+    \end{tabular}
+\end{table}
+
+The speech run is the strongest evidence.  Broadcast frames always
+carry the article's transpose interleaver, because any station must be
+able to read them, and rung~12 was one of the rungs that failed by
+content.  On the moved band those frames lost nothing.  The
+content-dependent floor that motivated both the spreading interleaver
+and the rung-7 acknowledgement cap (Section~\ref{sec:fm_first}) was
+this group delay.  Both remedies remain, because both are measured to
+cost nothing.  Whether the acknowledgement cap is still needed has not
+been re-measured.
+
+The band is chosen for these radios.  An SSB channel's
+300--2700\,Hz filter would clip the system band's top carriers, so the
+SDR path of Section~\ref{sec:cport_sdr} would need a band of its own.  There
+is no negotiation, because the preamble must be known before anything
+can be decoded: both ends must run the same build.
+
+\paragraph{Invariants left behind.}
+\begin{itemize}
+    \item Measure the end-to-end path, including its group delay against
+    the cyclic prefix, before placing a band in it.  Amplitude and noise
+    said the article's band was fine.  The group delay said it was
+    eighteen cyclic prefixes wide.
+    \item Shift the band by a multiple of four bins, or the Newman
+    combs leave the grid the C port stores them on.  Everything else
+    follows from the band.
+    \item The transmitter's low-pass follows the band; a fixed cutoff
+    under a moved band cuts the band.
+    \item \texttt{gen\_vectors.py} does not rebuild when \texttt{ofdm\_phy/}
+    changes; after a band change it must be run by hand.
+    \item A failure that repeats exactly with a frame's content is
+    distortion, not noise.  Decode the recording offline: if the host
+    receiver fails the same frames, the cause is in the waveform's
+    path, not in the board.
+\end{itemize}

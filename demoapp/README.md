@@ -15,6 +15,7 @@ adaptation, simplex access from `cport/station.c`).
 | `chanctl.py` | channel configuration CLI (third device) |
 | `smoke_test.sh` | automated end-to-end test at 25× time scale |
 | `board_console.py` | the same console against a **real board**, chosen by USB serial |
+| `radio.conf` | settings file for a board on a Baofeng (`ofdm_console --usb ... --config radio.conf`) |
 | `test_board_console.py` | host test that the board console's file envelope matches `app.c` byte for byte |
 
 The driver exports three Unix-socket "devices" (default `/tmp/ofdmchan/`):
@@ -99,7 +100,15 @@ The C console speaks both transports:
 ./build/ofdm_console --list                     # enumerate USB modems
 ./build/ofdm_console --usb                      # the only attached board
 ./build/ofdm_console --usb 3200470008... A      # a specific board, by serial
+./build/ofdm_console --usb 3200470008... A --config radio.conf
+                                                # ... with a radio's settings
 ```
+
+A board keeps its settings in RAM only, so a station on a radio
+attaches with its settings file every time. `radio.conf` holds the
+radio stand's settings (a Baofeng on each board), `load <file>`
+re-applies one at the prompt, and `--check-config <file>` validates one
+without a board. The format is in `docs/console.md`, "Settings file".
 
 In `--usb` mode nothing of the local DSP runs: the board's firmware
 already runs the whole PHY+station stack, and the console is a terminal

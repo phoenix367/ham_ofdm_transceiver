@@ -18,11 +18,17 @@ Everything runs through the local venv (`./venv/bin/python`); install deps with
   checks against worked examples from the article (CRCs, Base38/QTH, conv-code
   outputs, scrambler/interleaver sequences). Run after any change to `ofdm_phy/`.
 - `./venv/bin/python experiments/smoke_e2e.py` — end-to-end TX→channel→RX sanity
-  (13 cases incl. CFO, modes, STF and the −6 dB article channel).
+  (15 cases incl. CFO, modes, STF, broadcast and the −6 dB article channel).
 - `./venv/bin/python experiments/ber_per_simulation.py [--trials N]` — the main
   result (Figures 23-24), multiprocess sweep; ~2 min at 120 trials on 8 cores.
   Use `--trials 10` as a quick regression check of the whole chain.
 - `./venv/bin/python experiments/ota_demo.py` — multi-packet stream decode demo.
+- `./venv/bin/python experiments/interleaver_ab.py [--trials N]` — the
+  spreading interleaver (header ver 3) against the article's transpose,
+  paired, on the article channel and a dead-carrier arm (~1 min at 400).
+- `./venv/bin/python experiments/retry_limit.py` — the Python station's
+  retransmission limit, hold-off and give-up sequence jump over a
+  pass-through PHY (1 s; twin of the C `test_link.c` cases).
 - `./venv/bin/python experiments/stream_mode.py [--trials N]` — streamed
   bursts vs per-frame preambles (delivery, goodput, fitted dB cost).
 - `./venv/bin/python experiments/interference.py [--trials N] [--quick]` —
@@ -42,6 +48,21 @@ Everything runs through the local venv (`./venv/bin/python`); install deps with
   `--voice-start` (spawns the server from the lscodec venv) or a
   running server (`--voice-url`, in which case speech runs last and
   keeps the boards). `--merge` re-runs a subset into the record.
+- `./venv/bin/python host/audio_tap.py -s A=SERIAL -s B=SERIAL -t 60
+  -o PREFIX [--send B --count 3]` -- record what each board HEARS over
+  USB (the receive audio tap, `config audio_tap`): one time-aligned
+  12 kHz WAV per board, silence where it was not listening, plus a JSON
+  of gaps and board events. Needs the radio firmware. It holds the
+  boards' USB, so traffic goes through `--send`.
+- `./venv/bin/python tools/baofeng/band_response.py RX_PREFIX_BOARD --f1 100
+  --f2 4500 --ms 8000 --lead-ms 1500 -o PNG` -- the END-TO-END radio path
+  (board -> Baofeng -> Baofeng -> board) from a test chirp recorded with
+  `host/audio_tap.py --at A:0.3:chirp_lo=100 --at A:0.3:chirp_hi=4500
+  --at A:1:chirp=8000`: amplitude, group delay, harmonics, noise under the
+  carrier, and every placement of the 23-subcarrier band ranked (what
+  moved the system band). `tap_spectrogram.py PREFIX` draws a recording's
+  spectrograms; `carrier_snr.py PREFIX_BOARD` gives each recorded frame's
+  per-subcarrier SNR from the float demodulator.
 - `./venv/bin/python tools/baofeng/chirp_measure.py -o FILE` /
   `mic_sweep.py --dir DIR` / `reply_decode.py FILE` — the RADIO stand
   (board1 keys a Baofeng, a HackRF is the far end; they transmit on
@@ -517,6 +538,51 @@ Cross-module invariants that are easy to break:
   receiver re-checks those two types under key 0. One key per program
   in C (a global); the sweep keys its link 0x5A and its strangers 0.
   Both ends of a link must hold the same key; there is no negotiation.
+- COLOURED-NOISE MODE of the C streaming receiver's tone metric
+  (`rx_stream.c` `RXS_WHITEN`; `rxs_coloured()`; beacon `rx_colour`).
+  An open-squelch FM radio's hiss is ~30 dB louder at 300-1000 Hz than
+  at 3-5 kHz, and the shipped contrast (comb vs the whole 0-6 kHz band)
+  fires on it: ~1 NORMAL tone commit a second on the stand's hiss. In
+  noise COLOURED to that hiss it decoded 0/200 frames at any SNR, and
+  in WHITE noise it raised nothing -- so it is the spectrum alone.
+  Engaged, the receiver whitens bins by a learned log-domain noise
+  shape and references the contrast to the comb's reach band, scaled
+  (`cfac`) to keep the white-noise baseline. Invariants, each measured:
+  * CONDITIONAL. It engages only on a tilted shape (median of the reach
+    band's lowest third minus its highest; > 1 octave on, < 0.6 off;
+    FM hiss ~4.4), so a white input runs the shipped detector bit for
+    bit. Each half alone cost ~1 dB at the EXTREME knee in white noise
+    (211 -> 127/131 of 300 at -18 dB).
+  * The shape is a LOG average of log2(pow) - log2(block mean). The
+    ratio average under-read the dominant bins by 2.4 dB, because they
+    are most of the mean.
+  * The tilt is MEDIAN-based. The first measure, mean |deviation|,
+    engaged on one CW carrier's bin.
+  * Only NOISE teaches the shape. Not while decoding. Not away from the
+    BACKGROUND LEVEL (+-3 dB of a tracked log level, rebased after 60 s at
+    a new one). An FM carrier QUIETS the hiss, so a peer's 27-45 s
+    EXTREME frame is all search blocks 9-30 dB under it. A NORMAL receiver
+    learned that frame as its noise and fired 30-44x per 30 s of hiss
+    after it (16 failed headers/min on board A). The level must be the
+    TRUE one, log2(mantissa mean) - 2*exp: the block-floating-point
+    mantissas alone are level-invariant, and the first gate passed every
+    frame. Not after a STRONG
+    window (>= 64x thr^2): the plain threshold blocked learning on the
+    very hiss it is for. Not from a block with a bin 60 dB under the mean
+    (noiseless test streams learned their own preamble combs and lost a
+    broadcast group). Not from one with a bin 18 dB over the other reach
+    bins (a carrier's skirt). Steps are clipped to +-2 octaves.
+  * A notch ADDED to the bank restarts the fast learning phase. Without
+    the restart, the pre-notch carrier skirt engaged the mode and cost
+    the CW row 16.7 % PER at ISR +10 dB.
+  * The contrast scale: the shipped contrast counts the comb in its bin
+    total, so the reach band alone read 1.31 instead of 1.10 in white
+    noise. Without `cfac`, NORMAL made 97 commits in 90 s of white noise.
+  * A mode switch blanks one tone window, so no window mixes block kinds.
+  * Regression: `test_stream` "coloured noise" (the shipped detector
+    fails it). A/B any change with `-DRXS_WHITEN=0` on byte-identical
+    input; count TONE COMMITS (STREAM_DEBUG), not failed headers: the ZC
+    stage hides commits in white noise.
 - The C STREAMING receiver PREEMPTS (`rx_stream.c` "PREEMPTION",
   `RXS_PREEMPT`, `RXS_PREEMPT_LOG2_Q4`): the tone stage keeps
   evaluating windows during the ZC-wait, header and data states as a
@@ -692,6 +758,27 @@ Cross-module invariants that are easy to break:
     carrier-sense gate; a receiver that heard broadcast traffic within
     `BC_RX_HOLD_S` holds its own transmitter, because the gaps between
     groups are not idle channel.
+  * BROADCAST PTT HOLD (`config bc_hold`, UP_CFG 23, default ON;
+    beacon `bc_held`): a stream keeps PTT keyed between its groups on
+    mid-rail silence FED BY THE MAIN LOOP (`tx_silence`), not an idle
+    ISR, so the starved-DAC watchdog still drops the pin if the firmware
+    stops; the next group follows with no lead. Released at the
+    stream's end, at an EOB (the stats reply needs the channel), after
+    BC_HOLD_IDLE_MS (4 s) with nothing to send, after BC_HOLD_MAX_MS
+    (40 s) of carrier -- below every peer carrier-sense constant (the FM
+    squelch's 90-s quiet rebase) -- and on the host-gone reset. Groups
+    keyed inside a hold count in tx_frames but not ptt_keyups; the
+    beacon verdict reconciles keyups + held. The yield between groups
+    below is what a hold skips; the 40-s ceiling gives it back.
+    MEASURED on the radio stand (2026-11-28, SQL 0, 40 s of webvoice
+    speech each way at rung 11, back-to-back arms): it engages (A 30 of
+    31 groups held, one key-up for the stream) but buys no delivery --
+    lost 22.9 / 44.6 % (A->B / B->A) held vs 28.9 / 13.9 % per-group,
+    run-to-run spread larger than either. The loss is DATA-CRC failures
+    inside frames whose headers decoded (beacon type -3 typ 6), i.e. the
+    rung-11 ver-1 content failures (interleaver section), not keying.
+    Rung 10 was worse (~70 %), rung 7 too slow for real time (2.3 s per
+    2-frame group of ~1 s of speech).
   * Group size must be a power of two -- the SYNC descriptor carries
     log2(group) -- and is capped by air time (`bc_group_frames`): four
     26-byte frames are 9.2 s at rung 4 but over a minute at EXTREME,
@@ -945,6 +1032,148 @@ Cross-module invariants that are easy to break:
   burst_repro). The DEMODULATOR passes the whole matrix even bare --
   every field failure of the stress campaign lived in carrier sense,
   which is why CS gets the scenario suite.
+- FM NOISE SQUELCH in carrier sense (`csense.c`; beacon `rx_colour`
+  bits 3-4). An FM radio with its squelch OPEN is loudest with nothing
+  on the air. The stand measured idle hiss at rms 13400 and a received
+  frame 9 dB under it, which INVERTS the energy detector: each peer
+  carrier's quieting pulled its floor down, and the returning hiss read
+  busy for the 300-s rebase. Both boards held their transmitters (0/6
+  messages).
+  * Detection works like a radio's own noise squelch (the BK4819's
+    "Ex-noise"): the discriminator noise above the voice band QUIETS
+    when a carrier is present.
+  * The feed (ISR, integer) runs a 6th-order elliptic high-pass, flat
+    from 3.6 kHz and -56 dB below 2.9 kHz, into an 85-ms average.
+  * A frame has nothing above 3.3 kHz. The hiss there is 23-34 dB over
+    the converter's floor. The QUIETING is not always deep: 25 dB on A
+    one morning, 8 dB (median) on A and 9.5 dB on B that evening --
+    under a carrier the far radio's own transmit noise (its mic line,
+    pre-emphasised) comes through above 3.6 kHz. Idle hiss is steady:
+    the quietest 1 % of its 85-ms averages are 1.9-2.9 dB under the
+    median.
+  * The first try, a 4th-order 3.2 kHz filter, let the frame's 2-2.7
+    kHz content leak in and saw only 10 dB.
+  * Every 40 ms the module tracks two levels: the floor (drops at once,
+    bounded below at 8, climbs only 2x per 6 h; it starts at the
+    measured converter level ~64) and the hiss (from windows 18 dB over
+    the floor -- and, after a 25-window acquisition, only from those
+    within 3 dB of the current hiss level, CS_HF_LEARN).
+  * The hiss must NOT learn from a carrier's windows. They sit 18+ dB
+    over the floor too, so the first rule took them as hiss and the
+    estimate sank to the frame's own level within ~2 s: the quieting of
+    a long frame vanished. A hiss that really drops more than 3 dB is
+    caught by the 90-s quiet rebase.
+  * The floor is the CONVERTER's noise, a hardware constant; keep its
+    climb multiplicative and SLOW. A linear climb rose to within 18 dB of
+    300x louder hiss in 20 s. 2x per 10 min lost board B's weaker hiss
+    (~38 dB vs A's ~50) after ~40 min of idle: the verdict released, and
+    the inverted energy detector held B for its 300-s rebase (6 messages
+    queued, none sent). `cstest` scenario 12 catches this (an hour of
+    B-level hiss).
+  * A squelched radio's frames can sit 18+ dB over the floor as well
+    (their HF is the far radio's transmit noise), so they DO count as
+    hiss. Only the time constant below keeps a squelched radio out of
+    FM mode, and a long EXTREME train on a squelched radio can still
+    flip it -- one reason the receive gate has a strong-preamble pass.
+  * "Open-squelch FM" needs hiss most of the time: on after ~10 s, off
+    only after ~3 min without it, so a 45-s frame cannot flip it.
+  * Busy = quieted 5 dB under the hiss for 80 ms. Release at 3 dB under
+    it for 80 ms. It was -8/-5 dB, set on the 26-dB morning; at 8 dB of
+    quieting 39 % of A's carrier windows then read idle. A quieting held
+    90 s is a closed squelch and gets rebased.
+  * Otherwise the energy detector decides, unchanged.
+  * Measured on the SQL-0 recording: busy exactly B's carrier (4.4 s,
+    was 64 s). Busy comes 240 ms into the 0.4-s PTT lead; idle comes
+    80 ms after the carrier ends.
+  * `cstest` scenarios 7-14; the shipped verdict fails 8 and 9, the
+    10-min floor climb fails 12, and either the old hiss learning or
+    the old -8 dB threshold fails 13 (an 8-dB-quieting 45-s carrier).
+- RECEIVE GATE (`rx_stream.c` "RECEIVE GATE", `rxs_set_gate` /
+  `rxs_carrier`; firmware `config rx_gate`, UP_CFG 22, default ON;
+  beacon `rx_gate`/`rx_gated`). An IDLE receiver commits nothing: a tone
+  peak may start a frame (or preempt one) only if carrier sense saw a
+  carrier when the peak's tone field began and still does. Why: an
+  open-squelch FM radio's hiss made the receivers commit every ~3 s
+  even with the coloured-noise mode, each a stretch of deafness and at
+  EXTREME a data block of tens of seconds. Invariants:
+  * TIME-ALIGNED, not "now". The receiver can run seconds behind the
+    air after a commit, so the tick stamps one bit per 256 CAPTURED
+    samples beside the FIFO (`g_car_bits`, `cs_carrier()` on each
+    sample's own running averages) and the receive loop pushes each
+    chunk with its bits (`rxs_carrier`). `cs_busy()` -- the transmit
+    gate's verdict, not called during walks or TX, and only at 1 kHz
+    from a main loop that blocks 2.3 s in a commit -- is NOT the source.
+  * `cs_carrier()` judges only where it can: FM mode -> quieted 5 dB;
+    a QUIET input (energy floor < CS_GATE_QUIET 1e6) -> 64x the floor
+    (the verdict's 9x flickered on a squelched radio's idle, which
+    wanders 10 dB); anything else (SSB-like loud noise, an FM radio
+    before its hiss is learned, the first second) -> always 1, gate
+    OPEN. Energy cannot see a frame under such noise.
+  * The flag may rise up to GATE_LATE (0.3 s) into the tone field (the
+    noise squelch's delay with no PTT lead) and may flicker up to
+    GATE_HANG (0.5 s) inside one transmission.
+  * A preamble >= GATE_STRONG_X (512) x thr^2 passes WITHOUT the flag
+    (gate 1; gate 2 is strict, for tests): carrier sense can misjudge
+    an input, and a gate that trusted it alone makes the board deaf.
+    Measured over all six stand recordings: commits on noise scored
+    1..105 x thr^2, every decoded frame >= 944 x (NORMAL >= 1953).
+  * Only the search and the challenger are gated; a decode in progress
+    and burst/broadcast walks never are. The library default is OFF
+    (demoapp, host tools, every golden test unchanged).
+  * Replay (`interf_rx -g`, the firmware's stamping over a recording
+    with the own-TX gaps cut): the same frames decode with the gate on
+    as off on all six recordings; every EXTREME false start on idle
+    input is refused; the NORMAL attempts that remain are under real
+    carriers (the peer's 27-s EXTREME frame).
+  * On an SSB radio (white receiver noise) FM mode can engage falsely
+    -- white noise has HF above 64x the floor -- and the gate then
+    passes only strong preambles: set `rx_gate 0` there.
+  * ON THE BOARDS (2026-11-27, SQL 0): steady idle hiss made 0 failed
+    starts per ~4-min window with the gate on AND off -- the
+    coloured-noise mode already suppresses those, so the gate's idle
+    work is the first minutes after a reset (9 / 6 starts refused while
+    the noise shape was learned) and the edges of traffic (25 / 40
+    refused across a 20-message A->B run, which delivered 20/20, median
+    3.1 s, both beacons clean). An idle A/B shows nothing; count
+    `rx_gated` and failed events around traffic instead.
+  * Regressions: `test_stream` "receive gate" (strict refusal, lead,
+    late flag, stale carrier, strong pass), `cstest` 13-14.
+- RECEIVE STATE (`usb_radio_main.c` `rx_state_tick`; beacon
+  `rx_state`/`rx_dropped`; protocol §3.7). The radio board is IDLE --
+  every receiver muted through `follow_rung`, transmitter held -- unless
+  a host program is attached, and RECEIVING otherwise. Why: with no host
+  the board still decoded and ACKED the peer's messages into a 4 kB USB
+  queue nobody read (lost, while the sender believed them delivered),
+  and noise could start frames and block the main loop for nobody.
+  Invariants:
+  * Attached = a command within RX_HOST_GONE_MS (10 s) and no goodbye
+    since. NOT the LED's 3 s: the main loop blocks ~2.3 s in one commit
+    and the pings queued behind it arrive together, and a liveness gap
+    must not reset a board mid-frame. Every host program pings at 1 Hz
+    (both consoles, board_bench, audio_tap, kiss_bridge, ip_tun,
+    voice_bcast's keepalive thread; `OfdmModem.events()` pings on every
+    call) -- a new host tool that goes quiet for 10 s loses its traffic.
+  * Leaving RECEIVING RESETS the transfers (`station_drop_traffic`, plus
+    the broadcast source/hold/stats state and the walks): queued and
+    in-flight messages and every owed reply are dropped. The first
+    version instead stayed RECEIVING until its own traffic finished, and
+    on the stand a console that quit with a message unacked left the
+    board keying it into the NEXT session ("send without any message").
+    A frame on the air is CUT (generator closed; the 2048-sample DAC
+    FIFO drains in 0.17 s, then the normal end path drops PTT; `g_tx_cut`
+    keeps it out of `tx_short`) -- an EXTREME frame would otherwise key
+    for up to 45 s after the host left. The link identity (seq,
+    ladder, peer record) is kept on purpose -- a reset seq can land on
+    the peer's last one and be taken for a duplicate -- and partials are
+    abandoned by the give-up rules (seq jump, poisoned burst id).
+    `test_link` "drop traffic" pins it; each removed clear fails it.
+  * A broadcast cut off with groups on the air stays "incomplete", so
+    the next `bcast` closes it with an EOS first (the superseded rule);
+    one that never keyed is dropped silently.
+  * A muted detector does not learn, so the noise shape restarts after
+    each IDLE period; the receive gate covers that first minute.
+  * Measuring an idle channel now needs a console attached; a board
+    alone reads `listening none`.
 - The IDLE DAC must be PARKED AT MID-RAIL explicitly (usb_radio_main
   tx-end path). The tick only writes the DAC while transmitting, so
   without the park the pin HOLDS the frame's last sample -- anywhere in
@@ -1009,6 +1238,41 @@ Cross-module invariants that are easy to break:
   a loss when the channel is idle (a busy channel means the peer may be
   answering at a slower rung); stations reply only to frames that carried
   data (no ack-of-ack loops).
+- SYSTEM BAND (`modes.SYSTEM_BAND_BINS` = bins 7..29, 656-2719 Hz;
+  `make_modem(..., band_bins=)`). Every link mode, the fixed model, the C
+  ROM (gen_vectors takes everything from `make_modem`) and the boards use
+  it; `FullOFDMModem()`/`Transceiver()` keep the article's bins 3..25, so
+  the reproduction is untouched. Why: measured end to end through the FM
+  radios (`tools/baofeng/band_response.py`, the board's test chirp with
+  `config chirp_lo/chirp_hi`), the article band's group-delay spread is
+  47 ms (the 300 Hz sub-audio high-pass) against a 2.67 ms cyclic prefix
+  -- ISI that failed rung-11 frames by CONTENT, the same message on every
+  retry; bins 7..29 measure 1.1 ms. Invariants:
+  * Shift by a MULTIPLE OF 4 bins only: the Newman combs sit at
+    bin_center -6..+8 and need bin_center = 2 (mod 4) -- tone field A is
+    stored as a 32-sample block in C (`gen_vectors` asserts the
+    periodicity). Everything else (pilots, ZC, masks, reach band, search
+    words) follows from the band.
+  * The TX clip-and-filter low-pass follows the band
+    (`OFDMModem.tx_lpf_hz` = top bin + 7 bins: 3000 Hz for the article's
+    band exactly, 3375 Hz for the system's). A fixed 3 kHz cut a moved
+    band's top carriers (the 33-tap fixed FIR is -1.4 dB at 2.72 kHz).
+  * The gen_vectors rule `$(GEN): gen_vectors.py` does NOT see changes
+    under ofdm_phy/: run `gen_vectors.py` by hand after any band change.
+  * `test_stream` "dead carriers" moves its simulated radio high-pass up
+    with the band (DEADCAR_SOS) so the interleaver check keeps its teeth,
+    and checks that the REAL edge (RADIO_HP_SOS, 315 Hz) costs the system
+    band nothing.
+  * An SSB channel (sdr_driver, 300-2700 Hz filters) now cuts the top
+    carriers: the system band is chosen for the FM stand.
+  * MEASURED on the stand after the move (2026-11-28, same runs as on the
+    article band): rung 11 delivered 4/4 messages in 4 transmissions each
+    way (7 for 4 before, the same message failing every retry); per-carrier
+    SNR 24-29 dB on every carrier (6-21 dB before, the lowest carrier
+    6-11); post-flash warm-up 70 s with the handshake both ways (434 s,
+    none); webvoice speech, 40 s each way at rung 12: 0.0 % lost, 68/68
+    frames both ways (14-45 % lost before). `results/radio_captures/
+    2026-11-28_band7_r11_NOTES.txt`, `results/board_bench_band7_speech.*`.
 - `modes.py` defines SNR-adaptive presets (NORMAL 4×/ROBUST 16×/EXTREME 64×
   tiling → ≈ −7/−13.5/−19 dB sensitivity). Constraints: `detect_fft_len` must
   divide the tone-field lengths (`newman_tile·fft_bins`); each mode's
@@ -1068,6 +1332,121 @@ Cross-module invariants that are easy to break:
   controller directly ignored both, so a peer that declared "nothing
   above rung 6" got a rung-10 QAM16 broadcast train it could not decode,
   with every counter healthy on both boards.
+- SPREADING INTERLEAVER, header ver 3. Twins: `interleaver.py`
+  `spread_interleave` (float/fixed `fec="cc2"`) and C
+  `spread_interleave_u8` (`TX_FEC_CC2`). The article's transpose stays
+  the default and the only interleaver the article checks see.
+  * Why: the transpose turns a dead subcarrier into a CONTIGUOUS
+    128-coded-bit hole whenever R = n_syms*mu is a multiple of 64 (a
+    50 %-dense window at R % 64 == 32). Over an FM radio's sub-audio
+    high-pass, decode success went by frame LENGTH, all-or-nothing:
+    57-byte QAM16 R1/2 failed, 77 B passed, and R2/3 the reverse.
+    Measured over the real radios.
+  * The map: coded i goes to (617*i) mod n. 617 is prime (a permutation
+    below 617 symbols) and 41 mod 64 (consecutive bits >= 4 carriers
+    apart). It came out best of the candidates at the FEC level, with
+    PER about halved under fading and dead carriers.
+  * Cost: 491, and transpose-then-LCG, were worse. At most ~0.1 dB on
+    the article's synthetic channel at QPSK R1/2 (pooled p ~0.01; the
+    fresh replication alone was n.s.).
+  * Signalling: `fec` = ver - 1 everywhere in C, so 0/1 keep the old
+    `use_ldpc` meaning. Receivers refuse any other ver (old firmware
+    refuses ver 3 at the header rather than misdecoding).
+  * When it is used: only to a peer that declared `CAP_IL2` (bit 6),
+    via `station_tx_fec()`, which the firmware and demo-app build
+    callbacks consult. CAPS frames are ALWAYS ver 1 (`building_caps`,
+    the record a stranger or a downgraded peer must read), and so are
+    broadcasts and BCSTAT (public).
+  * Consequence: a link runs ver 1 until its first caps exchange.
+  * Regressions: `test_stream` "dead carriers" (cheby1 SOS from
+    gen_vectors; ver 1 must FAIL as the control, ver 3 must decode);
+    `test_rx`/`test_bits` goldens; `test_link` "il2".
+- ACK RUNG CAP (`station.h` `ST_ACK_RUNG_MAX` = 7, Python
+  `ACK_RUNG_MAX`). No-data acks, bitmap acks and CAPS records go at
+  min(control rung, 7). Data frames are not capped.
+  * Why: on the radio stand, the high-pass made rungs 9, 11 and 12 fail
+    by frame CONTENT, at every length and at any SNR (a distortion
+    floor). An ack is resent identical, because a one-way transfer
+    varies only its 2-bit id. Its sender never times out on it, so
+    nothing adapted.
+  * Measured: B->A stalls of 70-150 s every 3rd-4th message, ending
+    only when B's ladder fell to EXTREME.
+  * Rung 7 decodes every content under both interleavers. Rung 8 is
+    clean only under ver 3, and CAPS records are ver 1.
+  * Do not raise the cap to "rung - 1 for margin": the control class
+    already does that, and it is the wrong kind of margin.
+  * The reply budget assumes the capped rung for an ack reply. An
+    uncapped peer answers faster, so the budget stays conservative.
+  * Regressions: `test_link.c` "ack cap" (fails with the cap removed)
+    and `experiments/retry_limit.py`.
+- RECEIVE AUDIO TAP (`src/audtap.c`, key 5 `audio_tap`, `EVT_AUDIO`;
+  host `host/audio_tap.py`). It records a board's input over USB
+  instead of dumping the 5.5 s `g_cap` ring over JTAG (200 s per board,
+  halted). Invariants:
+  * The tap reads `g_cap` through its OWN index and never moves
+    `g_cap_r`. Do not feed it from the receive path: `rxs_push` blocks
+    ~2.5 s at a commit and then catches up at ~20x real time, so a tap
+    there sheds exactly around frames.
+  * The FIFO index stands still during own TX and overruns, so the ISR
+    counts every tick (`g_tick`) and records a SEAM (index,
+    tick - index) wherever that offset changes (`audtap_note`). Frames
+    carry the first sample's tick and never span a seam.
+  * It stages a frame only while the 4 kB USB ring keeps room for a
+    full `EVT_MESSAGE` plus a status. `usb_modem_tick` does NOT retry a
+    message that finds no room; it is lost after the station acked it.
+    The static assert on `TAP_ROOM` holds that line.
+  * `test_tap` simulates ISR, transmissions, overruns and a lagging
+    host, and checks every sample against its tick.
+  * HOST reads need long timeouts and one reader thread per board. A
+    pyusb bulk read that times out mid-transfer throws away the bytes
+    it had received. Measured with one loop polling both boards: 5 ms
+    lost 45 of 391 tap frames in 6 s (10103 parser resyncs); 50 ms
+    still lost about 1 in 1300, because a 4096-byte read outlasted its
+    timeout. `audio_tap.py` uses 1 s per board thread.
+- RETRANSMISSION LIMIT (`station.h` `ST_MAX_TRIES` = 8, config key 21
+  `max_tries`, 0 = unlimited; Python twin `station.py` `MAX_TRIES`).
+  There used to be none: on the radio stand a board whose peer had gone
+  (radios off) re-keyed one 44-s EXTREME fragment every ~70 s for two
+  hours, and only a reset stopped it. Invariants:
+  * Count TRANSMISSIONS, not timeouts. A peer frame that acks nothing
+    still clears `await_until`, so a one-way link retransmits without
+    ever timing out (`test_retry_limit_one_way`). The count is per
+    stop-and-wait fragment (`pending.tries`), or per ack-requesting
+    window or probe (`btx.tries`, reset by ANY bitmap). CAPS keeps
+    `CAPS_TRIES`. `enforce_limit` runs in the timeout path (so the drop
+    is reported at once, not after the hold-off) AND before every
+    transmission.
+  * A drop sets `peer_lost`, which gives every later message
+    `ST_LOST_TRIES` (2) until any frame of the peer's is decoded.
+  * Hold-off: from the 2nd consecutive timeout, `not_before` adds 1x,
+    2x, then 3x the station's own last frame's air time (`last_air_s`,
+    set in the `station_poll_tx` wrapper). It does NOT draw from the
+    rng, so seeded runs keep their backoff sequence. Separate from
+    `rto_backoff`, which stretches the listen window.
+  * A mid-message give-up SKIPS a sequence number (`seq_jump`), and the
+    receiver discards BOTH partial reassemblies on any new seq other
+    than last + 1 (`rx_seq_check`, `stats.rx_discards`). Without it the
+    next message is appended to the dead one's head and delivered as
+    one. This only works because everything else keeps "+1" true. CAPS
+    frames take a seq, so none goes out while `legacy_partial()`; an
+    owed reply waits, and a kick is not cleared then. `seq_jump`
+    rewinds every legacy message in flight to byte 0, because the peer
+    drops both streams. A burst that takes over a legacy-started
+    message (the ladder climbed mid-message) resends from byte 0 into
+    `assembly[0]`, the legacy bulk buffer, so it takes the jump too, and
+    the receiver drops a legacy bulk partial when a new transfer's first
+    block lands. Do NOT "fix" that takeover by refusing to burst a
+    started message: a file part begun at the EXTREME bootstrap would
+    then finish in 32-byte stop-and-wait fragments.
+  * An abandoned burst id (give-up, REFRAG, `station_abort_bulk`) goes
+    into `btx_poison` and is skipped at engage until a bitmap proves the
+    peer's `brx` moved on. Otherwise the 2-bit id wraps after four
+    transfers into a stale partial with the same n and fragment size,
+    which is exactly what equal-size file parts look like.
+  * Hosts: an `EVT_LOG` "message dropped: ..." line is sent even with
+    `diag_stream` off, and the status frame grew to 46 bytes for
+    `dropped` (u16 at 44, absent = 0). "Queues empty, nothing pending"
+    no longer implies "delivered". Check `dropped`.
 - `rto_backoff` is reset by any CLEAN exchange, not only by one that
   produces a usable timing sample. `rto_sample` was its only reset and
   it is skipped for streamed windows, so one timed-out window ratcheted

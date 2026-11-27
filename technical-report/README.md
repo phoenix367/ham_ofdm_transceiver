@@ -26,6 +26,8 @@ Output: `build/OFDM_Transceiver_Technical_Report.pdf`.
   `verify_article.py`, `fixed_point.py`, and `demo_wav.py` output
   (re-run those scripts to refresh the captures)
 - `images/` — mermaid `.mmd` sources (rendered by the Makefile) and
-  measured plots copied from `../results/` (regenerate with the
-  corresponding experiments before rebuilding if the results changed)
+  measured plots copied from `../results/` and, for the radio-stand
+  section, `../results/radio_captures/` (regenerate with the
+  corresponding experiments or `tools/baofeng/` scripts before
+  rebuilding if the results changed)
 - `references.bib` — bibliography

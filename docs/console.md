@@ -10,6 +10,9 @@ modem runs:
 ./ofdm_console --list                       # enumerate attached boards
 ./ofdm_console --usb [serial] [name]        # USB mode: a terminal onto a real board's
                                             # own station (usb-protocol.md)
+./ofdm_console --usb [serial] [name] --config radio.conf
+                                            # ... and apply a settings file at attach
+./ofdm_console --check-config radio.conf    # check a settings file, no board needed
 ```
 
 `board_console.py` is the Python equivalent of USB mode (same commands,
@@ -20,11 +23,15 @@ the tail).
 
 ## Commands
 
-Delivered transfers (ARQ: tracked, retransmitted until acknowledged):
+Delivered transfers (ARQ: tracked and retransmitted until acknowledged,
+or until the retransmission limit drops them -- 8 unanswered sends by
+default, `config max_tries`; the board then logs `message dropped: ...`
+and `stats` counts it):
 
 | command | what it does |
 |---|---|
 | `send <text>` | interactive message; jumps ahead of bulk traffic |
+| `load <file>` | apply a settings file (see "Settings file") |
 | `sendfile <path>` | file over burst ARQ, DEFLATEd whole first (magic 0x04/0x03; received as `rx_<name>`) |
 | `bulk <n>` | queue an n-byte test pattern |
 
@@ -40,10 +47,10 @@ Configuration and diagnostics:
 | command | what it does |
 |---|---|
 | `config` | ask the board for its current settings (the settings live there) |
-| `config <key> <val>` | set one: `rung_ceiling burst_window burst_stream freq_trim_mhz audio_tap anchor diag_stream win_max` |
+| `config <key> <val>` | set one, e.g. `rung_ceiling`, `burst_window`, `win_max`, `max_tries` (sends before a message is dropped; 0 = never); every key is in [modem-protocol.md §9](modem-protocol.md) |
 | `debug [on\|off]` | the board's diagnostic event stream + printing (one command does both) |
 | `status` | rung (the next frame's; `last tx N` when it differs), SNR, die temperature, queues, peer capabilities, broadcastfile feed progress |
-| `stats` | frame counters |
+| `stats` | frame counters: tx, rx, timeouts, retransmissions, messages dropped at the limit |
 
 ## Behaviors worth knowing
 
@@ -68,7 +75,7 @@ Configuration and diagnostics:
   run: capabilities, message size, window, rung ceiling. `capabilities
   unknown` means no bulk exchange has happened yet.
 - Socket mode adds channel-side knobs (`stream on|off`, `window <n>`,
-  `compress on|off`, `tune <hz>`) — see `help` in the console.
+  `tries <n>`, `compress on|off`, `tune <hz>`) — see `help` in the console.
 
 ## Scripted: the two-board benchmark
 
@@ -134,6 +141,41 @@ mode exposes: the on-wire SNR estimate reads ~9 dB above the configured
 AWGN level (10 dB set -> 19 dB read, 3 -> 15), and the rate ladder has
 no notion of fading depth. Neither is the mode's business; both are now
 measurable without a real channel.
+
+## Settings file (USB mode)
+
+A board's settings live in its RAM. A reset or power cycle puts it back
+on the wire input (`rx_input 0`) with no PTT lead, and a radio link then
+fails silently, so a radio station should attach with its settings
+file:
+
+```bash
+./ofdm_console --usb 3200...3436 A --config radio.conf
+```
+
+The file is applied right after attach. The console then asks the board
+for its `config`, so the line printed is what the board actually holds.
+`load <file>` at the prompt re-applies a file, and `--check-config
+<file>` validates one without a board, printing what it would send.
+
+The format is one setting per line:
+
+```
+# comment to the end of the line; blank lines are ignored
+rx_input 1           # key value -- the keys of the config command
+config ptt_lead 400  # a leading "config" is accepted too
+```
+
+- **Values** are whole integers (`0x` hex accepted).
+- **Errors.** A file with any error (unknown key, missing or non-integer
+  value, extra token) applies nothing, and each error is reported as
+  `file:line`. A typo must not leave a radio half-configured.
+- **`chirp`** is refused. It is an action that keys the radio, not a
+  setting, and a file applied at every attach must never transmit.
+- **`demoapp/radio.conf`** holds the radio stand's settings (a Baofeng
+  on each board).
+
+The Python `board_console.py` does not read settings files.
 
 ## PTT for a radio (boards only)
 
@@ -208,7 +250,13 @@ the response, the noise floor, the recommended `mic_gain` -- is in
 
 Both consoles say goodbye to the board (`CMD_DISCONNECT`) on `quit`,
 on end of input and on Ctrl-C, so the board's "host attached" LED state
-drops at once instead of 3 s after the last keepalive. A crash or a
+drops at once instead of 3 s after the last keepalive. The radio board
+then goes IDLE: it decodes, acknowledges and transmits nothing, and the
+peer's messages time out at their sender
+([modem-protocol.md](modem-protocol.md) §3.7). Quitting also RESETS the
+board's transfers: a message or file still queued or unacknowledged is
+dropped, not sent later. Wait for `status` to show the queues empty and
+nothing pending before you quit. A crash or a
 pulled cable still relies on the timeout. The Python driver sends it
 from `OfdmModem.close()`, so every Python host program that closes
 cleanly (`board_console.py`, `board_bench.py`, the webvoice server, the

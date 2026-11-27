@@ -74,7 +74,7 @@ python3 -m venv venv
 ## Layout
 
 - `ofdm_phy/` — the PHY implementation
-  - `ofdm.py` — OFDM modem: 12 kHz / 128-bin FFT, 300–2400 Hz band (23 subcarriers,
+  - `ofdm.py` — OFDM modem: 12 kHz / 128-bin FFT, 300–2400 Hz band (the article's; the system modes in `modes.py` use 656–2719 Hz) (23 subcarriers,
     93.75 Hz spacing), 7 Zadoff-Chu pilots, 25% cyclic prefix, 4× symbol tiling
     (~6 dB coherent gain); Newman tone + Zadoff-Chu preambles, CFO estimation,
     ZF/Wiener channel estimation, MMSE equalization, LLR output
@@ -262,6 +262,20 @@ smoke runs can't clobber the reference):
   bulk message at fragment boundaries (LC flag bit2 = stream id, two
   reassembly buffers) — an urgent message injected mid-bulk arrives ~23 s
   before the bulk completes instead of after it.
+- **Spreading interleaver** (`interleaver.py` `spread_interleave`,
+  `build_frame(fec="cc2")`, header ver=3; C `TX_FEC_CC2`, negotiated by
+  the capability bit `CAP_IL2`). The article's 16-column transpose turns
+  a dead subcarrier into a contiguous 128-coded-bit hole whenever the row
+  count is a multiple of 64, so decoding over an FM radio's sub-audio
+  high-pass failed by frame LENGTH, all-or-nothing (QAM16 R1/2 at 57 B,
+  R2/3 at 77 B, confirmed over the real radios). Coded bit i goes to
+  (617·i) mod n instead:
+  - every dead-carrier case decodes, across 31 lengths and all three
+    rates;
+  - per-carrier fading PER is about halved at the FEC level;
+  - at most ~0.1 dB is lost on the article's synthetic channel.
+
+  Details and the A/B: `docs/phy.md`, `experiments/interleaver_ab.py`.
 - **LDPC** (`ofdm_phy/ldpc.py`, `build_frame(fec="ldpc")`, header ver=2):
   rate-1/3 IRA, N=768/K=256, girth≥6, linear-time accumulator encoding,
   normalized min-sum (deliberately: min-sum is scale-invariant, and the
@@ -719,6 +733,12 @@ choices are documented in code:
 - The tone-preamble metric is an in-mask/out-of-mask power-contrast ratio
   (the plain energy fraction with a fixed 0.05 threshold is SNR-dependent and
   fails below ~0 dB).
+- The SYSTEM band (every link mode, the C port, the boards) is the article's
+  moved up four subcarriers, to bins 7..29 (656–2719 Hz): measured through the
+  FM radios, the article's 300–2400 Hz sits on their sub-audio high-pass,
+  whose group delay (47 ms across the band) is far past the cyclic prefix.
+  `FullOFDMModem()` and `Transceiver()` keep the article's band, so the
+  reproduction and its BER/PER figures are unchanged (docs/phy.md).
 - Preamble bins are scaled (×2 for ZC, ×√5.75 for tones) so the preamble has
   the same per-sample power as data symbols; without this the preamble region
   sits ~7 dB below the frame-average SNR and the claimed −9 dB sensitivity is
