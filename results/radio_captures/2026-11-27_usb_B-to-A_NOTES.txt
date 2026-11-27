@@ -1,0 +1,34 @@
+Two-Baofeng radio stand, 2026-11-27. Recorded over USB with the receive
+audio tap (host/audio_tap.py, firmware with ST_ACK_RUNG_MAX = 7 and the
+tap): both boards for 150 s, B submitting six 54-byte messages to A, one
+every 10 s, starting from a fresh boot (EXTREME bootstrap).
+
+Files: *_A.wav / *_B.wav  12 kHz mono int16, DC-blocked, exactly what each
+board's capture FIFO held. Silence = the board was not listening (its own
+transmission incl. the 400 ms PTT lead). *_A.json / *_B.json  gaps,
+board status changes, deliveries, submissions (host time). The two files
+start within 1 ms of each other (first_frame_host_s), and each board's
+12 kHz clock drifts < 56 ppm from the other, i.e. < 9 ms over the run.
+
+Gaps = own transmissions (start s, length s):
+  A: 29.41 +27.45 (EXTREME reply)   88.71 +1.22 (NORMAL ack)
+  B:  1.07 +27.45 (EXTREME, msg #1)  57.77 +1.54  69.74 +1.54  86.18 +1.58
+     90.79 +1.58  113.22 +1.58 (NORMAL data)
+
+Host decode of the recordings (cport/build/interf_rx -m 0 -m 1 -m 2), the
+header start of each frame; matches the boards' own event logs:
+  board A hears B:  7.28 s EXTREME decoded (+16.2 dB)
+                    58.55, 70.51 s NORMAL header OK, DATA CRC FAIL (msg #1 retries)
+                    86.96 s NORMAL decoded (+22.5 dB) -> delivered at 87.8 s
+                    91.57, 113.99 s NORMAL header OK, DATA CRC FAIL (msg #2)
+  board B hears A: 35.62 s EXTREME decoded, 89.48 s NORMAL ack decoded
+
+Only 1 of 6 messages was delivered inside the recording: B's QAM16 data
+frames (rungs 11-12) failed A's data CRC on identical retries, the
+content-dependent failure the high-pass sweep predicted for data frames.
+Both beacons clean afterwards (no cap_overruns, underruns or faults), so
+the tap did not cause it.
+
+Also here: 2026-11-27_jtag_board{A,B}.wav -- the 5.5 s g_cap rings dumped
+over JTAG after one exchange each (A: B's 54-byte data frame, decoded at
+sample 44708; B: A's 1-byte rung-7 ack, decoded at 53180).

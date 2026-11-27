@@ -1,0 +1,20 @@
+2026-11-28 ~02:01, the same rung-11 run as 2026-11-28_r11_* (4 x 54-byte
+bulk messages each way, rung_ceiling 11, radio.conf, audio tap on both
+boards), after the SYSTEM BAND moved from bins 3..25 (281-2344 Hz) to bins
+7..29 (656-2719 Hz) -- modes.SYSTEM_BAND_BINS, chosen from the end-to-end
+chirp measurement (2026-11-28_chirp_*, tools/baofeng/band_response.py).
+
+                         article band (r11_*)    system band (band7_r11_*)
+transmissions A->B        7 for 4 messages        4 for 4 messages
+transmissions B->A        7 for 4 messages        4 for 4 messages
+rung-11 data CRC fails    3 A->B, 3 B->A          0 / 0 (every frame first try)
+per-carrier SNR           6-21 dB (lowest carrier  23.5-29 dB, smooth, no edge
+                          6-11 dB, 750 Hz dip)     dip (750 Hz carrier 27.6)
+per-symbol SNR            12-22 dB, repeating      21-30 dB
+                          exactly with content
+post-flash warm-up        434 s, no handshake      70 s, handshake both ways
+                          (00:41 run)
+
+Offline decode (cport/build/interf_rx -m 0, rebuilt on the new ROM) of
+what each receiver heard: all 8 data frames QAM16 2/3 ver 3, type +1.
+Plots: *_spec.png, *_frames.png, 2026-11-28_band7_r11_carrier_snr.png.

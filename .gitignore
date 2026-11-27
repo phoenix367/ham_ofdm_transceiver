@@ -21,3 +21,6 @@ demoapp/rx_*
 
 # two-board benchmark scratch (received files, logs, speech source)
 results/board_bench_work/
+
+# KiCad lock files (an open editor session)
+~*.lck

@@ -24,7 +24,8 @@ from ofdm_phy.fixed.dsp import (HilbertFIR, NCO, cordic_atan2,
                                 _CORDIC_ATAN, _CORDIC_GAIN_Q15)
 from ofdm_phy.crc import crc8_lte, crc16_ccitt
 from ofdm_phy.scrambler import scramble, descramble
-from ofdm_phy.interleaver import interleave, deinterleave
+from ofdm_phy.interleaver import (interleave, deinterleave, spread_interleave,
+                                  spread_deinterleave)
 from ofdm_phy.coding import CCLTEBPSK_13, CCLTEBPSK_12, CCLTEBPSK_23, CCLTEBPSK_34
 from ofdm_phy.fixed.viterbi import viterbi_decode_int
 
@@ -448,6 +449,15 @@ def gen_vectors():
     dl_in = rng.integers(-1000, 1000, 93)
     out += [carr("DL_IN", dl_in),
             carr("DL_OUT", deinterleave(dl_in, 16))]
+    # spreading interleaver (header ver 3): 1024 is the QAM16 16-symbol
+    # block where the transpose fails, 96 a header-sized one
+    for nsp in (1024, 96):
+        sp_in = rng.integers(0, 2, nsp).astype(np.uint8)
+        sd_in = rng.integers(-1000, 1000, nsp)
+        out += [carr(f"SPREAD{nsp}_IN", sp_in, "uint8_t"),
+                carr(f"SPREAD{nsp}_OUT", spread_interleave(sp_in), "uint8_t"),
+                carr(f"DESPREAD{nsp}_IN", sd_in),
+                carr(f"DESPREAD{nsp}_OUT", spread_deinterleave(sd_in))]
 
     payload = rng.integers(0, 2, 100).astype(np.uint8)
     out.append(carr("CONV_PAYLOAD", payload, "uint8_t"))
@@ -625,6 +635,35 @@ def gen_vectors():
     out += [f"#define RX_LDPC_START {det[0]}",
             f"#define RX_LDPC_CFO_WORD INT64_C({int(det[1])})\n"]
 
+    # --- spreading-interleaver (ver=3) frame and burst ----------------------
+    # QPSK so the receiver's data-aided SNR estimate (mu <= 2) re-encodes
+    # in the spread order too
+    spkt = Data(reserved=0x5A3, payload=bytes(range(90, 117)))
+    ssig = txs[LinkMode.NORMAL].build_frame(spkt, mod=ModType.QPSK,
+                                            spd=CCSpeed.R12, fec="cc2")
+    out += [carr("TX_CC2_PKT", spkt.encode(), "uint8_t"),
+            f"#define TX_CC2_LEN {len(ssig)}",
+            f"#define TX_CC2_HASH UINT64_C({fnv64_i16(ssig)})",
+            carr("TX_CC2_HEAD", ssig[:64], "int16_t")]
+    ssamp = np.concatenate([pad, ssig])
+    det = rxl._detect(*rxl.hilbert.analytic(np.asarray(ssamp, np.int64)))
+    assert det is not None
+    decs, hdrs, *_ = rxl.receive(ssamp)
+    assert hdrs.ver == 3 and np.array_equal(decs.encode(), spkt.encode())
+    out += [f"#define RX_CC2_START {det[0]}",
+            f"#define RX_CC2_CFO_WORD INT64_C({int(det[1])})"]
+    sblocks = [Data(reserved=9 + i, payload=bytes(range(3 * i, 3 * i + 12)))
+               for i in range(5)]
+    sbsig = txs[LinkMode.NORMAL].build_stream(sblocks, mod=ModType.QAM16,
+                                              spd=CCSpeed.R23, resync_every=2,
+                                              fec="cc2")
+    out += [carr("TX_CC2_BURST_BITS",
+                 np.concatenate([b.encode() for b in sblocks]), "uint8_t"),
+            f"#define TX_CC2_BURST_N {len(sblocks)}",
+            f"#define TX_CC2_BURST_PKT_BITS {len(sblocks[0].encode())}",
+            f"#define TX_CC2_BURST_LEN {len(sbsig)}",
+            f"#define TX_CC2_BURST_HASH UINT64_C({fnv64_i16(sbsig)})\n"]
+
     # --- stationary carrier: excision, bit-exact words + decode -------------
     # A NORMAL BPSK 1/3 frame plus a CW carrier synthesised from the NCO ROM
     # (both sides can regenerate it exactly), amplitude 20000 at ~1503 Hz
@@ -705,6 +744,24 @@ def gen_vectors():
     out += [f"#define CAL_LLR_N {len(capture['llr'])}",
             f"#define CAL_LLR_HASH UINT64_C({fnv64_i64(capture['llr'])})",
             f"#define CAL_SNR_DB {float(rxc2.last_stats.snr_db)!r}\n"]
+
+    # --- dead subcarriers: an FM radio's sub-audio high-pass --------------
+    # cheby1 order 10, 1 dB ripple, 315 Hz: 30 dB down at 281 Hz, flat by
+    # 375 Hz -- the measured edge of two Baofengs in series (RADIO_HP_SOS).
+    # DEADCAR_SOS is the same edge moved up with the band
+    # (modes.SYSTEM_BAND_BINS vs the article's bins 3..25) so it still kills
+    # the band's lowest carrier: the interleaver test keeps its teeth while
+    # the real edge, after the band move, kills nothing. As float SOS
+    # (exact decimal repr): the test filters a C-built frame with it.
+    from scipy import signal as _sig
+    from ofdm_phy.modes import SYSTEM_BAND_BINS, ARTICLE_BAND_BINS
+    up_hz = (SYSTEM_BAND_BINS[0] - ARTICLE_BAND_BINS[0]) * 12000.0 / 128
+    for name, fc in (("DEADCAR", 315.0 + up_hz), ("RADIO_HP", 315.0)):
+        sos = _sig.cheby1(10, 1, fc, "highpass", fs=12000, output="sos")
+        out.append(f"#define {name}_NSOS {len(sos)}")
+        out.append("static const double %s_SOS[%d] = {\n    %s\n};\n"
+                   % (name, sos.size,
+                      ",\n    ".join(repr(float(v)) for v in sos.ravel())))
 
     out.append("#endif /* TEST_VECTORS_H */")
     (HERE / "tests" / "test_vectors.h").write_text("\n".join(out))

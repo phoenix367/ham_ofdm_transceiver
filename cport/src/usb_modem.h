@@ -82,6 +82,19 @@ typedef struct {
      * main loop when its transmitter is idle. NULL = the key is ignored
      * (the emulator, a host build) */
     volatile int *chirp_req;
+    /* receive audio tap (UP_CFG_AUDIO_TAP): 0 = off, else the
+     * decimation factor, clamped to 0..48; the firmware streams what its
+     * receivers consume as EVT_AUDIO. NULL = the key is ignored (the
+     * emulator, a host build) */
+    volatile int *audio_tap;
+    /* receive gate (UP_CFG_RX_GATE), 0/1, read by the firmware's receive
+     * loop. NULL = the key is ignored (the emulator, a host build) */
+    volatile int *rx_gate;
+    /* broadcast PTT hold (UP_CFG_BC_HOLD), 0/1. NULL = ignored */
+    volatile int *bc_hold;
+    /* the test chirp's sweep range, Hz (UP_CFG_CHIRP_LO/HI). NULL =
+     * ignored */
+    volatile int *chirp_lo, *chirp_hi;
 } usb_modem_t;
 
 void usb_modem_init(usb_modem_t *m, station_t *st, const uint8_t uid[12],

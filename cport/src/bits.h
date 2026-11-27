@@ -29,4 +29,15 @@ void descramble_llrs(const llr_t *in, int n, llr_t *out);
 void interleave_u8(const uint8_t *in, int n, int num_carriers, uint8_t *out);
 void deinterleave_i64(const llr_t *in, int n, int num_carriers, llr_t *out);
 
+/* SPREADING interleaver (header ver 3; ofdm_phy/interleaver.py has the
+ * measurements): coded bit i goes to position (SPREAD_MULT * i) mod n.
+ * The transpose above turns a dead subcarrier into a contiguous hole of
+ * 128 coded bits whenever the row count is a multiple of 64; this one
+ * spreads it evenly for every block size. 617 is prime (a permutation
+ * of any block under 617 symbols) and 41 mod 64 (consecutive coded bits
+ * >= 4 carriers apart at every modulation). Not in place. */
+#define SPREAD_MULT 617
+void spread_interleave_u8(const uint8_t *in, int n, uint8_t *out);
+void spread_deinterleave_i64(const llr_t *in, int n, llr_t *out);
+
 #endif /* OFDM_BITS_H */

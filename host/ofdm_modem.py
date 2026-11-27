@@ -77,7 +77,21 @@ CFG = {"rung_ceiling": 1, "burst_window": 2, "burst_stream": 3,
        # radio mic output digital gain, whole dB, -40..0 (PA5 only)
        "mic_gain": 19,
        # an ACTION: key one 280-2700 Hz test sweep lasting N ms
-       "chirp": 20}
+       "chirp": 20,
+       # sends of an unanswered frame before its message is DROPPED
+       # (announced by a log line, counted in status "dropped");
+       # 0 = unlimited. Default 8.
+       "max_tries": 21,
+       # the RECEIVE GATE: 1 (default) = a frame starts only where
+       # carrier sense saw a carrier, so an idle board ignores noise;
+       # 0 = off (an FM carrier too weak to quiet the hiss 8 dB)
+       "rx_gate": 22,
+       # BROADCAST PTT HOLD: 1 (default) = a broadcast stream keeps the
+       # transmitter keyed between its groups; 0 = key every group
+       "bc_hold": 23,
+       # the test chirp's sweep range, Hz (default 280 -> 2700), read
+       # when a `chirp` starts
+       "chirp_lo": 24, "chirp_hi": 25}
 
 # Voice codecs, as declared in the capability record (station.h CODEC_*).
 # The board has no codec of its own -- it moves bytes -- so the program
@@ -144,6 +158,18 @@ def decode_info(p):
             "msg_max": msg_max or 256}
 
 
+def decode_audio(p):
+    """EVT_AUDIO (receive audio tap, `config audio_tap N`): the tick of
+    the first sample (12 kHz board ticks since boot), the decimation N,
+    the samples the tap LOST since the previous frame, and the int16
+    samples, spaced N ticks apart (cport/src/audtap.h)."""
+    if len(p) < 8 or (len(p) - 8) % 2:
+        return None
+    tick, n, _res, lost = struct.unpack_from("<IBBH", p, 0)
+    return {"tick": tick, "decim": n, "lost": lost,
+            "samples": p[8:]}           # int16le; numpy.frombuffer(..., "<i2")
+
+
 def decode_status(p):
     if len(p) < 32:
         return None
@@ -166,7 +192,10 @@ def decode_status(p):
          # (older firmware, emulator, a part whose calibration words
          # did not check out). None, not a number: 0 is a plausible
          # temperature and must not stand in for "no sensor".
-         "temp_c": None, "rung_now": None, "peer_codecs": 0}
+         "temp_c": None, "rung_now": None, "peer_codecs": 0,
+         # messages abandoned at the retransmission limit; 0 from a
+         # firmware that predates the limit (it never dropped one)
+         "dropped": 0}
     if len(p) >= 40:
         d["peer_state"], d["peer_caps"] = p[32], p[33]
         d["peer_msg_max"] = struct.unpack_from("<H", p, 34)[0]
@@ -180,6 +209,8 @@ def decode_status(p):
         # what the PEER declared it can decode (station.h CODEC_*).
         # 0 = never said, which is not "supports none".
         d["peer_codecs"] = p[43]
+    if len(p) >= 46:
+        d["dropped"] = struct.unpack_from("<H", p, 44)[0]
     if len(p) >= 43:
         # the rung the NEXT frame would use, as opposed to "rung" above
         # which is the last one transmitted. -1 = none yet; None here
@@ -526,6 +557,10 @@ class OfdmModem:
                              "t_ms": ms}
             elif t == EVT_LOG:
                 yield name, p.decode("utf-8", "replace")
+            elif t == EVT_AUDIO:
+                a = decode_audio(p)
+                if a is not None:
+                    yield name, a
             else:
                 yield name, p
 

@@ -548,7 +548,8 @@ class Console:
         st = self.status or {}
         self.plain(f"tx {st.get('tx', '?')}  rx {st.get('rx', '?')}  "
                    f"timeouts {st.get('timeouts', '?')}  "
-                   f"retx {st.get('retransmissions', '?')}")
+                   f"retx {st.get('retransmissions', '?')}  "
+                   f"dropped {st.get('dropped', '?')}")
         self.plain(f"host: {self.rx_msgs} message(s), {self.rx_files} file(s)"
                    f" received, {self.refused} submit refusal(s)")
         if self.pending:
@@ -583,11 +584,9 @@ class Console:
                 self.m.config(k, int(v))
                 self.plain(f">> config {k} = {int(v)}")
             except (KeyError, ValueError) as e:            # noqa: BLE001
-                self.plain(f"config: {e}  (keys: rung_ceiling, burst_window,"
-                           " burst_stream, freq_trim_mhz, audio_tap, anchor,"
-                           " diag_stream, win_max, net_key, chan_snr,"
-                           " chan_fade, chan_delay, ptt_lead, ptt_tail,"
-                           " rx_input, mic_boost, mic_gain, chirp)")
+                # from the driver's table, so a new key is never missing
+                self.plain(f"config: {e}  (keys: "
+                           + ", ".join(__import__("ofdm_modem").CFG) + ")")
         elif cmd == "debug":
             # the events come from the BOARD, whose diag stream is off
             # by default; this is `config diag_stream` with a memorable

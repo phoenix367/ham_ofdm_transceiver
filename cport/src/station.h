@@ -90,6 +90,13 @@
 #define CAP_BC_STATS (1 << 5) /* will ANSWER a broadcast's end-of-block
                                * marker with a stats frame (typ BCSTAT):
                                * frames ok, lost, SNR, desired rung */
+#define CAP_IL2    (1 << 6)  /* decodes header ver 3: the SPREADING
+                              * interleaver (bits.h), which survives dead
+                              * subcarriers at every frame length. A peer
+                              * that declared it gets ver-3 frames
+                              * (station_tx_fec); everyone else, every
+                              * CAPS frame and every broadcast stay on the
+                              * article's transpose (ver 1) */
 #define CAP_ACK    (1 << 7)  /* this record answers yours */
 /* Codec bitmap (record byte 10). Which codecs this station can DECODE --
  * a sender picks one the peer declares rather than transmitting into a
@@ -164,6 +171,93 @@ typedef struct {
  * else asks for. */
 #define BURST_WIN_MAX_AIR_S 30.0
 
+/* RETRANSMISSION LIMIT. A frame that expects an answer is sent at most
+ * this many times without one; then the message it carries is DROPPED
+ * (stats.dropped, ST_EV_GIVEUP) and the station moves on. There used to
+ * be no limit at all: measured on the radio stand, a board whose peer
+ * had gone (radios switched off) re-keyed the same 44-second EXTREME
+ * fragment every ~70 s for two hours, 124 timeouts and counting, with
+ * nothing on the host side able to stop it short of a reset.
+ *
+ * Counted per TRANSMISSION, not per timeout: a peer frame that does not
+ * ack ours clears the reply timer too, and an asymmetric link (we hear
+ * them, they do not hear us) retransmits on that path without ever
+ * timing out. Per stop-and-wait fragment for legacy traffic; per
+ * ack-requesting window or probe for a burst, reset by any bitmap.
+ * CAPS frames keep their own limit (CAPS_TRIES).
+ *
+ * 0 = unlimited (the old behaviour; UP_CFG_MAX_TRIES). */
+#ifndef ST_MAX_TRIES
+#define ST_MAX_TRIES 8
+#endif
+/* After a give-up the peer is presumed GONE until any frame of its is
+ * decoded again, and every later message gets only this many tries:
+ * a queue of ten messages to a dead peer costs ST_MAX_TRIES + 18
+ * transmissions instead of 10 x ST_MAX_TRIES. Two, not one, so a single
+ * collision does not drop a message to a live peer that merely had
+ * nothing to say. */
+#define ST_LOST_TRIES 2
+/* RETRY HOLD-OFF. The collision backoff (backoff_lo..hi, 1-6 s) is
+ * sized for the stations' symmetry, not for the channel: at EXTREME one
+ * retry is a 17-44 s frame, so an unanswered station kept the channel
+ * ~60 % of the time (44 s keyed per 70 s cycle). From the second
+ * consecutive timeout on, the station also waits a multiple of its own
+ * last frame's air time -- 1x, 2x, then ST_HOLD_MAX_X x -- while short
+ * NORMAL frames (a second or two) barely notice. Measured against a dead
+ * peer with three 85-byte messages at EXTREME: keyed 53 % of the time,
+ * forever, before; 25 %, and silent after 35 min (12 frames: 8 + 2 + 2),
+ * with the limit and the hold-off. Any acknowledgment resets it.
+ * Separate from rto_backoff, which stretches the LISTEN window. */
+#define ST_HOLD_MAX_X 3.0
+/* A message given up MID-WAY leaves the peer holding the fragments it
+ * did receive, and stop-and-wait reassembly has no message boundary but
+ * the LAST flag: the next message would be appended to the dead one's
+ * head and delivered as ONE corrupted message. So a give-up SKIPS a
+ * sequence number. Every new data or CAPS frame a receiver decodes from
+ * its peer otherwise carries last_rx_seq + 1 (stop-and-wait never
+ * advances past an unacknowledged frame); after the skip it reads +2
+ * (it had the dropped fragment) or +3 (it had not), and a receiver that
+ * sees anything but +1 discards its partial reassemblies
+ * (ST_EV_RX_DISCARD). Three rules make that safe, and all three are
+ * load-bearing:
+ *  - a CAPS frame takes a sequence number but carries no message, so it
+ *    is never sent while a multi-fragment message is in flight (a lost
+ *    one would read as a jump and truncate that message);
+ *  - the receiver discards BOTH streams, so a jump restarts every legacy
+ *    message in flight from its first byte (seq_jump);
+ *  - a burst that takes over a message the legacy path started resends
+ *    it from byte 0 into assembly[0], the legacy bulk buffer, so it
+ *    takes the jump too, and the receiver drops a legacy bulk partial
+ *    when a new transfer's first block lands. Before this the next
+ *    legacy bulk message landed behind the stale length. */
+
+/* ACK RUNG CAP. A frame that carries no user data -- a no-data ack, a
+ * bitmap ack, a CAPS record -- goes at most at this rung (QPSK R1/2).
+ * Found on the two-Baofeng stand: B->A chats stalled 70-150 s every
+ * 3rd-4th message because A's 1-byte bitmap acks at rung 11 decoded at
+ * the header and failed the DATA CRC, 5-6 times in a row. The radios'
+ * sub-audio high-pass makes the punctured rates fail by CONTENT, and an
+ * ack's content does not change between retries: in a one-way transfer
+ * the sender's seq is fixed, so only the 2-bit transfer id varies. That
+ * fails deterministically for one transfer in four. Nothing adapts it,
+ * either: an ack expects no reply, so the ack sender never sees a
+ * timeout, and the peer's request keeps naming the high rung its own SNR
+ * supports. The peer's ladder collapses to EXTREME before the exchange
+ * recovers. Simulated (C tx -> cheby1-10 @315 Hz -> C streaming rx), the
+ * failures sit on rungs 9, 11 and 12 at every payload length from 1 to
+ * 27 bytes, with both interleavers, unchanged from 25 to 40 dB SNR
+ * (a distortion floor, not noise). Rung 7 decodes every content under
+ * both interleavers. Rung 8 is clean only under ver 3, and CAPS records
+ * are always ver 1. Cost: 0.09 s per ack against rung 11-12.
+ *
+ * A data frame is NOT capped. Its failures time out at the sender,
+ * whose ladder learns from them. A min() with the controller's choice,
+ * so a ladder already below this rung (ROBUST, EXTREME) is untouched,
+ * and the cap never leaves the NORMAL mode the peer is listening on. */
+#ifndef ST_ACK_RUNG_MAX
+#define ST_ACK_RUNG_MAX 7
+#endif
+
 /* why a station stopped streaming (ST_EV_BURST_SOFF payload) */
 #define ST_SOFF_BUILD   1  /* the PHY refused to build the burst */
 #define ST_SOFF_NOACK   2  /* windows streamed, ~nothing came back acked */
@@ -229,6 +323,11 @@ typedef struct {
      * btx.win itself is dropped when the burst disengages, and reading
      * it afterwards only worked while that state was leaking */
     int last_burst_win;
+    /* messages abandoned at the retransmission limit (ST_EV_GIVEUP) */
+    int dropped;
+    /* inbound partial messages discarded because the sender's sequence
+     * jumped: it gave up on the message they belonged to */
+    int rx_discards;
 } station_stats_t;
 
 typedef struct {
@@ -239,6 +338,7 @@ typedef struct {
 typedef struct {
     uint8_t chunk[32];
     int chunk_len, last, qos, seq, stream, first_try, active;
+    int tries;   /* transmissions so far (see ST_MAX_TRIES) */
 } st_frag_t;
 
 typedef struct {
@@ -293,6 +393,7 @@ typedef struct {
     int fw_ver;            /* advertised in the record; caller sets */
     int caps_disabled;     /* test knob: behave like a peer that predates
                             * the handshake (ignore CAPS, never send) */
+    int building_caps;     /* a CAPS frame is being built: ver 1 */
     double caps_next_t;    /* not before: retry pacing, legacy re-probe */
     struct {
         int active, id, n, last_len, window_left, cursor;
@@ -313,7 +414,17 @@ typedef struct {
          * DURING a transfer was tried and reverted -- see the timeout
          * path in station.c. */
         int win;
+        /* ack-requesting transmissions (window or probe) since the last
+         * bitmap; the burst's retransmission count (ST_MAX_TRIES) */
+        int tries;
     } btx;
+    /* transfer ids the peer may still hold a PARTIAL reassembly for:
+     * set when a transfer is abandoned, never reused while set, cleared
+     * by any bitmap (proof the peer's brx moved on). Without it the
+     * 2-bit id wraps after four transfers and a stale partial with the
+     * same id, count and fragment size -- equal-size file parts -- is
+     * merged into the new transfer. */
+    int btx_poison;
     struct {
         int active, id, n, last_len, ack_due, done;
         int frag_size; /* learned from the sub-header */
@@ -336,6 +447,13 @@ typedef struct {
      * turnaround + timeout_margin remain the bootstrap value. */
     double tx_end_t, rto_air_est, rto_srtt, rto_rttvar, rto_backoff;
     int rto_have, rto_pending, rto_ambiguous;
+
+    /* retransmission limit and hold-off (ST_MAX_TRIES, ST_HOLD_MAX_X) */
+    int max_tries;      /* per frame; 0 = unlimited */
+    int peer_lost;      /* a message hit the limit and nothing of the
+                         * peer's has been decoded since */
+    int streak;         /* consecutive timeouts since the last ack */
+    double last_air_s;  /* air time of our last transmission */
 
     uint8_t assembly[2][ST_ASM_MAX];
     int assembly_len[2];
@@ -382,6 +500,18 @@ void station_delivered_reset(station_t *st);
 void msg_release_for_test(station_t *st);   /* tests only */
 void station_abort_bulk(station_t *st);
 
+/* Drop ALL outbound traffic -- every queued message, the ones in flight
+ * (legacy and burst), and every reply owed to the peer (ack, bitmap,
+ * capability record) -- leaving a station that has nothing to transmit.
+ * The radio firmware calls it when its host program goes away (RECEIVE
+ * STATE in usb_radio_main.c): a board with nobody behind it must not go
+ * on keying the last session's messages. The link identity stays --
+ * sequence numbers, ladder, peer record -- because the peer still tracks
+ * them; a partly sent message is abandoned by the give-up rules (a
+ * sequence jump, a poisoned burst id), so the peer discards what it
+ * holds of it. Counted in stats.dropped; returns the messages dropped. */
+int station_drop_traffic(station_t *st);
+
 /* Sizing diagnostics for ST_POOL_SLOTS, process-wide across every
  * station: the peak slots ever live, and the number of allocations
  * refused because the store was full (must be 0). */
@@ -396,6 +526,15 @@ int station_pool_double_free(void);
  * submission half way through a file. */
 int station_pool_free(const station_t *st);
 int station_has_traffic(const station_t *st);
+/* Which FEC/interleaver the frame being built right now should use, for
+ * the PHY's build callbacks: ST_FEC_CC2 (header ver 3, the spreading
+ * interleaver) when the peer DECLARED CAP_IL2 and the frame is not a
+ * capability record, else ST_FEC_CC (ver 1). Values match tx.h TX_FEC_*.
+ * A CAPS frame is always ver 1: it is what a stranger -- or a peer
+ * reflashed to an older image -- has to be able to read. */
+#define ST_FEC_CC  0
+#define ST_FEC_CC2 2
+int station_tx_fec(const station_t *st);
 /* The rung the next bulk frame would go out at, as of t: the controller
  * clamped by the operator ceiling and the peer's declared one. This is
  * NOT stats.last_rung, which is a record of the last frame actually
@@ -473,6 +612,11 @@ enum {
     ST_EV_CAPS,         /* a=0 sent b=1 sent as reply 2=received
                          * 3=peer assumed legacy; b=flags c=msg_max
                          * d=win_max */
+    ST_EV_GIVEUP,       /* message dropped at the retransmission limit:
+                         * a=qos b=length c=tries d=bytes acked */
+    ST_EV_RX_DISCARD,   /* inbound partial message(s) discarded on a
+                         * sequence jump: a=last seq b=new seq
+                         * c=bytes discarded */
 };
 void station_set_diag(station_t *st,
                       void (*cb)(void *ctx, int ev, int a, int b, int c,

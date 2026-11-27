@@ -90,6 +90,7 @@ int up_encode_status(const up_status_t *st, uint8_t *out, int out_cap)
         put_u16(q + 40, (uint16_t)st->temp_q8);
         q[42] = (uint8_t)st->rung_now;
         q[43] = st->peer_codecs;
+        put_u16(q + 44, st->dropped);
         return up_encode(UP_EVT_STATUS, q, UP_STATUS_LEN, out, out_cap);
     }
 }
@@ -218,6 +219,7 @@ int up_decode_status(const uint8_t *payload, int len, up_status_t *out)
                                  : UP_TEMP_NONE;
         out->rung_now = len >= 43 ? (int8_t)payload[42] : UP_RUNG_ABSENT;
         out->peer_codecs = len >= 44 ? payload[43] : 0;
+        out->dropped = len >= 46 ? get_u16(payload + 44) : 0;
     } else {
         out->peer_state = out->peer_caps = out->peer_win_max = 0;
         out->peer_msg_max = 0;
@@ -226,6 +228,7 @@ int up_decode_status(const uint8_t *payload, int len, up_status_t *out)
         out->temp_q8 = UP_TEMP_NONE;
         out->rung_now = UP_RUNG_ABSENT;
         out->peer_codecs = 0;
+        out->dropped = 0;
     }
     return 0;
 }

@@ -179,6 +179,39 @@ int main(void)
             printf("  ldpc: rc=%d\n", rc);
     }
 
+    /* spreading-interleaver (ver=3) frame: C TX hash + full C reception,
+     * and the burst builder against the fixed model's build_stream */
+    {
+        rxd_t r;
+        rxd_header_t h;
+        int pkt_n = (int)sizeof(TX_CC2_PKT);
+        int n = tx_build_frame_ex(MODE_NORMAL, TX_CC2_PKT, pkt_n,
+                                  PKT_TYP_DATA, MOD_QPSK, CC_R12, TX_FEC_CC2,
+                                  g_samples + 700);
+        int rc, start = -1;
+        int64_t cfo = 0;
+        check("tx frame spreading interleaver (ver=3)",
+              n == TX_CC2_LEN &&
+              memcmp(g_samples + 700, TX_CC2_HEAD,
+                     sizeof(TX_CC2_HEAD)) == 0 &&
+              fnv64(g_samples + 700, n) == TX_CC2_HASH);
+        memset(g_samples, 0, 700 * sizeof(int16_t));
+        rxd_init(&r, MODE_NORMAL);
+        rc = rxd_receive(&r, g_samples, 700 + n, &h, g_bits, &start, &cfo);
+        check("rx detect+decode ver=3",
+              rc == 0 && h.ver == 3 && start == RX_CC2_START &&
+              cfo == RX_CC2_CFO_WORD &&
+              memcmp(g_bits, TX_CC2_PKT, (size_t)pkt_n) == 0);
+        if (rc != 0)
+            printf("  ver3: rc=%d\n", rc);
+        n = tx_build_burst_ex(MODE_NORMAL, TX_CC2_BURST_BITS,
+                              TX_CC2_BURST_PKT_BITS, TX_CC2_BURST_N,
+                              PKT_TYP_DATA, MOD_QAM16, CC_R23, 2, TX_FEC_CC2,
+                              g_samples);
+        check("tx burst spreading interleaver (ver=3)",
+              n == TX_CC2_BURST_LEN && fnv64(g_samples, n) == TX_CC2_BURST_HASH);
+    }
+
     /* HARQ chase combining on a calibrated RX: complementary erasures */
     /* stationary-carrier excision (rx_detect.c rx_find_tones + dsp.c
      * notch): a CW carrier synthesised from the NCO ROM on top of a

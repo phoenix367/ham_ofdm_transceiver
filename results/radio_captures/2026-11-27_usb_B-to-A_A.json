@@ -1,0 +1,97 @@
+{
+ "board": "A",
+ "serial": "320047000851333438363436",
+ "fw": "2.0",
+ "sample_rate": 12000,
+ "decim": 1,
+ "samples": 1799830,
+ "seconds": 149.986,
+ "first_tick": 1497469,
+ "first_frame_host_s": 0.01548147201538086,
+ "frames": 7913,
+ "lost_samples": 0,
+ "note": "DC-blocked int16 as captured by the board's ADC (capture FIFO). Silence = the board was not listening (own transmission, FIFO overrun) or the tap lost samples (lost_samples).",
+ "gaps_s": [
+  [
+   29.4117,
+   27.4507
+  ],
+  [
+   88.7065,
+   1.2187
+  ]
+ ],
+ "events": [
+  {
+   "host_s": 0.118,
+   "tick": 1498573,
+   "status": {
+    "tx": 0,
+    "rx": 0,
+    "timeouts": 0,
+    "rung": 0,
+    "snr_db": -99.0
+   }
+  },
+  {
+   "host_s": 28.648,
+   "tick": 1840997,
+   "status": {
+    "tx": 0,
+    "rx": 1,
+    "timeouts": 0,
+    "rung": 0,
+    "snr_db": 16.19921875
+   }
+  },
+  {
+   "host_s": 29.648,
+   "tick": 1850197,
+   "status": {
+    "tx": 1,
+    "rx": 1,
+    "timeouts": 0,
+    "rung": 0,
+    "snr_db": 16.19921875
+   }
+  },
+  {
+   "host_s": 80.475,
+   "tick": 2462809,
+   "status": {
+    "tx": 1,
+    "rx": 1,
+    "timeouts": 1,
+    "rung": 0,
+    "snr_db": 16.19921875
+   }
+  },
+  {
+   "host_s": 87.783,
+   "tick": 2550577,
+   "delivered": 54
+  },
+  {
+   "host_s": 87.981,
+   "tick": 2552969,
+   "status": {
+    "tx": 1,
+    "rx": 2,
+    "timeouts": 1,
+    "rung": 0,
+    "snr_db": 16.19921875
+   }
+  },
+  {
+   "host_s": 88.979,
+   "tick": 2561617,
+   "status": {
+    "tx": 2,
+    "rx": 2,
+    "timeouts": 1,
+    "rung": 7,
+    "snr_db": 22.5
+   }
+  }
+ ]
+}

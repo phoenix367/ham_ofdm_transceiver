@@ -25,7 +25,8 @@ import numpy as np
 from ..modes import LinkMode, MODE_SPECS, make_modem
 from ..packets import Header, PACKET_CLASSES
 from ..scrambler import descramble, scramble
-from ..interleaver import deinterleave, interleave
+from ..interleaver import (deinterleave, interleave, spread_deinterleave,
+                           spread_interleave)
 from ..ldpc import LDPCCodec, ldpc_decode_int
 from ..transceiver import CODECS, MAPPERS, HEADER_CODEC, HEADER_MAPPER, DemodError
 from .fxp import Q15, rshift_round, isqrt_i64
@@ -656,20 +657,23 @@ class FixedReceiver:
     def _quantize_data(self, arr64, mu):
         return self._quantize8(arr64) if mu == 4 else self._quantize6(arr64)
 
-    def _decode_block(self, llrs, codec, bits_count):
+    def _decode_block(self, llrs, codec, bits_count, spread=False):
         descrambled = descramble(llrs.astype(np.float64)).astype(np.int64)
-        deinterleaved = deinterleave(descrambled, self._m.data_carriers_len)
+        deinterleaved = spread_deinterleave(descrambled) if spread else \
+            deinterleave(descrambled, self._m.data_carriers_len)
         coded_len = codec.calc_cc_elements(bits_count)
         if codec is LDPCCodec:
             return ldpc_decode_int(deinterleaved[:coded_len], bits_count)
         return viterbi_decode_int(codec, deinterleaved[:coded_len], bits_count)
 
-    def _known_ref(self, coded, cap):
+    def _known_ref(self, coded, cap, spread=False):
         """Map re-encoded coded bits to +-1 in the received LLR stream's
         order (padded to whole symbols, interleaved, scrambled)."""
         n_syms = (len(coded) + cap - 1) // cap
         padded = np.pad(coded, (0, n_syms * cap - len(coded)))
-        return 2 * scramble(interleave(padded, self._m.data_carriers_len)).astype(np.int64) - 1
+        il = spread_interleave(padded) if spread else \
+            interleave(padded, self._m.data_carriers_len)
+        return 2 * scramble(il).astype(np.int64) - 1
 
     def _header_ref(self, hdr_bits):
         """Known-bit reference for the header block -- shared by the
@@ -878,6 +882,7 @@ class FixedReceiver:
             raise DemodError("head") from exc
 
         codec = LDPCCodec if header.ver == 2 else CODECS[header.spd]
+        spread = header.ver == 3
         mapper = MAPPERS[header.mod]
         n_data = -(-codec.calc_cc_elements(header.len) //
                    (self._m.data_carriers_len * mapper.MU))
@@ -904,7 +909,7 @@ class FixedReceiver:
                 llrs = self._quantize_data(d64, mapper.MU)
 
             def attempt(stream):
-                b = self._decode_block(stream, codec, header.len)
+                b = self._decode_block(stream, codec, header.len, spread=spread)
                 return (PACKET_CLASSES[header.typ].decode(b, check_crc=True),
                         b)
 
@@ -925,7 +930,8 @@ class FixedReceiver:
             if packet is not None and mapper.MU <= 2:
                 cap_d = self._m.data_carriers_len * mapper.MU
                 ref_d = self._known_ref(
-                    codec.encode(data_bits.astype(np.uint8)), cap_d)
+                    codec.encode(data_bits.astype(np.uint8)), cap_d,
+                    spread=spread)
                 snr = self._estimate_snr_db([(d64, ref_d, cap_d)],
                                             mu=mapper.MU)
             packets.append(packet)
@@ -978,6 +984,7 @@ class FixedReceiver:
             raise DemodError("head") from exc
 
         codec = LDPCCodec if header.ver == 2 else CODECS[header.spd]
+        spread = header.ver == 3
         mapper = MAPPERS[header.mod]
         coded_len = codec.calc_cc_elements(header.len)
         n_data = -(-coded_len // (self._m.data_carriers_len * mapper.MU))
@@ -996,7 +1003,7 @@ class FixedReceiver:
             llrs = self._quantize_data(d64, mapper.MU)
 
         def attempt(llr_stream):
-            b = self._decode_block(llr_stream, codec, header.len)
+            b = self._decode_block(llr_stream, codec, header.len, spread=spread)
             return PACKET_CLASSES[header.typ].decode(b, check_crc=True), b
 
         packet = data_bits = None
@@ -1024,7 +1031,8 @@ class FixedReceiver:
                    self._m.data_carriers_len * HEADER_MAPPER.MU)]
         if mapper.MU <= 2:
             cap_d = self._m.data_carriers_len * mapper.MU
-            ref_d = self._known_ref(codec.encode(data_bits.astype(np.uint8)), cap_d)
+            ref_d = self._known_ref(codec.encode(data_bits.astype(np.uint8)), cap_d,
+                                    spread=spread)
             blocks.append((d64, ref_d, cap_d))
         snr_db = self._estimate_snr_db(blocks, mu=mapper.MU)
         self.last_stats = FixedRxStats(

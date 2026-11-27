@@ -17,7 +17,8 @@ from scipy.signal import hilbert
 
 from .coding import CCLTEBPSK_13, CCLTEBPSK_12, CCLTEBPSK_23, CCLTEBPSK_34
 from .ldpc import LDPCCodec
-from .interleaver import interleave, deinterleave
+from .interleaver import (interleave, deinterleave, spread_interleave,
+                          spread_deinterleave)
 from .mapping import BPSKMapper, QPSKMapper, QAM16Mapper
 from .ofdm import FullOFDMModem, freq_shift
 from .packets import (
@@ -40,6 +41,12 @@ MAPPERS = {
 }
 
 HEADER_CODEC = CCLTEBPSK_13
+# fec= argument -> header ver: "cc" the article's convolutional code and
+# transpose interleaver, "ldpc" the IRA LDPC (data block only), "cc2" the
+# convolutional code with the SPREADING interleaver (interleaver.py) -- a
+# frame a receiver older than ver 3 refuses at the header instead of
+# misdecoding. The header itself always uses the transpose.
+FEC_VER = {"cc": 1, "ldpc": 2, "cc2": 3}
 HEADER_MAPPER = BPSKMapper
 
 # Measured monotone LLR reliability map (trained: NORMAL BPSK 1/3 at -7..-9 dB
@@ -130,12 +137,15 @@ STREAM_RESYNC_EVERY = 4
 
 class Transceiver:
     def __init__(self, modem: FullOFDMModem = None,
-                 papr_cutoff_db: float = 6.0, papr_filter_hz: float = 3000.0,
+                 papr_cutoff_db: float = 6.0, papr_filter_hz: float = None,
                  net_key: int = 0):
         self._modem = modem if modem is not None else FullOFDMModem()
         self.net_key = net_key   # header CRC seed, see packets.Header
         self._papr_cutoff_db = papr_cutoff_db
-        self._papr_filter_hz = papr_filter_hz
+        # None: follow the band (OFDMModem.tx_lpf_hz) -- 3000 Hz for the
+        # article's band, as it always was
+        self._papr_filter_hz = (papr_filter_hz if papr_filter_hz is not None
+                                else self._modem.tx_lpf_hz)
         # LLR recalibration: None = raw (article-faithful), "auto" = apply
         # the measured default map to BPSK/QPSK data blocks, or a callable
         self.llr_recal = None
@@ -153,26 +163,31 @@ class Transceiver:
         capacity = self._block_capacity(mapper)
         return (coded_len + capacity - 1) // capacity
 
-    def _encode_block(self, bits: np.ndarray, codec, mapper) -> np.ndarray:
+    def _encode_block(self, bits: np.ndarray, codec, mapper,
+                      spread: bool = False) -> np.ndarray:
         """FEC-encode, pad to a whole number of OFDM symbols, interleave and
-        scramble. Returns (n_syms, capacity) bit matrix."""
+        scramble. Returns (n_syms, capacity) bit matrix. spread=True uses
+        the spreading interleaver (header ver 3, interleaver.py)."""
         coded = codec.encode(bits.astype(np.uint8))
         capacity = self._block_capacity(mapper)
         n_syms = (len(coded) + capacity - 1) // capacity
 
         padded = np.pad(coded, (0, n_syms * capacity - len(coded)), mode="constant")
-        interleaved = interleave(padded, self._modem.data_carriers_len)
+        interleaved = spread_interleave(padded) if spread else \
+            interleave(padded, self._modem.data_carriers_len)
         scrambled = scramble(interleaved)
 
         return scrambled.reshape(n_syms, capacity)
 
-    def _decode_block(self, llrs: np.ndarray, codec, bits_count: int) -> np.ndarray:
+    def _decode_block(self, llrs: np.ndarray, codec, bits_count: int,
+                      spread: bool = False) -> np.ndarray:
         """Inverse of _encode_block: descramble, deinterleave, crop the pad,
         Viterbi-decode."""
         coded_len = codec.calc_cc_elements(bits_count)
 
         descrambled = descramble(llrs)
-        deinterleaved = deinterleave(descrambled, self._modem.data_carriers_len)
+        deinterleaved = spread_deinterleave(descrambled) if spread else \
+            deinterleave(descrambled, self._modem.data_carriers_len)
         cropped = deinterleaved[:coded_len]
 
         if codec is LDPCCodec:
@@ -195,7 +210,7 @@ class Transceiver:
         pkt_bits = packet.encode()
         assert len(pkt_bits) <= 255, "packet exceeds the 8-bit header len field"
         typ = PacketType.BEACON if isinstance(packet, Beacon) else PacketType.DATA
-        header = Header(ver=2 if fec == "ldpc" else 1, typ=typ, mod=mod,
+        header = Header(ver=FEC_VER[fec], typ=typ, mod=mod,
                         spd=spd, len=len(pkt_bits))
         data_codec = LDPCCodec if fec == "ldpc" else CODECS[spd]
 
@@ -207,7 +222,8 @@ class Transceiver:
             chunks.append(m.modulate_symbol_cp(row))
 
         m.set_mapper(MAPPERS[mod])
-        for row in self._encode_block(pkt_bits, data_codec, MAPPERS[mod]):
+        for row in self._encode_block(pkt_bits, data_codec, MAPPERS[mod],
+                                      spread=fec == "cc2"):
             chunks.append(m.modulate_symbol_cp(row))
 
         signal_full = np.concatenate(chunks).real.astype(np.float64)
@@ -267,7 +283,7 @@ class Transceiver:
         if typ is not None:
             types = {typ}
 
-        header = Header(ver=2 if fec == "ldpc" else 1, typ=types.pop(), mod=mod,
+        header = Header(ver=FEC_VER[fec], typ=types.pop(), mod=mod,
                         spd=spd, len=pkt_bits)
         data_codec = LDPCCodec if fec == "ldpc" else CODECS[spd]
 
@@ -282,7 +298,8 @@ class Transceiver:
             if resync_every and k and k % resync_every == 0:
                 chunks.append(zc)
             m.set_mapper(MAPPERS[mod])
-            for row in self._encode_block(block_bits, data_codec, MAPPERS[mod]):
+            for row in self._encode_block(block_bits, data_codec, MAPPERS[mod],
+                                          spread=fec == "cc2"):
                 chunks.append(m.modulate_symbol_cp(row))
 
         signal_full = np.concatenate(chunks).real.astype(np.float64)
@@ -442,6 +459,7 @@ class Transceiver:
 
         # ---- data block (modulation/rate from the header)
         codec = LDPCCodec if header.ver == 2 else CODECS[header.spd]
+        spread = header.ver == 3
         mapper = MAPPERS[header.mod]
         m.set_mapper(mapper)
 
@@ -457,7 +475,7 @@ class Transceiver:
             llrs = self.llr_recal(llrs)
 
         def attempt(llr_stream):
-            b = self._decode_block(llr_stream, codec, header.len)
+            b = self._decode_block(llr_stream, codec, header.len, spread=spread)
             return PACKET_CLASSES[header.typ].decode(b, check_crc=check_crc), b
 
         packet = bits = None
@@ -478,7 +496,7 @@ class Transceiver:
 
         # channel BER: re-encode the decoded bits and compare with the hard
         # decisions taken from the raw LLR stream
-        ref_stream = self._encode_block(bits, codec, mapper).ravel()
+        ref_stream = self._encode_block(bits, codec, mapper, spread=spread).ravel()
         rx_hard = (llrs > 0).astype(np.uint8)
         ber = float(np.mean(ref_stream != rx_hard))
 
@@ -577,6 +595,7 @@ class Transceiver:
                             notches_hz=notches)
 
         codec = LDPCCodec if header.ver == 2 else CODECS[header.spd]
+        spread = header.ver == 3
         mapper = MAPPERS[header.mod]
         n_data_syms = self._num_symbols(codec.calc_cc_elements(header.len), mapper)
         block_len = n_data_syms * m.symbol_len
@@ -584,7 +603,7 @@ class Transceiver:
         win = max(4 * m.cyclic_prefix, m.symbol_len // 8)
 
         def attempt(llr_stream):
-            b = self._decode_block(llr_stream, codec, header.len)
+            b = self._decode_block(llr_stream, codec, header.len, spread=spread)
             return PACKET_CLASSES[header.typ].decode(b, check_crc=check_crc), b
 
         packets = []
@@ -632,7 +651,8 @@ class Transceiver:
                 bs.llrs = llrs
             else:
                 bs.ok = True
-                ref_stream = self._encode_block(bits, codec, mapper).ravel()
+                ref_stream = self._encode_block(bits, codec, mapper,
+                                                spread=spread).ravel()
                 bs.ber = float(np.mean(ref_stream != (llrs > 0).astype(np.uint8)))
             bs.es_n0_db = 10 * np.log10(max(es_n0, 1e-12))
             bs.snr_db = bs.es_n0_db - 10 * np.log10(m.sym_tile)

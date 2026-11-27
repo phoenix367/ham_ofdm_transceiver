@@ -1,0 +1,222 @@
+{
+ "date": "2026-11-28 02:05",
+ "boards": {
+  "A": "320047000851333438363436",
+  "B": "240041000551333438363436"
+ },
+ "quick": false,
+ "args": {
+  "a": "320047000851333438363436",
+  "b": "240041000551333438363436",
+  "scenarios": "attach,warmup,speech",
+  "quick": false,
+  "file_bytes": 6000,
+  "bcast_bytes": 4096,
+  "bulk_bytes": 200,
+  "n_msgs": 3,
+  "n_bulk": 2,
+  "chat_gap": 8.0,
+  "stale_secs": 120.0,
+  "t_msg": 180.0,
+  "t_bcast": 240.0,
+  "t_file_base": 120.0,
+  "t_file_rate": 15.0,
+  "voice_url": "http://127.0.0.1:8080",
+  "voice_start": true,
+  "voice_python": "/mnt/data/lscodec/adapter/venv/bin/python",
+  "voice_src": "/home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/speech_src.wav",
+  "voice_secs": 40.0,
+  "workdir": "/home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work",
+  "out": "/home/ivan/projects/ofdm_transceiver_proto/results/board_bench_band7_speech.json",
+  "merge": false,
+  "config": "rx_input=1,ptt_lead=400,ptt_tail=0,mic_boost=0,mic_gain=-6,rx_gate=1",
+  "verbose": false
+ },
+ "total_seconds": 139.7,
+ "scenarios": {
+  "attach": {
+   "ok": true,
+   "seconds": 1.5,
+   "result": {
+    "A": {
+     "serial": "320047000851333438363436",
+     "fw": "2.0",
+     "msg_max": 3328,
+     "tx": 13,
+     "rx": 11,
+     "timeouts": 0,
+     "retransmissions": 0,
+     "rung": 7,
+     "rung_now": 11,
+     "snr_db": -99.0,
+     "peer_state": 3,
+     "peer_win_max": 16,
+     "temp_c": 41.1
+    },
+    "B": {
+     "serial": "240041000551333438363436",
+     "fw": "2.0",
+     "msg_max": 3328,
+     "tx": 11,
+     "rx": 11,
+     "timeouts": 0,
+     "retransmissions": 0,
+     "rung": 11,
+     "rung_now": 11,
+     "snr_db": -99.0,
+     "peer_state": 3,
+     "peer_win_max": 16,
+     "temp_c": 42.9
+    }
+   },
+   "error": null,
+   "summary": "A: rung 11 SNR -- (none in 60 s) peer_state 3 die 41.1 C; B: rung 11 SNR -- (none in 60 s) peer_state 3 die 42.9 C"
+  },
+  "warmup": {
+   "ok": true,
+   "seconds": 8.4,
+   "result": {
+    "A->B": {
+     "rung_before": 11,
+     "peer_state_before": 3,
+     "deliver_s": 1.4,
+     "handshake_s": 3.4,
+     "rung_after": 12,
+     "snr_db": 22.9,
+     "peer_win": 16,
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.8984375,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.8
+      },
+      "B": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 11,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.8
+      }
+     }
+    },
+    "B->A": {
+     "rung_before": 11,
+     "peer_state_before": 3,
+     "deliver_s": 1.4,
+     "handshake_s": 3.5,
+     "rung_after": 12,
+     "snr_db": 22.5,
+     "peer_win": 16,
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.3
+      },
+      "B": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.0
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: 1.4 s, handshake 3.4 s, rung 12, SNR 22.9 dB; B->A: 1.4 s, handshake 3.5 s, rung 12, SNR 22.5 dB"
+  },
+  "speech": {
+   "ok": true,
+   "seconds": 128.7,
+   "result": {
+    "source": "speech_src.wav",
+    "seconds": 40.0,
+    "A->B": {
+     "ok": true,
+     "warm_s": 1.33,
+     "rung": 12,
+     "talk_s": 43.2,
+     "t_first_tx": 0.77,
+     "t_first_rx": 2.12,
+     "t_first_out": 3.45,
+     "rx_seconds": 41.12,
+     "tx_bytes": 1285,
+     "rx_bytes": 1285,
+     "loss_pct": 0.0,
+     "frames_ok": 68,
+     "frames_lost": 0,
+     "groups": 1,
+     "file": "/home/ivan/voice_rx/rx_20261128_020441.wav",
+     "reason": null
+    },
+    "B->A": {
+     "ok": true,
+     "warm_s": 7.14,
+     "rung": 12,
+     "talk_s": 45.8,
+     "t_first_tx": 0.77,
+     "t_first_rx": 2.1,
+     "t_first_out": 3.39,
+     "rx_seconds": 41.12,
+     "tx_bytes": 1285,
+     "rx_bytes": 1285,
+     "loss_pct": 0.0,
+     "frames_ok": 68,
+     "frames_lost": 0,
+     "groups": 1,
+     "file": "/home/ivan/voice_rx/rx_20261128_020542.wav",
+     "reason": null
+    }
+   },
+   "error": null,
+   "summary": "A->B: warm 1.33 s, first audio out 3.45 s, 41.12 s received, 0.0 % lost, 68 ok / 0 lost; B->A: warm 7.14 s, first audio out 3.39 s, 41.12 s received, 0.0 % lost, 68 ok / 0 lost"
+  }
+ },
+ "console_logs": {
+  "A": [
+   [
+    3.0,
+    ">> queued 8-byte test pattern (bulk)"
+   ],
+   [
+    7.8,
+    "<< [bulk] \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007"
+   ]
+  ],
+  "B": [
+   [
+    4.2,
+    "<< [bulk] \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007"
+   ],
+   [
+    6.5,
+    ">> queued 8-byte test pattern (bulk)"
+   ]
+  ]
+ }
+}

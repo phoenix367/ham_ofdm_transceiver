@@ -1012,6 +1012,10 @@ static void test_rto(void)
 
     station_init(&C, &phy, 9);
     C.caps_disabled = 1;              /* not what this test is about */
+    /* the fixture's peer answers but never ACKS, to hand the timer a
+     * stream of fresh exchanges -- exactly what the retransmission
+     * limit exists to cut off after ST_MAX_TRIES sends */
+    C.max_tries = 0;
     memset(&lc, 0, sizeof(lc));
     lc.flags = FLAG_NO_DATA;
     lc.req_rung = 11;
@@ -1238,6 +1242,762 @@ static void test_peer_stream_memory(void)
            "%d transfers\n", probed);
 }
 
+/* ---------------- retransmission limit, hold-off, sequence jump -------- */
+
+/* Packet-level loopback: build() records the packet bits, and the test
+ * decides who hears it -- so a dead peer, a lost ack or a one-way link
+ * is a line of code, not a noise level. A frame lasts g_lb_len samples. */
+static uint8_t g_lb_bits[2600];
+static int g_lb_n, g_lb_len = 1200;
+static int g_ev_giveup, g_ev_discard;
+
+static int lb_build(void *ctx, const uint8_t *bits, int n, int typ,
+                    int rung, int16_t *out, int out_cap)
+{
+    (void)ctx; (void)typ; (void)rung; (void)out; (void)out_cap;
+    memcpy(g_lb_bits, bits, (size_t)n);
+    g_lb_n = n;
+    return g_lb_len;
+}
+
+static void lb_diag(void *ctx, int ev, int a, int b, int c, int d, double t)
+{
+    (void)ctx; (void)a; (void)b; (void)c; (void)d; (void)t;
+    if (ev == ST_EV_GIVEUP)
+        g_ev_giveup++;
+    if (ev == ST_EV_RX_DISCARD)
+        g_ev_discard++;
+}
+
+static int lb_flags(void)            /* LC flags of the last frame built */
+{
+    lc_word_t lc;
+    uint32_t v = 0;
+    int i;
+    for (i = 0; i < 20; i++)
+        v = (v << 1) | (g_lb_bits[i] & 1);
+    lc_unpack(v, &lc);
+    return lc.flags;
+}
+
+static void lb_init(station_t *S, uint64_t seed, int rung, double t)
+{
+    station_phy_t p = { 0, lb_build, 0, 0, 0 };
+    station_init(S, &p, seed);
+    S->caps_disabled = 1;
+    S->ctl.peer_req = rung;
+    S->ctl.peer_report_db = 20.0;
+    S->ctl.peer_req_time = t;
+    station_set_diag(S, lb_diag, 0);
+}
+
+/* poll S once; on a frame, finish it and (if `to`) hand it over */
+static int lb_step(station_t *S, station_t *to, double *t)
+{
+    static int16_t out[16];
+    int n = station_poll_tx(S, *t, 0, out, 16);
+    if (n > 0) {
+        *t += (double)n / 12000.0;
+        station_on_tx_end(S, *t);
+        if (to)
+            station_on_decoded(to, g_lb_bits, g_lb_n, 10.0, 0.0, 0, *t);
+    }
+    return n > 0;
+}
+
+/* a peer frame that acks nothing of ours (its ack field misses) */
+static void lb_peer_noise(station_t *S, double t)
+{
+    static uint8_t pkt[128];
+    lc_word_t lc;
+    uint8_t one = 0;
+    memset(&lc, 0, sizeof(lc));
+    lc.flags = FLAG_NO_DATA;
+    lc.req_rung = 11;
+    lc.snr_db = 10.0;
+    lc.seq = 0;
+    lc.ack = S->pending.active ? (S->pending.seq + 2) & 3 : 0;
+    station_on_decoded(S, pkt, data_encode(lc_pack(&lc), &one, 1, pkt),
+                       10.0, 0.0, 0, t);
+}
+
+/* run S against nobody until it has no traffic (or `limit` frames) */
+static int lb_drain_dead(station_t *S, double *t, int limit)
+{
+    int frames = 0, k;
+    for (k = 0; k < 200000 && station_has_traffic(S) && frames < limit;
+         k++) {
+        if (lb_step(S, 0, t))
+            frames++;
+        else
+            *t += 0.25;
+    }
+    return frames;
+}
+
+static void test_retry_limit(void)
+{
+    static station_t S;
+    double t = 100.0;
+    int frames, k;
+
+    g_lb_len = 1200;
+    g_ev_giveup = 0;
+    lb_init(&S, 77, 11, t);
+    station_submit(&S, (const uint8_t *)"hello", 5, QOS_INTERACTIVE);
+    frames = lb_drain_dead(&S, &t, 1000);
+    check("retry limit: a silent peer gets exactly max_tries copies",
+          frames == ST_MAX_TRIES);
+    check("retry limit: then the message is dropped, counted and freed",
+          !station_has_traffic(&S) && S.stats.dropped == 1
+          && g_ev_giveup == 1 && S.pool_used == 0);
+    check("retry limit: and the peer is presumed gone", S.peer_lost);
+
+    /* every later message to a peer presumed gone fails fast */
+    for (k = 0; k < 3; k++)
+        station_submit(&S, (const uint8_t *)"again", 5, QOS_INTERACTIVE);
+    frames = lb_drain_dead(&S, &t, 1000);
+    check("retry limit: queued messages to a lost peer get ST_LOST_TRIES",
+          frames == 3 * ST_LOST_TRIES && S.stats.dropped == 4
+          && S.pool_used == 0);
+
+    /* any frame of the peer's brings the full budget back */
+    lb_peer_noise(&S, t);
+    check("retry limit: a frame from the peer clears peer_lost",
+          !S.peer_lost);
+    station_submit(&S, (const uint8_t *)"back", 4, QOS_INTERACTIVE);
+    frames = lb_drain_dead(&S, &t, 1000);
+    check("retry limit: and the next message gets max_tries again",
+          frames == ST_MAX_TRIES);
+
+    /* 0 = the old behaviour, unlimited */
+    lb_init(&S, 78, 11, t);
+    S.max_tries = 0;
+    station_submit(&S, (const uint8_t *)"forever", 7, QOS_INTERACTIVE);
+    frames = lb_drain_dead(&S, &t, 3 * ST_MAX_TRIES);
+    check("retry limit: max_tries 0 keeps retrying",
+          frames == 3 * ST_MAX_TRIES && station_has_traffic(&S)
+          && S.stats.dropped == 0);
+}
+
+/* A peer that keeps talking but never acks clears our reply timer on
+ * every frame, so the retransmissions never pass the timeout path. The
+ * limit counts transmissions, so it holds here too. */
+static void test_retry_limit_one_way(void)
+{
+    static station_t S;
+    double t = 100.0;
+    int frames = 0, k;
+
+    g_lb_len = 1200;
+    lb_init(&S, 79, 11, t);
+    station_submit(&S, (const uint8_t *)"can you hear me", 15,
+                   QOS_INTERACTIVE);
+    for (k = 0; k < 10000 && station_has_traffic(&S); k++) {
+        if (lb_step(&S, 0, &t)) {
+            frames++;
+            t += 0.5;
+            lb_peer_noise(&S, t);     /* heard, never acked */
+        } else {
+            t += 0.25;
+        }
+    }
+    check("retry limit: a one-way link (peer talks, never acks) is "
+          "bounded too", frames == ST_MAX_TRIES && S.stats.dropped == 1
+          && S.stats.timeouts == 0);
+}
+
+static void test_hold_off(void)
+{
+    static station_t S;
+    double t = 100.0, d[6];
+    int k, ok = 1;
+    const double AIR = 10.0;          /* a 10-second frame */
+
+    g_lb_len = (int)(AIR * 12000.0);
+    lb_init(&S, 80, 11, t);
+    station_submit(&S, (const uint8_t *)"hold", 4, QOS_INTERACTIVE);
+    for (k = 0; k < 6; k++) {
+        int guard;
+        for (guard = 0; guard < 10000 && !lb_step(&S, 0, &t); guard++)
+            t += 0.25;
+        t = S.await_until + 0.01;
+        station_poll_tx(&S, t, 0, 0, 0);     /* the timeout fires */
+        d[k] = S.not_before - t;             /* backoff + hold-off */
+    }
+    /* collision backoff is 1..6 s on top of 0, 1, 2, 3, 3, 3 air times */
+    for (k = 0; k < 6; k++) {
+        double h = k == 0 ? 0.0 : k == 1 ? 1.0 : k == 2 ? 2.0 : 3.0;
+        if (d[k] < h * AIR + 1.0 - 1e-6 || d[k] > h * AIR + 6.0 + 1e-6)
+            ok = 0;
+    }
+    check("hold-off: 0, 1x, 2x, then 3x the frame's air time", ok);
+    printf("  hold-off after timeouts 1..6: %.1f %.1f %.1f %.1f %.1f "
+           "%.1f s (frame %.0f s)\n", d[0], d[1], d[2], d[3], d[4], d[5],
+           AIR);
+    /* an acknowledgment ends the streak */
+    {
+        static uint8_t pkt[128];
+        lc_word_t lc;
+        uint8_t one = 0;
+        int guard;
+        for (guard = 0; guard < 10000 && !lb_step(&S, 0, &t); guard++)
+            t += 0.25;
+        memset(&lc, 0, sizeof(lc));
+        lc.flags = FLAG_NO_DATA;
+        lc.req_rung = 11;
+        lc.snr_db = 10.0;
+        lc.ack = S.pending.seq;
+        station_on_decoded(&S, pkt, data_encode(lc_pack(&lc), &one, 1,
+                           pkt), 10.0, 0.0, 0, t + 1.0);
+        check("hold-off: an ack resets the streak",
+              S.streak == 0 && !S.pending.active);
+    }
+    g_lb_len = 1200;
+}
+
+/* A message dropped mid-way must not be glued onto the next one. */
+static void seq_jump_case(int last_frag_heard)
+{
+    static station_t A, B;
+    static uint8_t m1[60];
+    double t = 100.0;
+    int k, guard, ok;
+
+    g_lb_len = 1200;
+    g_ev_discard = 0;
+    for (k = 0; k < 60; k++)
+        m1[k] = (uint8_t)(k + 1);
+    lb_init(&A, 81, 11, t);
+    lb_init(&B, 82, 11, t);
+    station_submit(&A, m1, 60, QOS_BULK);   /* 27 + 27 + 6 bytes */
+
+    /* fragment 1 arrives and is acked */
+    for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+        t += 0.25;
+    for (guard = 0; guard < 1000 && !lb_step(&B, &A, &t); guard++)
+        t += 0.25;
+    /* fragment 2: heard or not, its ack never comes back -- then the
+     * link dies until A gives up */
+    for (guard = 0; guard < 1000 && !lb_step(&A, last_frag_heard ? &B : 0,
+                                             &t); guard++)
+        t += 0.25;
+    lb_drain_dead(&A, &t, 1000);
+    check(last_frag_heard
+              ? "seq jump: setup -- B holds 2 fragments of a dropped message"
+              : "seq jump: setup -- B holds 1 fragment of a dropped message",
+          A.stats.dropped == 1 && B.assembly_len[0]
+              == (last_frag_heard ? 54 : 27) && B.delivered_n == 0);
+
+    /* the link comes back and A sends something new */
+    station_submit(&A, (const uint8_t *)"fresh", 5, QOS_BULK);
+    for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+        t += 0.25;
+    ok = B.delivered_n == 1 && B.delivered_len[0] == 5
+         && memcmp(station_delivered(&B, 0), "fresh", 5) == 0;
+    check(last_frag_heard
+              ? "seq jump (+2): the next message arrives alone, not glued on"
+              : "seq jump (+3): the next message arrives alone, not glued on",
+          ok && B.stats.rx_discards == 1 && g_ev_discard == 1);
+}
+
+/* The host goes away mid-message (RECEIVE STATE, usb_radio_main.c):
+ * everything outbound is dropped and owed, nothing more is keyed, and
+ * the next session's message arrives alone -- not glued onto the
+ * dropped one. */
+static void test_drop_traffic(void)
+{
+    static station_t A, B, S;
+    static uint8_t m1[60], bulk[250];
+    double t = 100.0;
+    int k, guard, n, frames = 0, id;
+
+    g_lb_len = 1200;
+    g_ev_discard = 0;
+    for (k = 0; k < 60; k++)
+        m1[k] = (uint8_t)(k + 7);
+    lb_init(&A, 91, 11, t);
+    lb_init(&B, 92, 11, t);
+    station_submit(&A, m1, 60, QOS_BULK);   /* 27 + 27 + 6 bytes */
+    /* fragments 1 and 2 delivered */
+    for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+        t += 0.25;
+    for (guard = 0; guard < 1000 && !lb_step(&B, &A, &t); guard++)
+        t += 0.25;
+    for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+        t += 0.25;
+    /* B answers with a message of its own: A now owes B an ack */
+    station_submit(&B, (const uint8_t *)"hi", 2, QOS_INTERACTIVE);
+    for (guard = 0; guard < 1000 && !lb_step(&B, &A, &t); guard++)
+        t += 0.25;
+    station_submit(&A, (const uint8_t *)"queued chat", 11, QOS_INTERACTIVE);
+    station_submit(&A, (const uint8_t *)"queued bulk", 11, QOS_BULK);
+    A.caps_disabled = 0;      /* and a capability exchange owed */
+    A.peer.valid = 1;
+    A.peer.t = t;
+    A.caps_reply_due = 1;
+    A.caps_kick = 1;
+    check("drop traffic: setup -- a message part sent, two queued, an ack "
+          "owed, B holding part of the first",
+          A.cur_bulk.off == 54 && A.reply_due && A.last_rx_seq >= 0
+          && A.delivered_n == 1 && B.assembly_len[0] == 54);
+
+    n = station_drop_traffic(&A);
+    for (k = 0; k < 400; k++) {             /* 100 s of polling */
+        if (lb_step(&A, &B, &t))
+            frames++;
+        else
+            t += 0.25;
+    }
+    check("drop traffic: all three messages dropped, storage returned, "
+          "the peer not marked lost",
+          n == 3 && A.stats.dropped == 3 && !station_has_traffic(&A)
+          && A.pool_used == A.delivered_n && !A.peer_lost);
+    check("drop traffic: nothing keyed afterwards -- no retransmission, "
+          "no ack, no capability record", frames == 0);
+
+    station_submit(&A, (const uint8_t *)"fresh", 5, QOS_BULK);
+    for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+        t += 0.25;
+    check("drop traffic: the next session's message arrives alone",
+          B.delivered_n == 1 && B.delivered_len[0] == 5
+          && memcmp(station_delivered(&B, 0), "fresh", 5) == 0
+          && B.stats.rx_discards == 1 && g_ev_discard == 1);
+
+    /* a burst in flight: dropped whole, its id poisoned */
+    lb_init(&S, 93, 11, t);
+    S.burst_window = 8;
+    station_submit(&S, bulk, 250, QOS_BULK);
+    for (guard = 0; guard < 1000 && !lb_step(&S, 0, &t); guard++)
+        t += 0.25;
+    id = S.btx.id;
+    k = S.btx.active;
+    n = station_drop_traffic(&S);
+    frames = 0;
+    for (guard = 0; guard < 400; guard++) {
+        if (lb_step(&S, 0, &t))
+            frames++;
+        else
+            t += 0.25;
+    }
+    check("drop traffic: a burst in flight is dropped and its id poisoned",
+          k && n == 1 && !S.btx.active && S.pool_used == 0
+          && (S.btx_poison & (1 << id)) && frames == 0);
+}
+
+/* An ordinary exchange never looks like a jump: a CAPS frame takes a
+ * sequence number, so one owed in the middle of a multi-fragment
+ * message waits for its last fragment. */
+static void test_caps_waits_for_message(void)
+{
+    static station_t A, B;
+    static uint8_t m1[60];
+    double t = 100.0;
+    int k, guard, caps_mid = 0, caps_after = 0;
+
+    g_lb_len = 1200;
+    for (k = 0; k < 60; k++)
+        m1[k] = (uint8_t)(k * 3 + 1);
+    lb_init(&A, 83, 11, t);
+    lb_init(&B, 84, 11, t);
+    A.caps_disabled = 0;
+    A.peer.valid = 1;                 /* known: no probe of our own */
+    A.peer.t = t;
+    station_submit(&A, m1, 60, QOS_INTERACTIVE);
+    for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+        t += 0.25;
+    A.caps_reply_due = 1;             /* the peer probed us just now */
+    /* the rest of the message, B acking each fragment */
+    for (k = 0; k < 40 && B.delivered_n == 0; k++) {
+        for (guard = 0; guard < 1000 && !lb_step(&B, &A, &t); guard++)
+            t += 0.25;
+        for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+            t += 0.25;
+        if (lb_flags() == FLAG_CAPS && B.delivered_n == 0)
+            caps_mid++;
+    }
+    for (guard = 0; guard < 1000 && !lb_step(&B, &A, &t); guard++)
+        t += 0.25;
+    for (k = 0; k < 4 && !caps_after; k++) {
+        for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+            t += 0.25;
+        if (lb_flags() == FLAG_CAPS)
+            caps_after = 1;
+    }
+    check("caps: an owed reply does not interrupt a multi-fragment "
+          "message", caps_mid == 0 && B.delivered_n == 1
+          && B.delivered_len[0] == 60
+          && memcmp(station_delivered(&B, 0), m1, 60) == 0
+          && B.stats.rx_discards == 0);
+    check("caps: ... and goes out once the message is done", caps_after);
+}
+
+static void test_burst_giveup(void)
+{
+    static station_t S;
+    static uint8_t bulk[250];
+    double t = 100.0;
+    int frames, id;
+
+    g_lb_len = 1200;
+    lb_init(&S, 85, 11, t);
+    S.burst_window = 8;
+    /* three asks: low enough that the ladder is still at a burst rung
+     * when they run out (at the default the losses walk it to rung 0
+     * first, REFRAG hands the message to the legacy path, and that is
+     * where it is dropped -- covered by the default-limit case below) */
+    S.max_tries = 3;
+    station_submit(&S, bulk, 250, QOS_BULK);
+    frames = lb_drain_dead(&S, &t, 1000);
+    id = S.btx.id;
+    check("burst: an unanswered transfer is dropped at the limit",
+          S.stats.dropped == 1 && !S.btx.active && !S.cur_bulk.active
+          && S.pool_used == 0 && frames == 2 + 2);
+    check("burst: and its id is not reused while the peer may hold it",
+          S.btx_poison == (1 << id));
+    /* force the wrap: the next id is suspect too */
+    S.btx_poison |= 1 << ((id + 1) & 3);
+    S.peer_lost = 0;
+    station_submit(&S, bulk, 250, QOS_BULK);
+    {
+        int guard;
+        for (guard = 0; guard < 1000 && !lb_step(&S, 0, &t); guard++)
+            t += 0.25;
+    }
+    check("burst: engage skips every suspect id",
+          S.btx.active && S.btx.id == ((id + 2) & 3));
+
+    /* at the default limit the ladder collapses first: REFRAG, legacy */
+    lb_init(&S, 88, 11, t);
+    S.burst_window = 8;
+    station_submit(&S, bulk, 250, QOS_BULK);
+    id = -1;
+    frames = 0;
+    {
+        int k;
+        for (k = 0; k < 200000 && station_has_traffic(&S); k++) {
+            if (S.btx.active)
+                id = S.btx.id;
+            if (lb_step(&S, 0, &t))
+                frames++;
+            else
+                t += 0.25;
+        }
+    }
+    check("burst: at the default limit it is dropped all the same, and "
+          "the abandoned id is poisoned", S.stats.dropped == 1
+          && S.pool_used == 0 && id >= 0 && (S.btx_poison & (1 << id)));
+    printf("  burst to a silent peer: %d frames before the drop\n", frames);
+}
+
+/* The ladder climbs mid-message and a burst takes over what the legacy
+ * path started: the receiver must end up with the message once, whole. */
+static void test_burst_takeover(void)
+{
+    static station_t A, B;
+    static uint8_t m[250];
+    double t = 100.0;
+    int k, guard, seq0;
+
+    g_lb_len = 1200;
+    for (k = 0; k < 250; k++)
+        m[k] = (uint8_t)(k * 13 + 7);
+    lb_init(&A, 86, 2, t);            /* below BURST_MIN_RUNG */
+    lb_init(&B, 87, 11, t);
+    A.burst_window = B.burst_window = 8;
+    station_submit(&A, m, 250, QOS_BULK);
+    for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+        t += 0.25;
+    for (guard = 0; guard < 1000 && !lb_step(&B, &A, &t); guard++)
+        t += 0.25;
+    check("takeover: setup -- legacy fragment 1 delivered and acked",
+          A.cur_bulk.off > 0 && B.assembly_len[0] > 0 && !A.btx.active);
+    seq0 = A.seq;
+    A.ctl.peer_req = 11;              /* the ladder climbs */
+    A.ctl.peer_req_time = t;
+    for (guard = 0; guard < 1000 && !lb_step(&A, &B, &t); guard++)
+        t += 0.25;
+    check("takeover: the burst restarts the message and takes the jump",
+          A.btx.active && A.cur_bulk.off == 0 && A.seq == ((seq0 + 1) & 3));
+    check("takeover: the receiver drops its legacy part on the first block",
+          B.assembly_len[0] == 0 && B.stats.rx_discards == 1);
+    for (k = 0; k < 200 && B.delivered_n == 0; k++) {
+        if (!lb_step(&A, &B, &t))
+            t += 0.25;
+        if (!lb_step(&B, &A, &t))
+            t += 0.25;
+    }
+    check("takeover: the message arrives once, whole",
+          B.delivered_n == 1 && B.delivered_len[0] == 250
+          && memcmp(station_delivered(&B, 0), m, 250) == 0);
+}
+
+/* ---------------- spreading interleaver negotiation (CAP_IL2) ---------- */
+
+/* PHY stubs that ask the station which interleaver to use, as the
+ * firmware and the demo app do; ctx is the station. They count frames by
+ * the fec they went out with, and check no CAPS frame ever left as ver 3. */
+static int g_fec_hist[3], g_caps_as_v3;
+static const station_t *g_fec_who;   /* count this station's frames only */
+
+static int lc_flags_of(const uint8_t *bits)
+{
+    return (bits[17] << 2) | (bits[18] << 1) | bits[19];
+}
+
+static int phy_build_fec(void *ctx, const uint8_t *bits, int n, int typ,
+                         int rung, int16_t *out, int out_cap)
+{
+    int fec = station_tx_fec((const station_t *)ctx);
+    if (ctx == g_fec_who)
+        g_fec_hist[fec]++;
+    if (fec == ST_FEC_CC2 && lc_flags_of(bits) == FLAG_CAPS)
+        g_caps_as_v3++;
+    if (tx_frame_len_ex(ladder_mode(rung), n, ladder_mod(rung),
+                        ladder_spd(rung), fec) > out_cap)
+        return -1;
+    return tx_build_frame_ex(ladder_mode(rung), bits, n, typ,
+                             ladder_mod(rung), ladder_spd(rung), fec, out);
+}
+
+static int phy_build_burst_fec(void *ctx, const uint8_t *blocks, int pkt_n,
+                               int n_blocks, int typ, int rung,
+                               int resync_every, int16_t *out, int out_cap)
+{
+    int fec = station_tx_fec((const station_t *)ctx);
+    if (ctx == g_fec_who)
+        g_fec_hist[fec]++;
+    if (tx_burst_len(ladder_mode(rung), pkt_n, ladder_mod(rung),
+                     ladder_spd(rung), n_blocks, resync_every) > out_cap)
+        return -1;
+    return tx_build_burst_ex(ladder_mode(rung), blocks, pkt_n, n_blocks, typ,
+                             ladder_mod(rung), ladder_spd(rung), resync_every,
+                             fec, out);
+}
+
+static void il2_case(int b_caps, int *v3, int *v1, int *ok)
+{
+    static station_t A, B;
+    station_phy_t pa = { &A, phy_build_fec, phy_receive, phy_build_burst_fec,
+                         phy_receive_burst };
+    station_phy_t pb = { &B, phy_build_fec, phy_receive, phy_build_burst_fec,
+                         phy_receive_burst };
+    static uint8_t big[250];
+    lc_word_t lc;
+    double t = 100.0;
+    int k;
+
+    for (k = 0; k < 250; k++)
+        big[k] = (uint8_t)(k * 29 + 3);
+    station_init(&A, &pa, 5151);
+    station_init(&B, &pb, 1515);
+    B.my_caps = b_caps;
+    A.burst_window = B.burst_window = 8;
+    A.burst_stream = B.burst_stream = 1;
+    memset(&lc, 0, sizeof(lc));
+    lc.flags = FLAG_NO_DATA;
+    lc.req_rung = 5;
+    lc.snr_db = -4.0;
+    ctl_on_rx_frame(&A.ctl, -4.0, &lc, t);
+    ctl_on_rx_frame(&B.ctl, -4.0, &lc, t);
+    memset(g_fec_hist, 0, sizeof(g_fec_hist));
+    g_caps_as_v3 = 0;
+    g_fec_who = &A;                   /* the sender's frames */
+    station_submit(&A, big, 250, QOS_BULK);
+    pump(&A, &B, &t, 3000.0, 0);
+    *ok = B.delivered_n >= 1 && B.delivered_len[0] == 250
+          && memcmp(station_delivered(&B, 0), big, 250) == 0;
+    *v3 = g_fec_hist[ST_FEC_CC2];
+    *v1 = g_fec_hist[ST_FEC_CC];
+}
+
+static void test_il2(void)
+{
+    int v3, v1, ok, all = CAP_STREAM | CAP_EXT | CAP_LDPC | CAP_BURST;
+
+    il2_case(all | CAP_IL2, &v3, &v1, &ok);
+    check("il2: a modern pair switches to ver 3 after the caps exchange "
+          "(sender's frames)",
+          ok && v3 > 0 && v1 > 0);
+    check("il2: no CAPS frame ever goes out as ver 3", g_caps_as_v3 == 0);
+    printf("  il2: %d frames ver 3, %d ver 1 (caps exchange first)\n", v3, v1);
+    il2_case(all, &v3, &v1, &ok);
+    check("il2: a peer without CAP_IL2 gets ver 1 only, and the transfer "
+          "still completes", ok && v3 == 0 && v1 > 0);
+    printf("  il2 vs a peer without it: %d frames ver 3, %d ver 1\n", v3, v1);
+}
+
+/* ---------------- ack rung cap (ST_ACK_RUNG_MAX) ------------------------ */
+
+/* Per-station histogram of what was built: rung x {data, no-data ack,
+ * bitmap ack, CAPS}. ctx is the station. */
+enum { AK_DATA, AK_NODATA, AK_BITMAP, AK_CAPS, AK_N };
+static int g_ak_hist[2][AK_N][LADDER_N];
+static const station_t *g_ak_who[2];
+
+static int ak_kind(int flags)
+{
+    if (flags == FLAG_NO_DATA)
+        return AK_NODATA;
+    if (flags == FLAG_BURST_ACK)
+        return AK_BITMAP;
+    if (flags == FLAG_CAPS)
+        return AK_CAPS;
+    return AK_DATA;
+}
+
+static void ak_note(const void *ctx, int flags, int rung)
+{
+    int w;
+    for (w = 0; w < 2; w++)
+        if (ctx == g_ak_who[w])
+            g_ak_hist[w][ak_kind(flags)][rung]++;
+}
+
+static int ak_build(void *ctx, const uint8_t *bits, int n, int typ,
+                    int rung, int16_t *out, int out_cap)
+{
+    ak_note(ctx, lc_flags_of(bits), rung);
+    return phy_build(ctx, bits, n, typ, rung, out, out_cap);
+}
+
+static int ak_build_burst(void *ctx, const uint8_t *blocks, int pkt_n,
+                          int n_blocks, int typ, int rung, int resync_every,
+                          int16_t *out, int out_cap)
+{
+    ak_note(ctx, 0, rung);            /* a streamed window: always data */
+    return phy_build_burst(ctx, blocks, pkt_n, n_blocks, typ, rung,
+                           resync_every, out, out_cap);
+}
+
+/* highest rung station w built a frame of `kind` at, -1 for none */
+static int ak_max(int w, int kind)
+{
+    int r, m = -1;
+    for (r = 0; r < LADDER_N; r++)
+        if (g_ak_hist[w][kind][r])
+            m = r;
+    return m;
+}
+
+static int ak_count(int w, int kind)
+{
+    int r, c = 0;
+    for (r = 0; r < LADDER_N; r++)
+        c += g_ak_hist[w][kind][r];
+    return c;
+}
+
+/* one station owes an ack for a peer data frame; the rung it answers at */
+static int ack_rung_at(int peer_req)
+{
+    static station_t S;
+    static uint8_t bits[2600];
+    static int16_t out[600000];
+    station_phy_t p = { &S, ak_build, 0, 0, 0 };
+    lc_word_t lc;
+    uint8_t x = 'x';
+    double t = 100.0;
+    int n;
+
+    station_init(&S, &p, 777);
+    S.caps_disabled = 1;
+    memset(g_ak_hist, 0, sizeof(g_ak_hist));
+    g_ak_who[0] = &S;
+    g_ak_who[1] = 0;
+    memset(&lc, 0, sizeof(lc));
+    lc.seq = 1;
+    lc.ack = 0;
+    lc.req_rung = peer_req;
+    lc.snr_db = 6.0;                  /* the wire's top code: rung 12 legal */
+    lc.flags = FLAG_LAST_FRAGMENT;
+    station_on_decoded(&S, bits, data_encode(lc_pack(&lc), &x, 1, bits),
+                       20.0, 0.0, 0, t);
+    n = station_poll_tx(&S, t + 0.5, 0, out,
+                        (int)(sizeof(out) / sizeof(out[0])));
+    if (n <= 0 || ak_count(0, AK_NODATA) != 1)
+        return -100;
+    return ak_max(0, AK_NODATA);
+}
+
+static void test_ack_rung_cap(void)
+{
+    static station_t A, B;
+    station_phy_t pa = { &A, ak_build, phy_receive, ak_build_burst,
+                         phy_receive_burst };
+    station_phy_t pb = { &B, ak_build, phy_receive, ak_build_burst,
+                         phy_receive_burst };
+    static uint8_t big[250], chat[54];
+    lc_word_t lc;
+    double t = 100.0;
+    int k, ok_bulk, ok_chat, r12, r10, r5, r0;
+
+    /* unit: the cap is a min() with the controller's control rung */
+    r12 = ack_rung_at(12);
+    r10 = ack_rung_at(10);
+    r5 = ack_rung_at(5);
+    r0 = ack_rung_at(0);
+    check("ack cap: a no-data ack at a rung-12/10 request goes at "
+          "ST_ACK_RUNG_MAX", r12 == ST_ACK_RUNG_MAX && r10 == ST_ACK_RUNG_MAX);
+    check("ack cap: a ladder below the cap is untouched (request 5 -> "
+          "control rung 4, request 0 -> EXTREME)", r5 == 4 && r0 == 0);
+    printf("  ack rung at request 12/10/5/0: %d/%d/%d/%d\n", r12, r10, r5, r0);
+
+    /* system: a capability exchange, a burst transfer A->B, then a
+     * stop-and-wait chat B->A, both ladders at the top */
+    for (k = 0; k < (int)sizeof(big); k++)
+        big[k] = (uint8_t)(k * 37 + 11);
+    for (k = 0; k < (int)sizeof(chat); k++)
+        chat[k] = (uint8_t)('a' + k % 26);
+    station_init(&A, &pa, 9191);
+    station_init(&B, &pb, 1919);
+    A.burst_window = B.burst_window = 8;
+    A.burst_stream = B.burst_stream = 1;
+    memset(&lc, 0, sizeof(lc));
+    lc.flags = FLAG_NO_DATA;
+    lc.req_rung = 12;
+    lc.snr_db = 6.0;
+    ctl_on_rx_frame(&A.ctl, 20.0, &lc, t);
+    ctl_on_rx_frame(&B.ctl, 20.0, &lc, t);
+    memset(g_ak_hist, 0, sizeof(g_ak_hist));
+    g_ak_who[0] = &A;
+    g_ak_who[1] = &B;
+    station_submit(&A, big, (int)sizeof(big), QOS_BULK);
+    pump(&A, &B, &t, 3000.0, 0);
+    ok_bulk = B.delivered_n >= 1 && B.delivered_len[0] == (int)sizeof(big)
+              && memcmp(station_delivered(&B, 0), big, sizeof(big)) == 0;
+    station_submit(&B, chat, (int)sizeof(chat), QOS_INTERACTIVE);
+    pump(&B, &A, &t, 6000.0, A.delivered_n);
+    ok_chat = A.delivered_n >= 1
+              && A.delivered_len[A.delivered_n - 1] == (int)sizeof(chat)
+              && memcmp(station_delivered(&A, A.delivered_n - 1), chat,
+                        sizeof(chat)) == 0;
+    check("ack cap: the bulk transfer and the chat both complete",
+          ok_bulk && ok_chat);
+    check("ack cap: every bitmap ack, no-data ack and CAPS record of "
+          "either station went at or below ST_ACK_RUNG_MAX",
+          ak_max(0, AK_NODATA) <= ST_ACK_RUNG_MAX
+          && ak_max(1, AK_NODATA) <= ST_ACK_RUNG_MAX
+          && ak_max(0, AK_BITMAP) <= ST_ACK_RUNG_MAX
+          && ak_max(1, AK_BITMAP) <= ST_ACK_RUNG_MAX
+          && ak_max(0, AK_CAPS) <= ST_ACK_RUNG_MAX
+          && ak_max(1, AK_CAPS) <= ST_ACK_RUNG_MAX);
+    check("ack cap: the session exercised all three (bitmap ack from B, "
+          "no-data ack from A, CAPS both ways)",
+          ak_count(1, AK_BITMAP) > 0 && ak_count(0, AK_NODATA) > 0
+          && ak_count(0, AK_CAPS) > 0 && ak_count(1, AK_CAPS) > 0);
+    check("ack cap: data frames are not capped (both senders above it)",
+          ak_max(0, AK_DATA) > ST_ACK_RUNG_MAX
+          && ak_max(1, AK_DATA) > ST_ACK_RUNG_MAX);
+    printf("  ack cap session: data max A %d / B %d; acks max no-data %d/%d, "
+           "bitmap %d/%d, caps %d/%d (counts %d/%d, %d/%d, %d/%d)\n",
+           ak_max(0, AK_DATA), ak_max(1, AK_DATA), ak_max(0, AK_NODATA),
+           ak_max(1, AK_NODATA), ak_max(0, AK_BITMAP), ak_max(1, AK_BITMAP),
+           ak_max(0, AK_CAPS), ak_max(1, AK_CAPS), ak_count(0, AK_NODATA),
+           ak_count(1, AK_NODATA), ak_count(0, AK_BITMAP),
+           ak_count(1, AK_BITMAP), ak_count(0, AK_CAPS), ak_count(1, AK_CAPS));
+}
+
 int main(void)
 {
     test_lc();
@@ -1256,6 +2016,17 @@ int main(void)
     test_rto();
     test_burst_window();
     test_peer_stream_memory();
+    test_retry_limit();
+    test_retry_limit_one_way();
+    test_hold_off();
+    seq_jump_case(0);
+    seq_jump_case(1);
+    test_drop_traffic();
+    test_caps_waits_for_message();
+    test_burst_giveup();
+    test_burst_takeover();
+    test_il2();
+    test_ack_rung_cap();
     check("message store: no allocation refused, no slot double-freed",
           station_pool_refused() == 0 && station_pool_double_free() == 0);
     printf("  message store peak %d of %d slots\n",

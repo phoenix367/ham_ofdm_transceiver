@@ -83,6 +83,25 @@ int main(void)
             wide[i] = out[i];
         check("deinterleave", i64_eq(wide, DL_OUT, 93));
     }
+    /* spreading interleaver (header ver 3), bit-exact with
+     * ofdm_phy/interleaver.py at a QAM16 16-symbol block and a small one */
+#define SPREAD_CASE(N)                                                      \
+    do {                                                                    \
+        static uint8_t o8[N];                                               \
+        static llr_t in[N], out[N];                                         \
+        static int64_t wide[N];                                             \
+        int i;                                                              \
+        spread_interleave_u8(SPREAD##N##_IN, N, o8);                        \
+        check("spread interleave " #N, u8_eq(o8, SPREAD##N##_OUT, N));      \
+        for (i = 0; i < N; i++)                                             \
+            in[i] = (llr_t)DESPREAD##N##_IN[i];                             \
+        spread_deinterleave_i64(in, N, out);                                \
+        for (i = 0; i < N; i++)                                             \
+            wide[i] = out[i];                                               \
+        check("spread deinterleave " #N, i64_eq(wide, DESPREAD##N##_OUT, N)); \
+    } while (0)
+    SPREAD_CASE(1024);
+    SPREAD_CASE(96);
 
 #define CONV_CASE(RATE)                                                     \
     do {                                                                    \

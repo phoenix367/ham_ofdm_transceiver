@@ -180,6 +180,19 @@ static void burst_disengage(station_t *st)
     st->btx.id = id;
 }
 
+/* Skip a sequence number (the give-up jump, station.h): the peer will
+ * discard what it holds of our legacy messages, so every one in flight
+ * starts over from its first byte. Never called with a fragment
+ * pending -- its old seq would follow the jump. */
+static void seq_jump(station_t *st)
+{
+    st->seq = (st->seq + 1) & 3;
+    if (st->cur_prio.active)
+        st->cur_prio.off = 0;
+    if (st->cur_bulk.active && !st->btx.active)
+        st->cur_bulk.off = 0;
+}
+
 /* finish with a message and give its slot back */
 static void msg_release(station_t *st, st_msg_t *m)
 {
@@ -217,12 +230,63 @@ void msg_release_for_test(station_t *st)
 
 void station_abort_bulk(station_t *st)
 {
+    if (st->btx.active)          /* the peer may hold part of it */
+        st->btx_poison |= 1 << st->btx.id;
     burst_disengage(st);
     /* the in-flight legacy fragment refers to the message being freed:
      * left active, its ack would advance a dead struct and release a
      * slot that a later message may already own */
     st->pending.active = 0;
     msg_release(st, &st->cur_bulk);
+}
+
+int station_drop_traffic(station_t *st)
+{
+    int q, n = 0;
+    /* the peer may hold part of a legacy message: the give-up rule,
+     * a sequence jump, makes it discard that -- after clearing the
+     * pending fragment, whose old seq must not follow the jump */
+    int partial = st->pending.active || st->cur_prio.off > 0
+                  || (st->cur_bulk.off > 0 && !st->btx.active);
+
+    if (st->btx.active) {        /* ... and a burst it holds by its id */
+        st->btx_poison |= 1 << st->btx.id;
+        burst_disengage(st);
+    }
+    st->pending.active = 0;
+    if (partial)
+        seq_jump(st);
+    if (st->cur_prio.active) {
+        msg_release(st, &st->cur_prio);
+        n++;
+    }
+    if (st->cur_bulk.active) {
+        msg_release(st, &st->cur_bulk);
+        n++;
+    }
+    for (q = 0; q < 3; q++)
+        while (st->qcount[q] > 0) {
+            int pos = st->qhead[q];
+            pool_free(st, st->qslot[q][pos]);
+            st->qslot[q][pos] = -1;
+            st->qhead[q] = (pos + 1) % ST_MAX_MSGS;
+            st->qcount[q]--;
+            n++;
+        }
+    /* nothing owed either: no ack, bitmap or capability record goes out
+     * for a board with nobody behind it */
+    st->reply_due = 0;
+    st->brx.ack_due = 0;
+    st->caps_kick = 0;
+    st->caps_reply_due = 0;
+    st->caps_inflight = 0;
+    /* and no reply timer for a frame whose message is gone: its lapse
+     * would charge a loss to the ladder */
+    st->await_until = -1.0;
+    st->expects_reply = 0;
+    st->streak = 0;
+    st->stats.dropped += n;
+    return n;
 }
 
 void station_init(station_t *st, const station_phy_t *phy, uint64_t seed)
@@ -246,10 +310,11 @@ void station_init(station_t *st, const station_phy_t *phy, uint64_t seed)
     /* what we declare: everything the link layer implements. The
      * firmware ORs in CAP_BCAST; a test masks bits out to play an older
      * peer. */
-    st->my_caps = CAP_STREAM | CAP_EXT | CAP_LDPC | CAP_BURST;
+    st->my_caps = CAP_STREAM | CAP_EXT | CAP_LDPC | CAP_BURST | CAP_IL2;
     st->my_win_max = BURST_STREAM_MAX;
     st->my_max_rung = ladder_n() - 1;
     st->caps_next_t = 0.0; /* optimistic until a bitmap says otherwise */
+    st->max_tries = ST_MAX_TRIES;
 }
 
 static void diag(station_t *st, int ev, int a, int b, int c, int d,
@@ -274,7 +339,7 @@ const char *station_diag_name(int ev)
         "TX", "RX", "TIMEOUT", "RUNG", "BURST_ENGAGE", "BURST_FRAG",
         "BURST_ACKTX", "BURST_ACKRX", "BURST_PROBE", "BURST_DONE",
         "BURST_STREAM", "BURST_SRX", "BURST_SOFF", "RTO",
-        "BURST_WIN", "BURST_REFRAG", "CAPS",
+        "BURST_WIN", "BURST_REFRAG", "CAPS", "GIVEUP", "RX_DISCARD",
     };
     return ev >= 0 && ev < (int)(sizeof(names) / sizeof(names[0]))
                ? names[ev]
@@ -399,14 +464,26 @@ void station_diag_format(int ev, int a, int b, int c, int d,
             snprintf(out, (size_t)cap, "caps: no answer after %d tries -- "
                      "peer assumed legacy, defaults apply", b);
         else
-            snprintf(out, (size_t)cap, "caps %s: %s%s%s%s%s%s msg %d B, "
+            snprintf(out, (size_t)cap, "caps %s: %s%s%s%s%s%s%s msg %d B, "
                      "window %d", a == 2 ? "received" : a == 1 ? "sent (reply)"
                                                                 : "sent",
                      (b & CAP_STREAM) ? "stream " : "",
                      (b & CAP_EXT) ? "ext " : "", (b & CAP_LDPC) ? "ldpc " : "",
                      (b & CAP_BURST) ? "burst " : "",
                      (b & CAP_BCAST) ? "bcast " : "",
-                     (b & CAP_BC_STATS) ? "bcstats " : "", c, d);
+                     (b & CAP_BC_STATS) ? "bcstats " : "",
+                     (b & CAP_IL2) ? "il2 " : "", c, d);
+        break;
+    case ST_EV_GIVEUP:
+        snprintf(out, (size_t)cap, "message DROPPED: %d B %s message, "
+                 "%d B acknowledged, no answer after %d tr%s", b,
+                 a == QOS_CONTROL ? "control"
+                 : a == QOS_INTERACTIVE ? "interactive" : "bulk",
+                 d, c, c == 1 ? "y" : "ies");
+        break;
+    case ST_EV_RX_DISCARD:
+        snprintf(out, (size_t)cap, "peer's sequence jumped %d -> %d: "
+                 "discarded %d B of a message it gave up on", a, b, c);
         break;
     default:
         snprintf(out, (size_t)cap, "%s a=%d b=%d c=%d d=%d",
@@ -473,6 +550,13 @@ int station_submit(station_t *st, const uint8_t *data, int len, int qos)
     st->qlen[qos][pos] = len;
     st->qcount[qos]++;
     return 0;
+}
+
+int station_tx_fec(const station_t *st)
+{
+    if (st->building_caps || !st->peer.valid || st->peer.legacy)
+        return ST_FEC_CC;
+    return (st->peer.flags & CAP_IL2) ? ST_FEC_CC2 : ST_FEC_CC;
 }
 
 int station_has_traffic(const station_t *st)
@@ -577,6 +661,17 @@ static int st_tx_rung(const station_t *st, double t, int qos)
         && r > st->peer.max_rung)
         r = st->peer.max_rung;
     return r;
+}
+
+/* a frame carrying no user data: never above ST_ACK_RUNG_MAX (station.h) */
+static int ack_rung_cap(int rung)
+{
+    return rung > ST_ACK_RUNG_MAX ? ST_ACK_RUNG_MAX : rung;
+}
+
+static int st_ack_rung(const station_t *st, double t)
+{
+    return ack_rung_cap(st_tx_rung(st, t, QOS_CONTROL));
 }
 
 int station_tx_rung(const station_t *st, double t)
@@ -695,8 +790,35 @@ static int burst_try_engage(station_t *st, int rung_idx)
         st->btx.frag_size = fs;
         st->btx.last_len = st->cur_bulk.len - (n - 1) * fs;
     }
+    if (st->cur_bulk.off > 0) {
+        /* The legacy path STARTED this message (the ladder climbed past
+         * BURST_MIN_RUNG mid-message, typically right after an EXTREME
+         * bootstrap). The burst resends it from byte 0, so the peer's
+         * legacy reassembly of the first part must go: it discards it
+         * when the transfer's first block lands, or at the jump on our
+         * next legacy frame if none does. Without either, a REFRAG back
+         * to legacy resumed at the old offset into a reassembly the
+         * burst had overwritten, and the next legacy bulk message landed
+         * behind the stale length. */
+        seq_jump(st);
+    }
     st->btx.active = 1;
-    st->btx.id = (st->btx.id + 1) & 3;
+    {   /* next transfer id, skipping any the peer may still hold a
+         * partial of (btx_poison). All four suspect takes four
+         * abandoned transfers in a row with no bitmap between them --
+         * then nothing better is known, and the poison is dropped. */
+        int id = st->btx.id, k;
+        for (k = 0; k < 4; k++) {
+            id = (id + 1) & 3;
+            if (!(st->btx_poison & (1 << id)))
+                break;
+        }
+        if (k == 4) {
+            st->btx_poison = 0;
+            id = (st->btx.id + 1) & 3;
+        }
+        st->btx.id = id;
+    }
     st->btx.n = n;
     {   /* start optimistic: cover the whole transfer if the operator
          * ceiling and the air-time cap allow it, so a short transfer on
@@ -719,6 +841,7 @@ static int burst_try_engage(station_t *st, int rung_idx)
     st->stats.last_burst_win = st->btx.win;
     st->btx.cursor = 0;
     st->btx.miss = 0;
+    st->btx.tries = 0;
     {   /* a peer that has shown it cannot follow a stream is not asked
          * again for a while -- without this the station pays two failed
          * windows re-learning the same thing on every transfer */
@@ -911,6 +1034,7 @@ static int burst_send_stream(station_t *st, int rung_idx, int16_t *out,
     }
     st->btx.cursor = idxs[count - 1] + 1;
     st->btx.window_left = 0; /* the last block carried the ack request */
+    st->btx.tries++;
     st->btx.streamed_n = count;
     diag_rung(st, rung_idx, t);
     diag(st, ST_EV_BURST_STREAM, count, n, BURST_STREAM_RESYNC, 0, t);
@@ -921,7 +1045,7 @@ static int burst_send_stream(station_t *st, int rung_idx, int16_t *out,
     st->last_tx_rung = rung_idx;
     st->reply_due = 0;
     st->expects_reply = 1;
-    st->reply_rung_guess = st_rx_request(st, t) - 2;
+    st->reply_rung_guess = ack_rung_cap(st_rx_request(st, t) - 2);
     if (st->reply_rung_guess < 0)
         st->reply_rung_guess = 0;
     st->reply_len_guess = (st->btx.n + 7) / 8;
@@ -963,12 +1087,108 @@ static st_frag_t *take_fragment(station_t *st, int rung_idx)
     st->pending.seq = st->seq;
     st->pending.stream = src == &st->cur_prio;
     st->pending.first_try = 1;
+    st->pending.tries = 0;
     st->pending.active = 1;
     return &st->pending;
 }
 
+/* ---- retransmission limit (ST_MAX_TRIES) ---- */
+
+/* Tries allowed per frame right now; 0 = unlimited. */
+static int tries_limit(const station_t *st)
+{
+    if (st->max_tries <= 0)
+        return 0;
+    if (st->peer_lost && st->max_tries > ST_LOST_TRIES)
+        return ST_LOST_TRIES;
+    return st->max_tries;
+}
+
+/* Could the peer be holding PART of a message of ours? True while a
+ * multi-fragment message is in flight on the stop-and-wait path: some
+ * of it acknowledged, or its current fragment not the last. A CAPS
+ * frame must not go out then (see the sequence-skip note in
+ * station.h). */
+static int legacy_partial(const station_t *st)
+{
+    const st_frag_t *p = &st->pending;
+    if (st->cur_prio.active
+        && (st->cur_prio.off > 0 || (p->active && p->stream && !p->last)))
+        return 1;
+    if (st->cur_bulk.active && !st->btx.active
+        && (st->cur_bulk.off > 0 || (p->active && !p->stream && !p->last)))
+        return 1;
+    return 0;
+}
+
+/* Drop message m: its frame has been sent the allowed number of times
+ * without an answer. */
+static void give_up(station_t *st, st_msg_t *m, int tries, double t)
+{
+    int acked = m->off;
+
+    if (m == &st->cur_bulk && st->btx.active) {
+        int i, na = 0;
+        for (i = 0; i < st->btx.n; i++)
+            if (st->btx.acked[i >> 3] & (1 << (i & 7)))
+                na += i == st->btx.n - 1 ? st->btx.last_len
+                                         : st->btx.frag_size;
+        acked = na;
+        /* the peer may hold part of it under this id */
+        st->btx_poison |= 1 << st->btx.id;
+        burst_disengage(st);
+    } else {
+        st->pending.active = 0;
+        seq_jump(st);  /* the peer discards what it has of m */
+    }
+    diag(st, ST_EV_GIVEUP, m->qos, m->len, tries, acked, t);
+    st->stats.dropped++;
+    st->peer_lost = 1;
+    msg_release(st, m);
+}
+
+/* Give up whatever has used its tries. 1 = a message was dropped. */
+static int enforce_limit(station_t *st, double t)
+{
+    int lim = tries_limit(st);
+    if (lim <= 0)
+        return 0;
+    if (st->pending.active && st->pending.tries >= lim) {
+        give_up(st, st->pending.stream ? &st->cur_prio : &st->cur_bulk,
+                st->pending.tries, t);
+        return 1;
+    }
+    if (st->btx.active && st->btx.tries >= lim) {
+        give_up(st, &st->cur_bulk, st->btx.tries, t);
+        return 1;
+    }
+    return 0;
+}
+
+/* Extra wait before retrying an unanswered link (ST_HOLD_MAX_X). */
+static double hold_off(const station_t *st)
+{
+    double x;
+    if (st->streak < 2)
+        return 0.0;
+    x = st->streak == 2 ? 1.0 : st->streak == 3 ? 2.0 : ST_HOLD_MAX_X;
+    return x * st->last_air_s;
+}
+
+static int poll_tx(station_t *st, double t, int channel_busy,
+                   int16_t *out, int out_cap);
+
 int station_poll_tx(station_t *st, double t, int channel_busy,
                     int16_t *out, int out_cap)
+{
+    int n = poll_tx(st, t, channel_busy, out, out_cap);
+    if (n > 0)
+        st->last_air_s = (double)n / 12000.0;   /* for hold_off() */
+    return n;
+}
+
+static int poll_tx(station_t *st, double t, int channel_busy,
+                   int16_t *out, int out_cap)
 {
     lc_word_t lc;
     static uint8_t pkt_bits[2600]; /* EXT frames: up to 2076 bits */
@@ -1010,20 +1230,29 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
                  st->last_tx_rung, 1, 0, t);
         } else if (st->btx.active && st->btx.miss == 0) {
             st->btx.miss = 1;
+            st->streak++;
             diag(st, ST_EV_TIMEOUT, st->ctl.consecutive_losses,
                  st->last_tx_rung, 1, 0, t);
         } else {
             if (st->btx.active)
                 st->btx.miss++;
+            st->streak++;
             ctl_on_timeout(&st->ctl);
             diag(st, ST_EV_TIMEOUT, st->ctl.consecutive_losses,
                  st->last_tx_rung, 0, 0, t);
             if (st->last_tx_rung >= 0)
                 ctl_note_outcome(&st->ctl, st->last_tx_rung, 0);
         }
-        st->not_before = t + rng_uniform(st, st->backoff_lo, st->backoff_hi);
+        /* collision backoff, plus the air-time hold-off once the link
+         * has stayed silent (ST_HOLD_MAX_X) */
+        st->not_before = t + rng_uniform(st, st->backoff_lo, st->backoff_hi)
+                         + hold_off(st);
         if (st->pending.active)
             st->pending.first_try = 0;
+        /* the last allowed try went unanswered: drop now rather than
+         * after the hold-off, so the host hears of it at once */
+        if (enforce_limit(st, t))
+            return 0;
         if (st->btx.active) {
             /* A streamed window that timed out counts toward abandoning
              * streaming for this transfer -- including the forgiven
@@ -1074,7 +1303,7 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
         lc.freq_corr_hz = 0.0;
         lc.flags = FLAG_BURST_ACK;
         pkt_n = data_encode(lc_pack(&lc), payload, nb, pkt_bits);
-        rung_idx = st_tx_rung(st, t, QOS_CONTROL);
+        rung_idx = st_ack_rung(st, t);
         n = st->phy.build(st->phy.ctx, pkt_bits, pkt_n, PKT_TYP_DATA,
                           rung_idx, out, out_cap);
         if (n <= 0)
@@ -1092,8 +1321,12 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
     }
 
     /* capability handshake: leg 2 when owed, leg 1 when bulk is waiting
-     * and the peer is a stranger. Control rung: it must get through. */
-    if (!st->caps_disabled
+     * and the peer is a stranger. Control rung: it must get through.
+     * Never in the middle of a multi-fragment message: the frame takes
+     * a sequence number, and a lost one would read at the peer as the
+     * give-up jump (station.h) and discard what it has of the message.
+     * A reply owed meanwhile waits for the message's last fragment. */
+    if (!st->caps_disabled && !legacy_partial(st)
         && (st->caps_reply_due || caps_probe_wanted(st, t))) {
         int reply = st->caps_reply_due;
         caps_encode(st, reply, payload);
@@ -1105,9 +1338,11 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
         lc.freq_corr_hz = 0.0;
         lc.flags = FLAG_CAPS;
         pkt_n = data_encode(lc_pack(&lc), payload, CAPS_LEN, pkt_bits);
-        rung_idx = st_tx_rung(st, t, QOS_CONTROL);
+        rung_idx = st_ack_rung(st, t);
+        st->building_caps = 1;        /* station_tx_fec: ver 1 */
         n = st->phy.build(st->phy.ctx, pkt_bits, pkt_n, PKT_TYP_DATA,
                           rung_idx, out, out_cap);
+        st->building_caps = 0;
         if (n <= 0)
             return 0;
         st->caps_reply_due = 0;
@@ -1126,7 +1361,7 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
         st->last_tx_rung = rung_idx;
         st->reply_due = 0;
         st->expects_reply = 1;
-        st->reply_rung_guess = st_rx_request(st, t);
+        st->reply_rung_guess = ack_rung_cap(st_rx_request(st, t));
         st->reply_len_guess = CAPS_LEN;
         return n;
     }
@@ -1139,8 +1374,15 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
      * to the message path and emit a no-data frame every air time
      * forever: measured on the stand at 117 frames in 108 s with
      * nothing attached, the peer decoding every one and correctly
-     * answering none. */
-    st->caps_kick = 0;
+     * answering none. (A kick deferred by a message in flight is
+     * not moot: that message is traffic, so nothing idles, and the
+     * kick fires once its last fragment is acknowledged.) */
+    if (!legacy_partial(st))
+        st->caps_kick = 0;
+
+    /* frames that have used their tries are dropped, not sent again */
+    if (enforce_limit(st, t))
+        return 0;
 
     /* burst transmit: up to window_left back-to-back fragments, the last
      * one carrying the ack request */
@@ -1173,6 +1415,7 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
              * rare and correctness on the air beats resend savings. */
             diag(st, ST_EV_BURST_REFRAG, st->btx.frag_size, rung_idx,
                  st->btx.n, 0, t);
+            st->btx_poison |= 1 << st->btx.id;   /* peer may hold part */
             burst_disengage(st);
         } else {
             flen = idx == st->btx.n - 1 ? st->btx.last_len
@@ -1211,8 +1454,10 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
             st->btx.cursor = idx + 1;
             st->btx.sent[idx >> 3] |= (uint8_t)(1 << (idx & 7));
             st->btx.window_left--;
-            if (ack_req)
+            if (ack_req) {
                 st->btx.window_left = 0;
+                st->btx.tries++;     /* one more unanswered ask */
+            }
             st->stats.tx_frames++;
             st->stats.last_rung = rung_idx;
             st->last_tx_rung = rung_idx;
@@ -1221,7 +1466,7 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
             /* the bitmap ack comes at the PEER's control rung, which can
              * sit below what we request -- budget two rungs conservative
              * and for the actual bitmap size, not a 1-byte frame */
-            st->reply_rung_guess = st_rx_request(st, t) - 2;
+            st->reply_rung_guess = ack_rung_cap(st_rx_request(st, t) - 2);
             if (st->reply_rung_guess < 0)
                 st->reply_rung_guess = 0;
             st->reply_len_guess = (st->btx.n + 7) / 8;
@@ -1281,6 +1526,7 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
         flags = FLAG_NO_DATA;
         seq = st->seq;
         expects_reply = 0;
+        rung_idx = ack_rung_cap(rung_idx);
     }
 
     if (st->freq_trim_cb && st->has_cfo
@@ -1308,12 +1554,16 @@ int station_poll_tx(station_t *st, double t, int channel_busy,
 
     diag_rung(st, rung_idx, t);
     diag(st, ST_EV_TX, rung_idx, PKT_TYP_DATA, lc.flags, payload_len, t);
+    if (frag)
+        frag->tries++;
     st->stats.tx_frames++;
     st->stats.last_rung = rung_idx;
     st->last_tx_rung = rung_idx;
     st->reply_due = 0;
     st->expects_reply = expects_reply;
-    st->reply_rung_guess = st_rx_request(st, t);
+    /* a 1-byte reply is an ack, which the peer caps (a peer without the
+     * cap answers faster, so the budget stays conservative) */
+    st->reply_rung_guess = ack_rung_cap(st_rx_request(st, t));
     st->reply_len_guess = 1;
     return n;
 }
@@ -1434,6 +1684,25 @@ int station_rx_frame(station_t *st, const int16_t *samples, int n, double t)
                               harq_combined, t);
 }
 
+/* A new data or CAPS frame from the peer carries last_rx_seq + 1 unless
+ * the peer gave up on a message (station.h, the sequence skip): then
+ * whatever we hold of its messages belongs to one it will never finish,
+ * and the next fragment would be appended to it. */
+static void rx_seq_check(station_t *st, int seq, double t)
+{
+    int had;
+    if (st->last_rx_seq < 0 || seq == st->last_rx_seq
+        || seq == ((st->last_rx_seq + 1) & 3))
+        return;
+    had = st->assembly_len[0] + st->assembly_len[1];
+    if (had > 0) {
+        st->assembly_len[0] = 0;
+        st->assembly_len[1] = 0;
+        st->stats.rx_discards++;
+        diag(st, ST_EV_RX_DISCARD, st->last_rx_seq, seq, had, 0, t);
+    }
+}
+
 int station_on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
                        double snr_db, double cfo_hz, int harq_combined,
                        double t)
@@ -1446,6 +1715,7 @@ int station_on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
     if (harq_combined)
         st->stats.harq_combines++;
     st->harq_llrs_n = 0;
+    st->peer_lost = 0;           /* whatever it says, the peer is there */
 
     reserved = 0;
     for (i = 0; i < 20; i++)
@@ -1490,6 +1760,7 @@ int station_on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
         if (st->pending.last)
             msg_release(st, acked);
         st->pending.active = 0;
+        st->streak = 0;
         ctl_on_ack(&st->ctl);
         if (st->last_tx_rung >= 0)
             ctl_note_outcome(&st->ctl, st->last_tx_rung, 1);
@@ -1543,6 +1814,7 @@ int station_on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
             diag(st, ST_EV_CAPS, 2, c.flags & ~CAP_ACK, c.msg_max,
                  c.win_max, t);
         }
+        rx_seq_check(st, lc.seq, t);   /* CAPS frames take a seq too */
         st->last_rx_seq = lc.seq;
         st->reply_due = 1;            /* a CAPS frame is always answered */
         return 0;
@@ -1565,6 +1837,12 @@ int station_on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
                 if (st->btx.acked[i2 >> 3] & (1 << (i2 & 7)))
                     na++;
             diag(st, ST_EV_BURST_ACKRX, na, st->btx.n, 0, 0, t);
+            /* any bitmap is an answer: the retry count starts over,
+             * and the peer's reassembly is now THIS transfer, so no
+             * older id can still be a partial there */
+            st->btx.tries = 0;
+            st->streak = 0;
+            st->btx_poison = 0;
             /* did the stream actually land? A peer that cannot follow one
              * decodes only its first block, so a window of >=3 that gains
              * at most one fragment is the signature of a receiver reading
@@ -1620,6 +1898,18 @@ int station_on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
                 return 0;
             if (!st->brx.active || st->brx.id != lc.seq
                 || st->brx.n != total || st->brx.frag_size != fs) {
+                /* a transfer starting here owns assembly[0], which the
+                 * legacy bulk stream reassembles in too: a legacy
+                 * partial left there is a message the sender is not
+                 * finishing (a sender only bursts a message it has not
+                 * started on the legacy path), and its length would
+                 * otherwise put the next legacy message behind it */
+                if (st->assembly_len[0] > 0) {
+                    st->stats.rx_discards++;
+                    diag(st, ST_EV_RX_DISCARD, st->last_rx_seq, -1,
+                         st->assembly_len[0], 0, t);
+                    st->assembly_len[0] = 0;
+                }
                 memset(&st->brx, 0, sizeof(st->brx));
                 st->brx.active = 1;
                 st->brx.id = lc.seq;
@@ -1693,7 +1983,9 @@ int station_on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
     if (!(lc.flags & FLAG_NO_DATA)) {
         if (lc.seq != st->last_rx_seq) { /* not a duplicate */
             int stream = (lc.flags & FLAG_PRIO_STREAM) ? 1 : 0;
-            int alen = st->assembly_len[stream];
+            int alen;
+            rx_seq_check(st, lc.seq, t);
+            alen = st->assembly_len[stream];
             for (i = 0; i < payload_len && alen < ST_ASM_MAX; i++) {
                 int b, byte = 0;
                 for (b = 0; b < 8; b++)

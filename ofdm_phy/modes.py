@@ -21,8 +21,29 @@ floor for this waveform and -20.7 dB the theoretical one.
 from dataclasses import dataclass
 from enum import Enum
 
-from .ofdm import FullOFDMModem, STFOFDMModem
+from .ofdm import DEFAULT_SAMPLE_RATE, FullOFDMModem, STFOFDMModem
 from .packets import ModType, CCSpeed
+
+# THE SYSTEM BAND, in FFT bins (93.75 Hz apart at 12 kHz / 128). The
+# article's modem occupies bins 3..25 (281-2344 Hz), an SSB channel's
+# 300-2700 Hz. Through the stand's FM radios that band sits on the radios'
+# sub-audio high-pass. Measured end to end with the board's test chirp
+# (tools/baofeng/band_response.py; results/radio_captures/2026-11-28_chirp_*,
+# both directions, two levels): the group delay across bins 3..25 spans
+# 47 ms against a 2.67 ms cyclic prefix -- the 281 Hz pilot is in the
+# high-pass's stopband and 375 Hz arrives ~7 ms late -- which is ISI, and
+# it showed as per-symbol errors that repeat exactly with a frame's
+# content (rung 11 failing the same message on every retry, both ways).
+# Bins 7..29 (656-2719 Hz) have the smallest spread, 1.1 ms, below the
+# 3.1 kHz low-pass's own rise, every carrier >= 35 dB over the noise under
+# the carrier. FOUR bins exactly, on purpose: the Newman combs need their
+# centre bin = 2 (mod 4) (tone field A is a 32-sample block, field B a
+# 64-sample one -- the C port stores them that way), so the preamble moves
+# with the band unchanged. Every mode uses it; FullOFDMModem() on its own
+# keeps the article's band, and so does Transceiver() (the faithful
+# reproduction and its BER/PER figures).
+SYSTEM_BAND_BINS = (7, 29)
+ARTICLE_BAND_BINS = (3, 25)
 
 
 class LinkMode(Enum):
@@ -57,10 +78,20 @@ MODE_SPECS = {
 }
 
 
-def make_modem(mode: LinkMode, stf: bool = False, **overrides) -> FullOFDMModem:
+def make_modem(mode: LinkMode, stf: bool = False, band_bins=None,
+               **overrides) -> FullOFDMModem:
+    """The system modem for `mode`. `band_bins` = (first, last) FFT bin of
+    the occupied band, SYSTEM_BAND_BINS by default (ARTICLE_BAND_BINS for
+    the article's placement)."""
     spec = MODE_SPECS[mode]
     cls = STFOFDMModem if stf else FullOFDMModem
+    lo, hi = band_bins if band_bins is not None else SYSTEM_BAND_BINS
+    step = overrides.get("sample_rate", DEFAULT_SAMPLE_RATE) \
+        / overrides.get("fft_bins", 128)
     kwargs = dict(
+        # mid-bin edges: OFDMModem takes int(freq / step)
+        freq_lo=(lo + 0.5) * step,
+        freq_hi=(hi + 0.5) * step,
         sym_tile=spec.sym_tile,
         newman_preamble_tile=spec.newman_tile,
         zc_preamble_count=spec.zc_count,

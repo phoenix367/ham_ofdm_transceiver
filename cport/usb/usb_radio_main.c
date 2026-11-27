@@ -77,6 +77,7 @@
 #include "led.h"
 #include "ptt.h"
 #include "temp.h"
+#include "audtap.h"
 
 void ofdm_usb_bsp_init(int rhport);
 int  ofdm_usb_bsp_supply_ready(void);
@@ -154,8 +155,42 @@ typedef struct {
      * read by length, so an older image shows whatever follows its
      * struct here -- the tag tells "not reported" from a real 0. */
     uint32_t rx_input;
+    /* the receivers' COLOURED-NOISE MODE (rx_stream.c): RX_COLOUR_TAG |
+     * bit i = instance i (NORMAL, ROBUST, EXTREME) engaged | the
+     * EXTREME instance's |tilt| in 1/16 octave << 8 (engages above 16 =
+     * 1 octave; an open-squelch FM radio reads ~70) | carrier sense:
+     * bit 3 = the input is an open-squelch FM radio (csense.h noise
+     * squelch deciding), bit 4 = quieted (a carrier) right now. Tagged
+     * like rx_input. */
+    uint32_t rx_colour;
+    /* the RECEIVE GATE (`config rx_gate`, rx_stream.c): RX_GATE_TAG |
+     * bit 0 enabled | bits 1-2 what carrier sense judges by (0 = it
+     * cannot judge this input, gate open; 1 = FM quieting; 2 = energy
+     * over a quiet floor) | bit 3 carrier flag on the newest sample.
+     * rx_gated: RX_GATED_TAG | tone commits refused, all receivers,
+     * saturating at 2^24-1. Tagged like rx_input. */
+    uint32_t rx_gate;
+    uint32_t rx_gated;
+    /* the RECEIVE STATE (rx_state_tick): RX_STATE_TAG | bit 0 RECEIVING
+     * (a host is attached; else IDLE: receivers muted, transmitter
+     * held) | IDLE -> RECEIVING transitions mod 256 << 1 | RECEIVING ->
+     * IDLE resets mod 128 << 9. rx_dropped: RX_DROPPED_TAG | messages
+     * those resets dropped (saturating). Tagged like rx_input. */
+    uint32_t rx_state;
+    uint32_t rx_dropped;
+    /* BROADCAST PTT HOLD (`config bc_hold`): BC_HELD_TAG | groups keyed
+     * INSIDE a held transmission, i.e. without a key-up of their own
+     * (mod 65536). tx_frames counts them, ptt_keyups does not: the two
+     * reconcile as keyups + held. Tagged like rx_input. */
+    uint32_t bc_held;
 } beacon_t;
 #define RX_INPUT_TAG 0x52580000u               /* 'RX' */
+#define RX_COLOUR_TAG 0x434C0000u              /* 'CL' */
+#define RX_GATE_TAG 0x47540000u                /* 'GT' */
+#define RX_GATED_TAG 0x47000000u               /* 'G' */
+#define RX_STATE_TAG 0x52530000u               /* 'RS' */
+#define RX_DROPPED_TAG 0x52440000u             /* 'RD' */
+#define BC_HELD_TAG 0x42480000u                /* 'BH' */
 volatile beacon_t g_beacon __attribute__((section(".results"), used));
 enum { ST_ENTER = 1, ST_SUPPLY, ST_ANALOG, ST_RXS, ST_TUSB, ST_LOOP,
        ST_MOUNTED };
@@ -300,10 +335,40 @@ static void mic_atten_init(void)
  * worst burst measured. cap_overruns and push_ms_max in the beacon are
  * how this is checked rather than assumed. */
 #define CAP_N 65536
+/* RECEIVE GATE: one carrier-sense bit per 256 captured samples, stamped
+ * by the tick as it stores each sample (cs_carrier: the flag for THAT
+ * sample, from the ISR's own running averages), so the receive loop --
+ * which may be seconds behind the air after a long commit -- tells its
+ * receivers whether a carrier was up at the samples it pushes, not
+ * whether one is up now. Two FIFOs deep, so a block is never re-stamped
+ * while the receivers can still reach it. */
+#define CAR_WORDS (2 * CAP_N / 256 / 32)
+static volatile uint32_t g_car_bits[CAR_WORDS];
+static volatile int g_rx_gate = 1;   /* config rx_gate (UP_CFG_RX_GATE) */
+static volatile int g_bc_hold = 1;   /* config bc_hold (UP_CFG_BC_HOLD) */
+static int g_bc_holding;     /* this transmission is a held broadcast */
+static uint32_t g_bc_hold_t0;    /* g_ms at its key-up */
+static uint32_t g_bc_hold_idle;  /* g_ms its silence began, 0 = a group on */
+static uint32_t g_bc_held;       /* groups keyed inside a hold */
+static int car_bit(uint32_t idx)
+{
+    uint32_t b = idx >> 8;
+    return (int)((g_car_bits[(b >> 5) & (CAR_WORDS - 1)] >> (b & 31u)) & 1u);
+}
 #define TXF_N 2048
 
 static int16_t g_cap[CAP_N];
 static volatile uint32_t g_cap_w, g_cap_r;
+/* RECEIVE AUDIO TAP, ISR side (audtap.h): every TIM6 tick is counted,
+ * and the capture path records a seam wherever tick - FIFO index
+ * changes, so the tap can give the host a real timeline. Sixteen
+ * entries: one seam per key-up or overrun episode, and the tap never
+ * lags more than one ring (5.5 s). */
+#define SEAM_N 16
+static volatile uint32_t g_tick;
+static volatile audtap_seam_t g_seam[SEAM_N];
+static volatile uint32_t g_seam_n;
+static uint32_t g_seam_off;       /* ISR only: tick - FIFO index now */
 static int16_t g_txf[TXF_N];
 /* CHANNEL DEBUG MODE: AWGN and Rayleigh fading applied to the samples
  * on their way into the DAC FIFO (chanimp.h), so the peer sees a
@@ -338,6 +403,7 @@ static volatile int g_tx_on;      /* ISR: 1 = drive DAC, 0 = sample ADC */
 static void tim6_isr(void)
 {
     TIM6_SR = 0;
+    g_tick++;
     if (g_tx_on) {
         uint32_t r = g_txf_r;
         if (ptt_in_lead(&g_ptt)) {
@@ -393,10 +459,22 @@ static void tim6_isr(void)
          * latch-up existed but freed before anyone could see it. */
         if (g_ms > 500u)
             cs_feed(&g_cs, v);
-        if ((uint32_t)(w - g_cap_r) < CAP_N)
+        if ((uint32_t)(w - g_cap_r) < CAP_N) {
+            audtap_note(g_seam, SEAM_N, &g_seam_n, &g_seam_off, w,
+                        g_tick);              /* audio tap timeline */
+            {   /* the receive gate's stamp for this sample's block */
+                uint32_t b = w >> 8, bit = 1u << (b & 31u);
+                volatile uint32_t *cw = &g_car_bits[(b >> 5)
+                                                    & (CAR_WORDS - 1)];
+                if ((w & 255u) == 0u)
+                    *cw &= ~bit;
+                if (cs_carrier(&g_cs))
+                    *cw |= bit;
+            }
             g_cap[w & (CAP_N - 1)] = v, g_cap_w = w + 1;
-        else
+        } else {
             g_beacon.cap_overruns++;
+        }
         /* Input switch, between conversions: SQR1 is writable only with
          * ADSTART clear, which it is here -- the single conversion
          * started last tick ended long ago -- but check rather than
@@ -481,17 +559,20 @@ static station_t g_st;
 static usb_modem_t g_modem;
 static txs_t *g_txs;                 /* live generator, NULL when idle */
 static int g_tx_total, g_tx_pulled;
+static int g_tx_cut;   /* this frame was cut short on purpose (receive
+                        * state reset): not a tx_short fault */
+static int g_tx_checked;  /* this frame's pulled/total already judged */
 
 /* Opens a generator and reports its length WITHOUT writing a sample --
  * see the file header for why that is both necessary and safe. */
 static int phy_build_stream(const uint8_t *blocks, int pkt_n, int n_blocks,
-                            int typ, int rung, int resync_every)
+                            int typ, int rung, int resync_every, int fec)
 {
     int total = 0;
     if (g_txs)
         return -1;                    /* already transmitting */
     g_txs = txs_open(ladder_mode(rung), blocks, pkt_n, n_blocks, typ,
-                     ladder_mod(rung), ladder_spd(rung), resync_every, 0,
+                     ladder_mod(rung), ladder_spd(rung), resync_every, fec,
                      &total);
     if (!g_txs || total <= 0) {
         g_txs = 0;
@@ -499,14 +580,20 @@ static int phy_build_stream(const uint8_t *blocks, int pkt_n, int n_blocks,
     }
     g_tx_total = total;
     g_tx_pulled = 0;
+    g_tx_checked = 0;
     return total;
 }
+
+/* the station's interleaver codes are the transmitter's */
+typedef char st_fec_is_tx_fec[(ST_FEC_CC == TX_FEC_CC
+                               && ST_FEC_CC2 == TX_FEC_CC2) ? 1 : -1];
 
 static int phy_build(void *c, const uint8_t *b, int n, int typ, int rung,
                      int16_t *out, int cap)
 {
     (void)c; (void)out; (void)cap;    /* never written: we stream instead */
-    return phy_build_stream(b, n, 1, typ, rung, 0);
+    /* the station says which interleaver the PEER can take (CAP_IL2) */
+    return phy_build_stream(b, n, 1, typ, rung, 0, station_tx_fec(&g_st));
 }
 
 static int phy_build_burst(void *c, const uint8_t *blocks, int pkt_n,
@@ -515,7 +602,7 @@ static int phy_build_burst(void *c, const uint8_t *blocks, int pkt_n,
 {
     (void)c; (void)out; (void)cap;
     return phy_build_stream(blocks, pkt_n, n_blocks, typ, rung,
-                            resync_every);
+                            resync_every, station_tx_fec(&g_st));
 }
 
 static int phy_recv_unused(void *c, const int16_t *s, int n, uint8_t *bits,
@@ -542,8 +629,10 @@ static int phy_recv_unused(void *c, const int16_t *s, int n, uint8_t *bits,
  *   + inc[n] (mod 1), sample = AMP * env[n] * sin(2 pi phase[n]).
  * Double precision on the M7's FPU; sine from a table built with a
  * rotation recurrence, so no libm. */
-#define CHIRP_F1    280.0
-#define CHIRP_F2    2700.0
+#define CHIRP_F1    280      /* defaults of `config chirp_lo/chirp_hi` */
+#define CHIRP_F2    2700
+static volatile int g_chirp_lo = CHIRP_F1, g_chirp_hi = CHIRP_F2;
+static int g_chirp_f1, g_chirp_f2;     /* the sweep in progress */
 #define CHIRP_AMP   18400.0
 #define CHIRP_RAMP  120                  /* 10 ms at 12 kHz */
 #define CHIRP_TAB   1024
@@ -582,11 +671,18 @@ static int chirp_start(int ms)
     if (ms > 30000) ms = 30000;
     if (g_sin_tab[CHIRP_TAB / 4] == 0.0f)
         chirp_table();
+    g_chirp_f1 = g_chirp_lo;
+    g_chirp_f2 = g_chirp_hi;
+    if (g_chirp_f2 <= g_chirp_f1) {      /* nonsense range: the default */
+        g_chirp_f1 = CHIRP_F1;
+        g_chirp_f2 = CHIRP_F2;
+    }
     g_chirp_n = ms * 12;
     g_chirp_i = 0;
     g_chirp_ph = 0.0;
-    g_chirp_inc = CHIRP_F1 / 12000.0;
-    g_chirp_dinc = (CHIRP_F2 - CHIRP_F1) / 12000.0 / (double)(g_chirp_n - 1);
+    g_chirp_inc = (double)g_chirp_f1 / 12000.0;
+    g_chirp_dinc = (double)(g_chirp_f2 - g_chirp_f1) / 12000.0
+                   / (double)(g_chirp_n - 1);
     g_chirp_on = 1;
     return g_chirp_n;
 }
@@ -693,6 +789,8 @@ static void tx_fill(uint32_t slack)
 static void tx_begin(void)
 {
     g_txf_r = g_txf_w = 0;
+    g_tx_cut = 0;
+    g_bc_holding = 0;       /* a broadcast group's keying sets it after */
     chanimp_start(&g_chan);   /* channel debug mode */
     ptt_arm(&g_ptt);          /* tail owed from here: a short frame can
                                * exhaust its generator in the pre-fill */
@@ -1243,7 +1341,7 @@ static int bc_open_group(void)
         }
         pkt_n = data_encode(0, payload, BC_FRAME, blocks);
         return phy_build_stream(blocks, pkt_n, 1, PKT_TYP_BCAST, g_bc_rung,
-                                BURST_STREAM_RESYNC);
+                                BURST_STREAM_RESYNC, TX_FEC_CC);   /* public */
     }
     if (g_bc_src_off >= g_bc_src_len)
         return 0;
@@ -1286,7 +1384,8 @@ static int bc_open_group(void)
     }
     {
         int n = phy_build_stream(blocks, pkt_n, nf, PKT_TYP_BCAST,
-                                 g_bc_rung, BURST_STREAM_RESYNC);
+                                 g_bc_rung, BURST_STREAM_RESYNC,
+                                 TX_FEC_CC);   /* public: any receiver */
         if (n > 0) {
             g_bc_block_air += (double)n / 12000.0;
             /* NOT in real time. The block/stats exchange cuts the stream,
@@ -1471,6 +1570,8 @@ enum { LED_ST_OFF = 0, LED_ST_HOST, LED_ST_RX, LED_ST_TX };
 static int g_cs_busy_seen;     /* last verdict from the tx gate's call */
 static uint32_t g_led_rx_ms;   /* g_ms of the last decoded frame */
 static int g_host_seen;        /* a host program has talked to us */
+static int g_rx_open;          /* receivers listening, else IDLE (see
+                                * rx_state_tick) */
 static uint32_t g_host_last_ms; /* g_ms of the last host command */
 static uint32_t g_host_cmds_seen;
 static uint32_t g_host_disc_seen;
@@ -1492,7 +1593,7 @@ static void led_tick(void)
         st = LED_ST_TX;
     } else if ((g_burst_left[0] | g_burst_left[1] | g_burst_left[2]
                 | g_bc_left[0] | g_bc_left[1] | g_bc_left[2]) != 0
-               || g_cs_busy_seen
+               || (g_rx_open && g_cs_busy_seen)   /* idle hears nothing */
                || (g_led_rx_ms
                    && (uint32_t)(g_ms - g_led_rx_ms) < 500u)) {
         st = LED_ST_RX;
@@ -1567,6 +1668,151 @@ static void led_tick(void)
 static int g_last_rx_mode = -1;
 static double g_last_rx_t = -1e9;
 
+/* --- BROADCAST PTT HOLD (`config bc_hold`, UP_CFG_BC_HOLD) -----------
+ *
+ * A broadcast went out one KEYING per group: each paid the PTT lead, the
+ * far radio's squelch opening and a fresh acquisition, and for speech --
+ * real-time groups of one or two frames every second -- that is most of
+ * the air. Held, a stream keeps the transmitter keyed between its groups
+ * on MID-RAIL SILENCE fed by the main loop, and the next group follows
+ * with no lead of its own. Feeding the silence from the main loop rather
+ * than letting the ISR idle on an empty FIFO keeps the starved-DAC PTT
+ * watchdog meaningful: if the firmware stops, the FIFO runs dry and the
+ * pin still drops after 1 s.
+ *
+ * Released -- the FIFO drains into the normal end of transmission --
+ * when the stream is done, when an EOB opens a block-stats reply window
+ * (the peer must be able to answer), after BC_HOLD_IDLE_MS with nothing
+ * to send (a host that stopped feeding), after BC_HOLD_MAX_MS of
+ * continuous carrier, and when the host goes. The ceiling is for the
+ * PEER: every carrier-sense time constant must exceed the longest
+ * transmission (its FM noise squelch rebases a quieting held 90 s as a
+ * closed squelch). The yield between groups -- the carrier-sense gate a
+ * held stream skips -- is what the ceiling gives back. */
+#define BC_HOLD_IDLE_MS 4000u
+#define BC_HOLD_MAX_MS 40000u
+
+/* the keying gate's own test: is a broadcast group ready to go out? */
+static int bc_group_ready(void)
+{
+    return !g_bc_waiting && !g_bc_stat_wait
+           && (g_bc_close_due || g_bc_eob_due
+               || g_bc_src_off < g_bc_src_len)
+           /* while chunks are still arriving, only key a FULL group -- a
+            * starved tail group would go out without EOS and the true
+            * last frame must carry it. Real time waives this
+            * deliberately: the stream is still closed by its own last
+            * chunk, so EOS still lands on a real frame. */
+           && (g_bc_close_due || g_bc_complete || g_bc_realtime
+               || g_bc_src_len - g_bc_src_off
+                      >= BC_GROUP * (BC_FRAME - 2));
+}
+
+static int bc_hold_wanted(void)
+{
+    if (!g_bc_hold || !g_rx_open || g_bc_stat_arm || g_bc_waiting
+        || g_bc_stat_wait)
+        return 0;
+    if (g_bc_complete && g_bc_src_off >= g_bc_src_len && !g_bc_close_due
+        && !g_bc_eob_due)
+        return 0;                         /* the stream is done */
+    if ((uint32_t)(g_ms - g_bc_hold_t0) >= BC_HOLD_MAX_MS)
+        return 0;
+    if (g_bc_hold_idle
+        && (uint32_t)(g_ms - g_bc_hold_idle) >= BC_HOLD_IDLE_MS)
+        return 0;
+    return 1;
+}
+
+/* top the DAC FIFO up with mid-rail (sample 0 maps to DAC 2048) */
+static void tx_silence(void)
+{
+    while ((uint32_t)(g_txf_w - g_txf_r) < TXF_N - 256u) {
+        g_txf[g_txf_w & (TXF_N - 1)] = 0;
+        __asm volatile ("" ::: "memory");   /* sample before index */
+        g_txf_w++;
+    }
+}
+
+/* --- RECEIVE STATE: IDLE unless a host program is attached -----------
+ *
+ * The board works for a host. With no host attached it is IDLE (beacon
+ * rx_state): every receiver is MUTED -- no detector runs, so input noise
+ * cannot start a frame or block the main loop in a commit, and nothing
+ * is decoded or ACKED -- and it TRANSMITS NOTHING. Acking with nobody
+ * behind the board was worse than silence: the message waited in the
+ * 4 kB USB queue for a reader that was not there and was lost, while its
+ * sender believed it delivered. Idle, the peer's frames go unanswered
+ * and its sender times out and reports the drop (ST_MAX_TRIES).
+ *
+ * RECEIVING starts at the host's first command -- every console and
+ * host tool pings once a second -- and ends at once on its goodbye
+ * (UP_CMD_DISCONNECT), or RX_HOST_GONE_MS after the last command for a
+ * crash or a pulled cable. That is longer than the LED's HOST_ALIVE_MS
+ * on purpose: the main loop blocks up to ~2.3 s in one commit and the
+ * pings queued behind it then arrive together, and a liveness glitch
+ * must not reset a board in the middle of a frame.
+ *
+ * Leaving RECEIVING is a RESET of the transfer state, not a pause: the
+ * station drops every queued and in-flight message and every reply it
+ * owes (station_drop_traffic), the broadcast source, hold, block-stats
+ * window and owed stats reply go too, and walks end. The first version
+ * kept the board RECEIVING until its own traffic finished instead, and
+ * the stand showed what that means to an operator: a console that quit
+ * with a message unacked left the board keying it -- into the NEXT
+ * session, which had sent nothing ("send without any message"). A frame
+ * on the air is cut (below). The link identity (sequence numbers,
+ * ladder, peer record) stays: the peer still tracks it. */
+#define RX_HOST_GONE_MS 10000u
+static uint32_t g_rx_opens;    /* IDLE -> RECEIVING transitions */
+static uint32_t g_rx_resets;   /* RECEIVING -> IDLE, each one a reset */
+static uint32_t g_rx_dropped;  /* messages those resets dropped */
+
+static void rx_state_tick(void)
+{
+    int host = tud_mounted() && g_host_last_ms
+               && (uint32_t)(g_ms - g_host_last_ms) < RX_HOST_GONE_MS;
+    int i;
+
+    if (host && !g_rx_open)
+        g_rx_opens++;
+    if (!host && g_rx_open) {
+        g_rx_resets++;
+        g_rx_dropped += (uint32_t)station_drop_traffic(&g_st);
+        /* a broadcast stops keying. One that already put groups on the
+         * air without its EOS stays "incomplete", so the NEXT bcast
+         * closes it on the air first (bc_cmd's g_bc_close_due) -- the
+         * receivers' sinks must not take the stale tail */
+        g_bc_complete = !(g_bc_close_due
+                          || (g_bc_seq > 0
+                              && (!g_bc_complete
+                                  || g_bc_src_off < g_bc_src_len)));
+        g_bc_src_len = g_bc_src_off = 0;
+        g_bc_close_due = g_bc_eob_due = 0;
+        g_bc_waiting = 0;
+        g_bc_stat_wait = 0;
+        g_bc_stat_arm = 0;
+        g_bc_stat_due = 0;
+        g_bc_starve_ms = 0;
+        /* a walk holds the transmitter and pins its mode active, and a
+         * muted receiver will never finish one */
+        for (i = 0; i < 3; i++)
+            g_burst_left[i] = g_bc_left[i] = 0;
+        /* and the frame on the air is CUT: an EXTREME frame runs up to
+         * 45 s, which is 45 s of keying for a host that has gone.
+         * Closing the generator is race-free -- the ISR only drains the
+         * DAC FIFO (<= TXF_N samples, 0.17 s, after any PTT lead) and the
+         * normal end-of-frame path then drops PTT and parks the DAC.
+         * The peer sees a truncated frame and fails its CRC. */
+        if (g_tx_on && tx_src_live()) {
+            g_tx_cut = 1;
+            tx_src_close();
+        }
+        g_bc_holding = 0;   /* and no silence after it */
+    }
+    g_rx_open = host;
+}
+
 static void follow_rung(double now)
 {
     int want = 1 << (int)MODE_EXTREME;
@@ -1593,6 +1839,8 @@ static void follow_rung(double now)
     if (g_bc_src_off < g_bc_src_len || g_bc_stat_wait || g_bc_eob_due
         || (g_tx_on && g_tx_is_bc))
         want |= 1 << (int)ladder_mode(g_bc_rung);
+    if (!g_rx_open)
+        want = 0;      /* IDLE: no host, nothing of ours in flight */
 
     if ((uint32_t)want != g_beacon.rx_active_mask)
         g_beacon.follow_changes++;
@@ -1601,6 +1849,43 @@ static void follow_rung(double now)
     for (i = 0; i < 3; i++)
         if (g_rxs[i])
             rxs_set_active(g_rxs[i], (want >> i) & 1);
+}
+
+/* --- RECEIVE AUDIO TAP (`config audio_tap <N>`, UP_CFG_AUDIO_TAP) -----
+ *
+ * The capture FIFO streamed to the host as EVT_AUDIO (design, payload and
+ * timeline in audtap.h). Off by default. The tap reads g_cap through its
+ * own index, so the receivers never notice it.
+ *
+ * It YIELDS: a frame is staged only while the USB ring keeps room for the
+ * largest delivered message plus a status frame. A message that finds no
+ * room is lost -- usb_modem_tick does not retry -- so the tap must never
+ * be the reason. Waiting costs the tap nothing, since its samples stay in
+ * the ring until the ISR laps them. */
+#define TAP_FRAME (UP_HDR_LEN + AUDTAP_HDR + 2 * AUDTAP_MAX)
+#define TAP_ROOM (UM_TXQ - (UP_HDR_LEN + 1 + ST_MSG_MAX) \
+                  - (UP_HDR_LEN + UP_STATUS_LEN))
+typedef char tap_room_fits_a_frame[(TAP_ROOM >= TAP_FRAME) ? 1 : -1];
+static volatile int g_audio_tap;
+static audtap_t g_tap;
+
+static int tap_room(void *ctx)
+{
+    (void)ctx;
+    return g_modem.txq_len + TAP_FRAME <= TAP_ROOM;
+}
+
+static void tap_emit(void *ctx, const uint8_t *p, int len)
+{
+    (void)ctx;
+    usb_modem_emit(&g_modem, UP_EVT_AUDIO, p, len);
+}
+
+static void tap_poll(void)
+{
+    uint32_t w = g_cap_w;               /* the index BEFORE the seams */
+    uint32_t seams = g_seam_n;
+    (void)audtap_poll(&g_tap, g_audio_tap, w, seams, tap_room, tap_emit, 0);
 }
 
 int main(void)
@@ -1741,7 +2026,8 @@ int main(void)
     g_st.burst_window = BURST_STREAM_MAX;
     g_st.burst_stream = 1;
     usb_modem_init(&g_modem, &g_st, UID, 0x0200,
-                   UP_CAP_LDPC | UP_CAP_EXT_FRAMES | UP_CAP_BCAST);
+                   UP_CAP_LDPC | UP_CAP_EXT_FRAMES | UP_CAP_BCAST
+                   | UP_CAP_AUDIO_TAP);
     chanimp_init(&g_chan, ((uint32_t)UID[0] << 24) ^ ((uint32_t)UID[5] << 8) ^ UID[11]);
     g_modem.chan = &g_chan;
     g_modem.ptt = &g_ptt;      /* config ptt_lead / ptt_tail */
@@ -1749,6 +2035,12 @@ int main(void)
     g_modem.mic_boost = &g_mic_boost; /* config mic_boost */
     g_modem.mic_gain = &g_mic_gain;   /* config mic_gain */
     g_modem.chirp_req = &g_chirp_req; /* config chirp <ms>: one sweep */
+    g_modem.chirp_lo = &g_chirp_lo;
+    g_modem.chirp_hi = &g_chirp_hi;
+    g_modem.audio_tap = &g_audio_tap; /* config audio_tap <N>: stream rx */
+    g_modem.rx_gate = &g_rx_gate;
+    g_modem.bc_hold = &g_bc_hold;     /* config rx_gate 0/1 */
+    audtap_init(&g_tap, g_cap, CAP_N, g_seam, SEAM_N);
     g_st.diag_cb = usb_modem_diag;
     g_st.diag_ctx = &g_modem;
     g_modem.bcast_cb = bc_cmd;
@@ -1794,6 +2086,31 @@ int main(void)
         } else if (g_chirp_on) {
             tx_fill(256);
         }
+        /* ---- a HELD broadcast between its groups (PTT HOLD) ---- */
+        if (g_tx_on && g_tx_is_bc && g_bc_holding && !tx_src_live()) {
+            if (!g_bc_hold_idle) {
+                /* the group just ended: judge it here, the end of
+                 * transmission will not see it */
+                g_beacon.tx_last_pulled = (uint32_t)g_tx_pulled;
+                g_beacon.tx_last_total = (uint32_t)g_tx_total;
+                if (g_tx_pulled != g_tx_total && !g_tx_cut && !g_tx_checked)
+                    g_beacon.tx_short++;
+                g_tx_checked = 1;
+                g_bc_hold_idle = g_ms ? g_ms : 1;
+            }
+            if (!bc_hold_wanted()) {
+                g_bc_holding = 0;   /* drain: the normal end follows */
+            } else if (bc_group_ready() && bc_open_group() > 0 && g_txs) {
+                g_bc_hold_idle = 0;
+                g_beacon.tx_frames++;
+                g_beacon.bc_tx_groups++;
+                g_beacon.bc_tx_ms = g_ms;
+                g_bc_held++;
+                tx_fill(256);       /* straight after what is queued */
+            } else {
+                tx_silence();
+            }
+        }
         if (g_chirp_req > 0 && !g_tx_on && !tx_src_live()) {
             /* `config chirp <ms>`: key one test sweep when the
              * transmitter is idle. Counted as a transmission (it keys
@@ -1818,7 +2135,11 @@ int main(void)
             g_beacon.tx_frames++;
             q = bc_str(q, "chirp: ");
             q = bc_num(q, g_tx_total / 12);
-            q = bc_str(q, " ms, 280-2700 Hz linear, mic_gain ");
+            q = bc_str(q, " ms, ");
+            q = bc_num(q, g_chirp_f1);
+            q = bc_str(q, "-");
+            q = bc_num(q, g_chirp_f2);
+            q = bc_str(q, " Hz linear, mic_gain ");
             q = bc_num(q, g_mic_gain);
             usb_modem_emit(&g_modem, UP_EVT_LOG, msg, (int)(q - msg));
         }
@@ -1832,8 +2153,10 @@ int main(void)
              * never carried. Check it here, where both numbers exist. */
             g_beacon.tx_last_pulled = (uint32_t)g_tx_pulled;
             g_beacon.tx_last_total = (uint32_t)g_tx_total;
-            if (g_tx_pulled != g_tx_total)
+            if (g_tx_pulled != g_tx_total && !g_tx_cut && !g_tx_checked)
                 g_beacon.tx_short++;
+            g_tx_checked = 1;
+            g_bc_holding = 0;
             g_tx_on = 0;
             ptt_key_down(&g_ptt);         /* the last sample is out */
             /* Park the DAC at MID-RAIL. The tick only writes the DAC
@@ -1906,11 +2229,19 @@ int main(void)
                 for (k = 0; k < m; k++)
                     chunk[k] = g_cap[(g_cap_r + (uint32_t)k) & (CAP_N - 1)];
                 uint32_t t0 = g_ms, dt;
+                /* the receive gate: was a carrier up at these samples
+                 * (either of the two stamp blocks the chunk touches)? */
+                int car = car_bit(g_cap_r)
+                          | car_bit(g_cap_r + (uint32_t)m - 1u);
                 g_cap_r += (uint32_t)m;
                 g_beacon.rx_samples += (uint32_t)m;
                 for (i = 0; i < 3; i++) {
                     rxs_event_t ev;
-                    if (!g_rxs[i] || !rxs_push(g_rxs[i], chunk, m, &ev))
+                    if (!g_rxs[i])
+                        continue;
+                    rxs_set_gate(g_rxs[i], g_rx_gate);
+                    rxs_carrier(g_rxs[i], car);
+                    if (!rxs_push(g_rxs[i], chunk, m, &ev))
                         continue;
                     g_beacon.ev_n++;
                     if (ev.type != 1)
@@ -2054,6 +2385,7 @@ int main(void)
                 g_temp_next_ms = g_ms + 1000u;
                 g_modem.temp_q8 = (int16_t)temp_read_q8();
             }
+            rx_state_tick();
             follow_rung(t);
             /* the cable being plugged in is not a host: the console
              * announces itself with a command, and an unplug takes the
@@ -2079,6 +2411,42 @@ int main(void)
             g_beacon.ptt_last_ticks = g_ptt.last_on_ticks;
             g_beacon.rx_input = RX_INPUT_TAG
                                 | (g_adc_ch == ADC_CHANNEL_ALT ? 1u : 0u);
+            {
+                uint32_t cl = RX_COLOUR_TAG;
+                int32_t c16 = 0;
+                for (i = 0; i < 3; i++)
+                    if (g_rxs[i] && rxs_coloured(g_rxs[i], i == 2 ? &c16
+                                                                   : 0))
+                        cl |= 1u << i;
+                c16 /= 4096;          /* Q16 octaves -> 1/16 octave */
+                if (c16 < 0)
+                    c16 = -c16;
+                cl |= (uint32_t)(c16 > 255 ? 255 : c16 < 0 ? 0 : c16) << 8;
+                if (g_cs.fm_open)
+                    cl |= 1u << 3;
+                if (g_cs.quieted)
+                    cl |= 1u << 4;
+                g_beacon.rx_colour = cl;
+            }
+            {
+                int64_t gated = 0;
+                for (i = 0; i < 3; i++)
+                    if (g_rxs[i])
+                        gated += rxs_gated(g_rxs[i]);
+                g_beacon.rx_gate = RX_GATE_TAG | (g_rx_gate ? 1u : 0u)
+                                   | ((g_cs.gate_word >> 30) << 1)
+                                   | ((uint32_t)car_bit(g_cap_w - 1u) << 3);
+                g_beacon.rx_gated = RX_GATED_TAG
+                                    | (uint32_t)(gated > 0xFFFFFF ? 0xFFFFFF
+                                                                  : gated);
+            }
+            g_beacon.rx_state = RX_STATE_TAG | (g_rx_open ? 1u : 0u)
+                                | ((g_rx_opens & 0xFFu) << 1)
+                                | ((g_rx_resets & 0x7Fu) << 9);
+            g_beacon.bc_held = BC_HELD_TAG | (g_bc_held & 0xFFFFu);
+            g_beacon.rx_dropped = RX_DROPPED_TAG
+                                  | (g_rx_dropped > 0xFFFFu ? 0xFFFFu
+                                                            : g_rx_dropped);
             g_host_seen = tud_mounted() && g_host_last_ms
                           && (uint32_t)(g_ms - g_host_last_ms) < HOST_ALIVE_MS;
             led_tick();
@@ -2105,6 +2473,11 @@ int main(void)
                 && !(g_bc_left[0] | g_bc_left[1] | g_bc_left[2])) {
                 int busy_now = cs_busy(&g_cs, g_ms);
                 g_cs_busy_seen = busy_now;   /* the LED reads this call */
+                if (!g_rx_open)
+                    goto station_done;   /* IDLE transmits nothing (the
+                                          * RECEIVE STATE); cs_busy above
+                                          * still runs, its floor and
+                                          * hiss trackers must not stall */
                 /* a broadcast heard recently holds this transmitter: the
                  * train has gaps between groups, and keying into one
                  * costs the group (see BC_RX_HOLD_MODE_S) */
@@ -2178,7 +2551,8 @@ int main(void)
                          * there. The DESIRED rung rides inside. */
                         int n2 = phy_build_stream(bits, pn, 1,
                                                   PKT_TYP_BCSTAT,
-                                                  BURST_MIN_RUNG, 0);
+                                                  BURST_MIN_RUNG, 0,
+                                                  TX_FEC_CC);
                         if (n2 > 0 && g_txs) {
                             tx_begin();     /* FIFO, chanimp, PTT tail */
                             tx_fill(0);
@@ -2233,18 +2607,7 @@ int main(void)
                                        (int)(q - msg));
                     }
                 }
-                if (!busy_now && !g_bc_waiting && !g_bc_stat_wait
-                    && (g_bc_close_due || g_bc_eob_due
-                        || g_bc_src_off < g_bc_src_len)
-                    /* while chunks are still arriving, only key a FULL
-                     * group -- a starved tail group would go out
-                     * without EOS and the true last frame must carry
-                     * it. Real time waives this deliberately: the
-                     * stream is still closed by its own last chunk, so
-                     * EOS still lands on a real frame. */
-                    && (g_bc_close_due || g_bc_complete || g_bc_realtime
-                        || g_bc_src_len - g_bc_src_off
-                               >= BC_GROUP * (BC_FRAME - 2))) {
+                if (!busy_now && bc_group_ready()) {
                     /* one GROUP per keying; the yield between groups is
                      * this very carrier-sense gate */
                     if (bc_open_group() > 0 && g_txs) {
@@ -2266,6 +2629,9 @@ int main(void)
                         g_beacon.tx_frames++;
                         g_beacon.bc_tx_groups++;
                         g_beacon.bc_tx_ms = g_ms;
+                        g_bc_holding = g_bc_hold;   /* PTT HOLD above */
+                        g_bc_hold_t0 = g_ms;
+                        g_bc_hold_idle = 0;
                     }
                 }
                 if (g_tx_on)
@@ -2318,6 +2684,7 @@ station_done:
             beacon_flush();
         }
 
+        tap_poll();
         while (tud_vendor_write_available() > 0 &&
                (n = usb_modem_poll(&g_modem, out,
                      (int)(tud_vendor_write_available() < sizeof(out)

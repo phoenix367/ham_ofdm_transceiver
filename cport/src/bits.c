@@ -79,6 +79,36 @@ void interleave_u8(const uint8_t *in, int n, int num_carriers, uint8_t *out)
         }
 }
 
+/* position of coded bit i is (SPREAD_MULT * i) mod n, walked by adding
+ * the multiplier: no table, no multiply, no 64-bit product */
+void spread_interleave_u8(const uint8_t *in, int n, uint8_t *out)
+{
+    int a, p = 0, i;
+    if (n <= 0)
+        return;
+    a = SPREAD_MULT % n;
+    for (i = 0; i < n; i++) {
+        out[p] = in[i];
+        p += a;
+        if (p >= n)
+            p -= n;
+    }
+}
+
+void spread_deinterleave_i64(const llr_t *in, int n, llr_t *out)
+{
+    int a, p = 0, i;
+    if (n <= 0)
+        return;
+    a = SPREAD_MULT % n;
+    for (i = 0; i < n; i++) {
+        out[i] = in[p];
+        p += a;
+        if (p >= n)
+            p -= n;
+    }
+}
+
 void deinterleave_i64(const llr_t *in, int n, int num_carriers, llr_t *out)
 {
     int rows = (n + num_carriers - 1) / num_carriers;

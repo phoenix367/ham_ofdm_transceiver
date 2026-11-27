@@ -220,6 +220,7 @@ int main(void)
         memset(&in, 0, sizeof(in));
         in.temp_q8 = (int16_t)(37 * 256);
         in.rung_now = 9;
+        in.dropped = 1234;
         n = up_encode_status(&in, exact, (int)sizeof(exact));
         memset(&out3, 0, sizeof(out3));
         check("status encodes into UP_HDR_LEN + UP_STATUS_LEN exactly",
@@ -245,6 +246,14 @@ int main(void)
             check("a 43-byte status decodes, peer_codecs absent",
                   up_decode_status(exact + UP_HDR_LEN, 43, &o43) == 0
                   && o43.peer_codecs == 0 && o43.rung_now == 9);
+            /* and the drop counter: present at 46, 0 from a 44-byte
+             * frame (a firmware with no retransmission limit) */
+            check("the dropped-message count survives the round trip",
+                  up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
+                                   &o43) == 0 && o43.dropped == 1234);
+            check("a 44-byte status decodes, dropped absent = 0",
+                  up_decode_status(exact + UP_HDR_LEN, 44, &o43) == 0
+                  && o43.dropped == 0 && o43.rung_now == 9);
         }
         /* an older firmware's 40-byte status must still decode, with
          * the temperature reported ABSENT rather than as 0 C */

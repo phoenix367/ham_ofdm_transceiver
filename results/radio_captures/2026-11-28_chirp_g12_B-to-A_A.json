@@ -1,0 +1,28 @@
+{
+ "board": "A",
+ "serial": "320047000851333438363436",
+ "fw": "2.0",
+ "sample_rate": 12000,
+ "decim": 1,
+ "samples": 191912,
+ "seconds": 15.993,
+ "first_tick": 860178,
+ "first_frame_host_s": 0.01743936538696289,
+ "frames": 1043,
+ "lost_samples": 0,
+ "note": "DC-blocked int16 as captured by the board's ADC (capture FIFO). Silence = the board was not listening (own transmission, FIFO overrun) or the tap lost samples (lost_samples).",
+ "gaps_s": [],
+ "events": [
+  {
+   "host_s": 0.001,
+   "tick": null,
+   "status": {
+    "tx": 0,
+    "rx": 0,
+    "timeouts": 0,
+    "rung": 0,
+    "snr_db": -99.0
+   }
+  }
+ ]
+}

@@ -44,8 +44,14 @@ FIELDS = [
 ] + ["ev%d_%s" % (i, k) for i in range(8) for k in ("ms", "what", "start")] \
   + ["led", "host_disconnects", "chan_samples", "chan_sat", "chan_snr"] \
   + ["ptt_keyups", "ptt_cuts", "ptt_lead_ms", "ptt_tail_ms", "ptt_last_ticks"] \
-  + ["rx_input"]
+  + ["rx_input", "rx_colour", "rx_gate", "rx_gated", "rx_state", "rx_dropped", "bc_held"]
 RX_INPUT_TAG = 0x52580000   # usb_radio_main.c: tells a real 0 from "not reported"
+RX_COLOUR_TAG = 0x434C0000  # coloured-noise mode of the receivers, same idea
+RX_GATE_TAG = 0x47540000    # the receive gate, same idea
+RX_GATED_TAG = 0x47000000
+RX_STATE_TAG = 0x52530000   # receive state (idle unless a host is attached)
+RX_DROPPED_TAG = 0x52440000
+BC_HELD_TAG = 0x42480000    # broadcast groups keyed inside a PTT hold
 RX_INPUTS = {0: "PA6 (wire)", 1: "PA0 (radio front end)"}
 N_WORDS = len(FIELDS)   # the struct is append-only: read what the list names
 STAGES = {1: "entered", 2: "supply", 3: "analog", 4: "receivers",
@@ -110,8 +116,11 @@ def show(label, d, raw):
           % (d["ev_n"], d["ev_neg"], MODES[(ev >> 24) & 3],
              s32(((ev >> 16) & 0xFF) << 24) >> 24, ev & 0xFF,
              d["ev_last_ms"] / 1000.0))
-    print("  broadcast: %d group(s) keyed (last %.0f s)  %d frame(s) heard, "
+    bh = d.get("bc_held", 0)
+    print("  broadcast: %d group(s) keyed (last %.0f s)%s  %d frame(s) heard, "
           "%d lost" % (d["bc_tx_groups"], d["bc_tx_ms"] / 1000.0,
+                       ", %d inside a PTT hold" % (bh & 0xFFFF)
+                       if bh & 0xFFFF0000 == BC_HELD_TAG else "",
                        d["bc_rx_frames"], d["bc_rx_lost"]))
     print("  loudest thing heard: cs %d at %.0f s (quiet ~2e4, carrier ~2e8)"
           % (d["cs_peak"], d["cs_peak_ms"] / 1000.0))
@@ -127,6 +136,42 @@ def show(label, d, raw):
         print("  receive input: %s" % RX_INPUTS.get(ri & 0xFFFF, ri & 0xFFFF))
     else:
         print("  receive input: not reported (image predates rx_input) -- PA6")
+    cl = d.get("rx_colour", 0)
+    if cl & 0xFFFF0000 == RX_COLOUR_TAG:
+        on = [n for i, n in enumerate(("NORMAL", "ROBUST", "EXTREME"))
+              if cl & (1 << i)]
+        print("  coloured-noise mode: %s; input tilt %.2f octave "
+              "(EXTREME's estimate; engages > 1, open-squelch FM ~4.4)"
+              % ("engaged " + "+".join(on) if on else "off",
+                 ((cl >> 8) & 0xFF) / 16.0))
+    else:
+        print("  coloured-noise mode: not reported (image predates it)")
+    if cl & 0xFFFF0000 == RX_COLOUR_TAG:
+        print("  carrier sense: %s" % (
+            ("FM noise squelch (open-squelch radio), %s"
+             % ("QUIETED -- a carrier" if cl & 0x10 else "hiss -- idle"))
+            if cl & 0x08 else "energy (no open-squelch hiss)"))
+    rg, rgd = d.get("rx_gate", 0), d.get("rx_gated", 0)
+    if rg & 0xFFFF0000 == RX_GATE_TAG and rgd & 0xFF000000 == RX_GATED_TAG:
+        how = {0: "OPEN (carrier sense cannot judge this input)",
+               1: "on FM quieting", 2: "on energy over a quiet floor"}
+        print("  receive gate: %s, %s; carrier now %s; %d commit(s) refused"
+              % ("on" if rg & 1 else "OFF (config rx_gate 0)",
+                 how.get((rg >> 1) & 3, "?"),
+                 "UP" if rg & 8 else "down", rgd & 0xFFFFFF))
+    else:
+        print("  receive gate: not reported (image predates it)")
+    rs, rd = d.get("rx_state", 0), d.get("rx_dropped", 0)
+    if rs & 0xFFFF0000 == RX_STATE_TAG:
+        print("  receive state: %s; opened %d, reset %d time(s) since boot"
+              "%s" % ("RECEIVING (host attached)" if rs & 1
+                      else "IDLE (no host: receivers muted, transmitter "
+                           "held)", (rs >> 1) & 0xFF, (rs >> 9) & 0x7F,
+                      ", %d message(s) dropped by the resets" % (rd & 0xFFFF)
+                      if rd & 0xFFFF0000 == RX_DROPPED_TAG else ""))
+    else:
+        print("  receive state: not reported (image predates it) -- "
+              "always receiving")
     if d.get("chan_samples") or d.get("chan_snr", 999) != 999:
         print("  channel debug mode: chan_snr %d, %d samples impaired, %d clamped"
               % (d.get("chan_snr", 999), d.get("chan_samples", 0), d.get("chan_sat", 0)))
@@ -187,12 +232,14 @@ def show(label, d, raw):
               "FIFO sat empty for 1 s while keyed (the main loop stopped "
               "feeding it), and the radio went off the air mid-frame"
               % d["ptt_cuts"])
-    if d.get("ptt_keyups", d["tx_frames"]) != d["tx_frames"]:
+    bh = d.get("bc_held", 0)
+    held = bh & 0xFFFF if bh & 0xFFFF0000 == BC_HELD_TAG else 0
+    if d.get("ptt_keyups", d["tx_frames"]) + held != d["tx_frames"]:
         bad += 1
-        print("  !! ptt_keyups %d != tx_frames %d -- a transmission went "
-              "out without keying PTT (a radio on PB14 would not have "
-              "carried it): some key-up site bypassed tx_key_up()"
-              % (d["ptt_keyups"], d["tx_frames"]))
+        print("  !! ptt_keyups %d + held %d != tx_frames %d -- a "
+              "transmission went out without keying PTT (a radio on PB14 "
+              "would not have carried it): some key-up site bypassed "
+              "tx_key_up()" % (d["ptt_keyups"], held, d["tx_frames"]))
     if d["burst_misses"]:
         hi, lo = d["miss_lead_hi"], d["miss_lead_lo"]
         b44 = (hi << 12) | (lo & 0xFFF)

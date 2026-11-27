@@ -1,0 +1,73 @@
+{
+ "board": "A",
+ "serial": "320047000851333438363436",
+ "fw": "2.0",
+ "sample_rate": 12000,
+ "decim": 1,
+ "samples": 192055,
+ "seconds": 16.005,
+ "first_tick": 622067,
+ "first_frame_host_s": 0.017093658447265625,
+ "frames": 425,
+ "lost_samples": 0,
+ "note": "DC-blocked int16 as captured by the board's ADC (capture FIFO). Silence = the board was not listening (own transmission, FIFO overrun) or the tap lost samples (lost_samples).",
+ "gaps_s": [
+  [
+   1.0306,
+   9.5
+  ]
+ ],
+ "events": [
+  {
+   "host_s": 0.176,
+   "tick": 623907,
+   "status": {
+    "tx": 0,
+    "rx": 0,
+    "timeouts": 0,
+    "rung": 0,
+    "snr_db": -99.0
+   }
+  },
+  {
+   "host_s": 0.308,
+   "tick": 625747,
+   "config": "chirp_hi=4500"
+  },
+  {
+   "host_s": 0.308,
+   "tick": 625747,
+   "config": "chirp_lo=100"
+  },
+  {
+   "host_s": 0.308,
+   "tick": 625747,
+   "config": "mic_gain=-12"
+  },
+  {
+   "host_s": 0.308,
+   "tick": 625747,
+   "config": "ptt_lead=1500"
+  },
+  {
+   "host_s": 1.013,
+   "tick": 634211,
+   "config": "chirp=8000"
+  },
+  {
+   "host_s": 1.03,
+   "tick": 634211,
+   "log": "chirp: 8000 ms, 100-4500 Hz linear, mic_gain -12"
+  },
+  {
+   "host_s": 15.009,
+   "tick": 801978,
+   "config": "mic_gain=-6"
+  },
+  {
+   "host_s": 15.009,
+   "tick": 801978,
+   "config": "ptt_lead=400"
+  }
+ ]
+}

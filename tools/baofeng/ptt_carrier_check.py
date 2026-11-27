@@ -57,6 +57,36 @@ def openocd_cmds(chip, low_s, key_s, tail_s):
     ]
 
 
+def stale_transfers(iq, dec):
+    """Count 65.536 ms HackRF transfers that are EXACT repeats of data one,
+    two or three SoapyHackRF rings earlier (15 transfers of 131072 samples,
+    0.983 s at 2 MS/s): the reader was handed a stale ring slot. Measured
+    2026-11-26 on a loaded host: 23-79 per minute and NO overflow reported
+    for most of them; they read as 65-70 ms carrier bursts after release
+    (carrying chirp audio from 0.98 s earlier) and as gaps after key-up --
+    taken for PTT chatter until the repeats were found. 0 on an idle host.
+    Works on the mixed + decimated stream: the mixer only rotates a repeated
+    transfer, so its MAGNITUDES repeat, at an integer decimated offset when
+    15 x 131072 is a multiple of `dec` (true at 2 MS/s). None = cannot tell."""
+    xfer = 131072
+    if (15 * xfer) % dec:
+        return None
+    a = np.abs(iq).astype(np.float64)
+    ring, t = 15 * xfer // dec, xfer / dec
+    hits = 0
+    for j in range(int(len(a) / t)):
+        i0, i1 = int(np.ceil(j * t)) + 2, int((j + 1) * t) - 2
+        for k in (1, 2, 3):
+            sh = k * ring
+            if i0 - sh < 0:
+                break
+            x, y = a[i0:i1], a[i0 - sh:i1 - sh]
+            if np.max(np.abs(x - y)) <= 1e-4 * (np.max(x) + 1e-12):
+                hits += 1
+                break
+    return hits
+
+
 def emergency_unkey(chip):
     cmds = ["init", f"targets {chip}.cpu0", f"mww {BSRR:#x} {RESET:#x}", "exit"]
     args = ["openocd", "-f", str(CFG)] + sum((["-c", c] for c in cmds), [])
@@ -87,7 +117,7 @@ def main():
     a = ap.parse_args()
 
     import SoapySDR
-    from SoapySDR import SOAPY_SDR_RX, SOAPY_SDR_CF32
+    from SoapySDR import SOAPY_SDR_RX, SOAPY_SDR_CF32, SOAPY_SDR_OVERFLOW
 
     sdr = SoapySDR.Device(dict(driver="hackrf"))
     sdr.setSampleRate(SOAPY_SDR_RX, 0, a.rate)
@@ -125,6 +155,13 @@ def main():
     dec = int(round(a.rate / 50e3))
     assert n % dec == 0
     iq_blocks, ph = [], 0.0
+    # SoapyHackRF reports a ring overflow ONCE per event and carries on:
+    # whole 65.536 ms transfers (131072 samples at 2 MS/s) are dropped or
+    # spliced in from ~1 s away. Measured 2026-11-26 under host CPU load:
+    # carrier gaps after key-up and 65-70 ms bursts after release, edges
+    # on the transfer grid -- read as PTT chatter until the overflows
+    # were counted. A recording with any is not evidence about the radio.
+    overflows = 0
     mix_k = np.arange(n)
     try:
         while True:
@@ -148,8 +185,10 @@ def main():
                 r = sdr.readStream(st, [buf[got:]], n - got, timeoutUs=1000000)
                 if r.ret > 0:
                     got += r.ret
+                elif r.ret == SOAPY_SDR_OVERFLOW:
+                    overflows += 1
             x = buf
-            if a.iq:
+            if True:   # always: stale_transfers() scans it
                 # continuous-phase mix of the channel to 0 Hz, then a boxcar
                 # over `dec` samples (first null at 50 kHz, fine for NFM)
                 m = np.exp(-1j * (ph + 2 * np.pi * a.offset / a.rate * mix_k))
@@ -163,6 +202,7 @@ def main():
                          f[k], np.max(np.abs(x)),
                          s[kw] / np.median(s[wb]), f[kw]))
     finally:
+        wall = time.monotonic() - t0
         sdr.deactivateStream(st)
         sdr.closeStream(st)
         if proc is not None:
@@ -175,10 +215,22 @@ def main():
                       "unkey", flush=True)
                 emergency_unkey(a.chip)
 
+    stale = stale_transfers(np.concatenate(iq_blocks), dec) if iq_blocks else None
     if a.iq:
         np.save(a.iq, np.concatenate(iq_blocks))
         print(f"IQ: {a.iq}, {len(iq_blocks) * n / dec / 50e3:.1f} s at 50 kS/s, "
-              f"channel at 0 Hz", flush=True)
+              f"channel at 0 Hz, {overflows} overflow(s), "
+              f"{'?' if stale is None else stale} stale transfer(s)", flush=True)
+    if stale:
+        print(f"!! {stale} stale HackRF transfer(s): 65.5 ms of samples repeated from "
+              f"one SoapyHackRF ring (0.98 s) earlier -- the host fell behind. Carrier "
+              f"bursts after release and gaps after key-up in this recording are the "
+              f"recorder, not the radio -- rerun with the host idle.", flush=True)
+    if overflows:
+        print(f"!! {overflows} HackRF overflow(s): the host fell behind and "
+              f"{len(rows) * n / a.rate:.1f} s of samples cover {wall:.1f} s of wall time. "
+              f"Carrier gaps or bursts in this recording may be spliced "
+              f"65.5 ms transfers, not the radio -- rerun with the host idle.", flush=True)
     r = np.array(rows)
     t, pc, pr, fpk, mx, wpk, fw = r.T
     if a.save:

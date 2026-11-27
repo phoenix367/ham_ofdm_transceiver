@@ -15,12 +15,12 @@ from scipy.signal import firwin
 
 from ..coding import CCLTEBPSK_13
 from ..ldpc import LDPCCodec
-from ..interleaver import interleave
+from ..interleaver import interleave, spread_interleave
 from ..mapping import BPSKMapper, QPSKMapper, QAM16Mapper
 from ..modes import LinkMode, make_modem
 from ..packets import Header, Beacon, PacketType, ModType, CCSpeed
 from ..scrambler import scramble
-from ..transceiver import CODECS, MAPPERS, HEADER_CODEC, HEADER_MAPPER
+from ..transceiver import CODECS, MAPPERS, HEADER_CODEC, HEADER_MAPPER, FEC_VER
 from .fxp import Q15, sat, rshift_round, isqrt_i64
 from .fft import ifft_fixed
 
@@ -55,7 +55,9 @@ class FixedTransmitter:
         # streamed burst re-emits just this block as a resync marker
         self.zc_rom = self.preamble_rom[-self._m.symbol_len:]
 
-        taps = firwin(LPF_TAPS, 3000.0, fs=self._m.sample_rate)
+        # follows the band (OFDMModem.tx_lpf_hz): 3000 Hz for the
+        # article's, 3375 Hz for the system band
+        taps = firwin(LPF_TAPS, self._m.tx_lpf_hz, fs=self._m.sample_rate)
         self.lpf_q15 = np.round(taps * Q15_MAX).astype(np.int64)
 
     # --- OFDM symbol -------------------------------------------------------
@@ -104,12 +106,14 @@ class FixedTransmitter:
 
     # --- frame -------------------------------------------------------------
 
-    def _encode_block(self, bits, codec, mapper):
+    def _encode_block(self, bits, codec, mapper, spread=False):
         coded = codec.encode(bits.astype(np.uint8))
         capacity = self._m.data_carriers_len * mapper.MU
         n_syms = (len(coded) + capacity - 1) // capacity
         padded = np.pad(coded, (0, n_syms * capacity - len(coded)))
-        return scramble(interleave(padded, self._m.data_carriers_len)).reshape(n_syms, capacity)
+        il = spread_interleave(padded) if spread else \
+            interleave(padded, self._m.data_carriers_len)
+        return scramble(il).reshape(n_syms, capacity)
 
     def build_frame(self, packet, mod: ModType = ModType.BPSK,
                     spd: CCSpeed = CCSpeed.R13, fec: str = "cc") -> np.ndarray:
@@ -123,14 +127,15 @@ class FixedTransmitter:
         pkt_bits = packet.encode()
         assert len(pkt_bits) <= 255, "packet exceeds the 8-bit header len field"
         typ = PacketType.BEACON if isinstance(packet, Beacon) else PacketType.DATA
-        header = Header(ver=2 if fec == "ldpc" else 1, typ=typ, mod=mod,
+        header = Header(ver=FEC_VER[fec], typ=typ, mod=mod,
                         spd=spd, len=len(pkt_bits))
         data_codec = LDPCCodec if fec == "ldpc" else CODECS[spd]
 
         chunks = [self.preamble_rom]
         for row in self._encode_block(header.encode(net_key=self.net_key), HEADER_CODEC, HEADER_MAPPER):
             chunks.append(self._modulate_symbol(row, HEADER_MAPPER))
-        for row in self._encode_block(pkt_bits, data_codec, MAPPERS[mod]):
+        for row in self._encode_block(pkt_bits, data_codec, MAPPERS[mod],
+                                      spread=fec == "cc2"):
             chunks.append(self._modulate_symbol(row, MAPPERS[mod]))
 
         return self._finish(np.concatenate(chunks))
@@ -172,7 +177,7 @@ class FixedTransmitter:
         if typ is not None:
             types = {typ}
 
-        header = Header(ver=2 if fec == "ldpc" else 1, typ=types.pop(),
+        header = Header(ver=FEC_VER[fec], typ=types.pop(),
                         mod=mod, spd=spd, len=pkt_bits)
         data_codec = LDPCCodec if fec == "ldpc" else CODECS[spd]
 
@@ -182,7 +187,8 @@ class FixedTransmitter:
         for k, block_bits in enumerate(bits):
             if resync_every and k and k % resync_every == 0:
                 chunks.append(self.zc_rom)
-            for row in self._encode_block(block_bits, data_codec, MAPPERS[mod]):
+            for row in self._encode_block(block_bits, data_codec, MAPPERS[mod],
+                                          spread=fec == "cc2"):
                 chunks.append(self._modulate_symbol(row, MAPPERS[mod]))
 
         return self._finish(np.concatenate(chunks))

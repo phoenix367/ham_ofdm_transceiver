@@ -12,8 +12,21 @@ typedef enum { MOD_BPSK = 0, MOD_QPSK = 1, MOD_QAM16 = 2 } mod_type_t;
 /* frame length in samples for a pkt_bits_n-bit packet (buffer sizing) */
 int tx_frame_len(link_mode_t mode, int pkt_bits_n, mod_type_t mod,
                  cc_rate_t spd);
+/* The `fec` argument of the _ex builders and txs_open, written into the
+ * header as ver = fec + 1:
+ *   TX_FEC_CC    convolutional code, the article's transpose interleaver
+ *   TX_FEC_LDPC  the IRA LDPC data block (not for EXT frames or bursts)
+ *   TX_FEC_CC2   convolutional code, the SPREADING interleaver (bits.h):
+ *                survives dead subcarriers at every frame length. A
+ *                receiver older than ver 3 refuses the header, so send
+ *                it only to a peer that declared CAP_IL2 (station.h).
+ * 0 and 1 are the values the old `use_ldpc` flag took, unchanged. */
+#define TX_FEC_CC   0
+#define TX_FEC_LDPC 1
+#define TX_FEC_CC2  2
+
 int tx_frame_len_ex(link_mode_t mode, int pkt_bits_n, mod_type_t mod,
-                    cc_rate_t spd, int use_ldpc);
+                    cc_rate_t spd, int fec);
 
 /* build a complete frame: preamble + BPSK/R13 header + data block.
  * pkt_bits: encoded packet (packets.h), typ: PKT_TYP_*. use_ldpc codes
@@ -23,7 +36,7 @@ int tx_build_frame(link_mode_t mode, const uint8_t *pkt_bits, int pkt_bits_n,
                    int typ, mod_type_t mod, cc_rate_t spd, int16_t *out);
 int tx_build_frame_ex(link_mode_t mode, const uint8_t *pkt_bits,
                       int pkt_bits_n, int typ, mod_type_t mod, cc_rate_t spd,
-                      int use_ldpc, int16_t *out);
+                      int fec, int16_t *out);
 
 /* --- streamed bursts (docs/phy.md "Streaming bursts") -------------------
  * One preamble and one header for n_blocks equal-size packets, with the
@@ -41,6 +54,11 @@ int tx_burst_len(link_mode_t mode, int pkt_bits_n, mod_type_t mod,
 int tx_build_burst(link_mode_t mode, const uint8_t *blocks, int pkt_bits_n,
                    int n_blocks, int typ, mod_type_t mod, cc_rate_t spd,
                    int resync_every, int16_t *out);
+/* the same with a choice of interleaver: TX_FEC_CC or TX_FEC_CC2 */
+int tx_build_burst_ex(link_mode_t mode, const uint8_t *blocks,
+                      int pkt_bits_n, int n_blocks, int typ, mod_type_t mod,
+                      cc_rate_t spd, int resync_every, int fec,
+                      int16_t *out);
 
 /* ---------------- streaming transmitter ----------------
  * Generates the waveform on demand instead of buffering a frame: the
@@ -54,7 +72,7 @@ typedef struct txs_state txs_t;
 
 txs_t *txs_open(link_mode_t mode, const uint8_t *blocks, int pkt_bits_n,
                 int n_blocks, int typ, mod_type_t mod, cc_rate_t spd,
-                int resync_every, int use_ldpc, int *total_out);
+                int resync_every, int fec, int *total_out);
 int txs_total(const txs_t *t);
 /* Nonzero if a pull was abandoned because a receive phase had taken the
  * shared arena mid-transmission -- a half-duplex violation (arena.h).

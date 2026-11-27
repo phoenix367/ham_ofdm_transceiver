@@ -142,8 +142,9 @@ static void modulate_symbol(const uint8_t *row, mod_type_t mod, int sym_tile,
 /* FEC-encode (conv or LDPC), pad to whole symbols, interleave, scramble;
  * returns symbol count, rows in `rows` (n_syms * capacity bits) */
 static int encode_block(const uint8_t *bits, int bits_n, cc_rate_t rate,
-                        int use_ldpc, int capacity, uint8_t *rows)
+                        int fec, int capacity, uint8_t *rows)
 {
+    int use_ldpc = fec == TX_FEC_LDPC;
     uint8_t *const coded = (uint8_t *)(ofdm_arena + TX_OFF_CODED);
     uint8_t *const il = (uint8_t *)(ofdm_arena + TX_OFF_IL);
     int n = use_ldpc ? ldpc_cc_elements(bits_n) : conv_encoded_len(rate, bits_n);
@@ -155,29 +156,32 @@ static int encode_block(const uint8_t *bits, int bits_n, cc_rate_t rate,
     else
         conv_encode(rate, bits, bits_n, coded);
     memset(coded + n, 0, (size_t)(total - n));
-    interleave_u8(coded, total, N_DATA_CARRIERS, il);
+    if (fec == TX_FEC_CC2)
+        spread_interleave_u8(coded, total, il);
+    else
+        interleave_u8(coded, total, N_DATA_CARRIERS, il);
     scramble_bits(il, total, rows);
     return n_syms;
 }
 
 static int data_syms(int pkt_bits_n, mod_type_t mod, cc_rate_t spd,
-                     int use_ldpc)
+                     int fec)
 {
     int capacity = N_DATA_CARRIERS * mod_mu(mod);
-    int n = use_ldpc ? ldpc_cc_elements(pkt_bits_n)
+    int n = fec == TX_FEC_LDPC ? ldpc_cc_elements(pkt_bits_n)
                      : conv_encoded_len(spd, pkt_bits_n);
     return (n + capacity - 1) / capacity;
 }
 
 int tx_frame_len_ex(link_mode_t mode, int pkt_bits_n, mod_type_t mod,
-                    cc_rate_t spd, int use_ldpc)
+                    cc_rate_t spd, int fec)
 {
     const tx_mode_t *mc = &MODES[mode];
     int symbol_len = CP_LEN + mc->sym_tile * FFT_BINS;
     int n_hdr = (conv_encoded_len(CC_R13, HEADER_BITS) + N_DATA_CARRIERS - 1)
                 / N_DATA_CARRIERS;
     return mc->preamble_len
-           + (n_hdr + data_syms(pkt_bits_n, mod, spd, use_ldpc)) * symbol_len;
+           + (n_hdr + data_syms(pkt_bits_n, mod, spd, fec)) * symbol_len;
 }
 
 int tx_frame_len(link_mode_t mode, int pkt_bits_n, mod_type_t mod,
@@ -264,6 +268,15 @@ int tx_build_burst(link_mode_t mode, const uint8_t *blocks, int pkt_bits_n,
                    int n_blocks, int typ, mod_type_t mod, cc_rate_t spd,
                    int resync_every, int16_t *out)
 {
+    return tx_build_burst_ex(mode, blocks, pkt_bits_n, n_blocks, typ, mod,
+                             spd, resync_every, TX_FEC_CC, out);
+}
+
+int tx_build_burst_ex(link_mode_t mode, const uint8_t *blocks,
+                      int pkt_bits_n, int n_blocks, int typ, mod_type_t mod,
+                      cc_rate_t spd, int resync_every, int fec,
+                      int16_t *out)
+{
     static uint8_t rows[TX_MAX_CODED];
     uint8_t hdr_bits[HEADER_BITS];
     const tx_mode_t *mc = &MODES[mode];
@@ -275,14 +288,14 @@ int tx_build_burst(link_mode_t mode, const uint8_t *blocks, int pkt_bits_n,
     {
         int max_bits = typ == PKT_TYP_EXT_DATA ? 36 + 8 * 255 : 255;
         if (n_blocks < 1 || pkt_bits_n > max_bits || total < 0
-            || total > TX_MAX_SAMPLES)
-            return -1;
+            || total > TX_MAX_SAMPLES || fec == TX_FEC_LDPC)
+            return -1;   /* bursts are conv-only */
     }
 
     emit_preamble(mc, g_sig, &pos);
 
     /* one header for the whole burst: every block shares typ/len/mod/spd */
-    header_encode(1, typ, (int)mod, (int)spd,
+    header_encode(fec + 1, typ, (int)mod, (int)spd,
                   typ == PKT_TYP_EXT_DATA ? (pkt_bits_n - 36) / 8 : pkt_bits_n,
                   hdr_bits);
     n_syms = encode_block(hdr_bits, HEADER_BITS, CC_R13, 0, N_DATA_CARRIERS,
@@ -295,7 +308,7 @@ int tx_build_burst(link_mode_t mode, const uint8_t *blocks, int pkt_bits_n,
         if (resync_every > 0 && b > 0 && b % resync_every == 0)
             emit_zc(mc, g_sig, &pos);
         n_syms = encode_block(blocks + (size_t)b * pkt_bits_n, pkt_bits_n,
-                              spd, 0, capacity, rows);
+                              spd, fec, capacity, rows);
         for (s = 0; s < n_syms; s++)
             modulate_symbol(rows + s * capacity, mod, mc->sym_tile, g_sig,
                             &pos);
@@ -307,12 +320,12 @@ int tx_build_burst(link_mode_t mode, const uint8_t *blocks, int pkt_bits_n,
 
 int tx_build_frame_ex(link_mode_t mode, const uint8_t *pkt_bits,
                       int pkt_bits_n, int typ, mod_type_t mod, cc_rate_t spd,
-                      int use_ldpc, int16_t *out)
+                      int fec, int16_t *out)
 {
     static uint8_t rows[TX_MAX_CODED];
     uint8_t hdr_bits[HEADER_BITS];
     const tx_mode_t *mc = &MODES[mode];
-    int total = tx_frame_len_ex(mode, pkt_bits_n, mod, spd, use_ldpc);
+    int total = tx_frame_len_ex(mode, pkt_bits_n, mod, spd, fec);
     int capacity = N_DATA_CARRIERS * mod_mu(mod);
     int pos = 0, s, n_syms;
 
@@ -320,13 +333,13 @@ int tx_build_frame_ex(link_mode_t mode, const uint8_t *pkt_bits,
         int max_bits = typ == PKT_TYP_EXT_DATA ? 36 + 8 * 255 : 255;
         if (pkt_bits_n > max_bits || total > TX_MAX_SAMPLES)
             return -1;
-        if (typ == PKT_TYP_EXT_DATA && use_ldpc)
+        if (typ == PKT_TYP_EXT_DATA && fec == TX_FEC_LDPC)
             return -1; /* EXT frames are conv-only (LDPC K=256) */
     }
 
     emit_preamble(mc, g_sig, &pos);
 
-    header_encode(use_ldpc ? 2 : 1, typ, (int)mod, (int)spd,
+    header_encode(fec + 1, typ, (int)mod, (int)spd,
                   typ == PKT_TYP_EXT_DATA ? (pkt_bits_n - 36) / 8
                                           : pkt_bits_n,
                   hdr_bits);
@@ -336,7 +349,7 @@ int tx_build_frame_ex(link_mode_t mode, const uint8_t *pkt_bits,
         modulate_symbol(rows + s * N_DATA_CARRIERS, MOD_BPSK, mc->sym_tile,
                         g_sig, &pos);
 
-    n_syms = encode_block(pkt_bits, pkt_bits_n, spd, use_ldpc, capacity, rows);
+    n_syms = encode_block(pkt_bits, pkt_bits_n, spd, fec, capacity, rows);
     for (s = 0; s < n_syms; s++)
         modulate_symbol(rows + s * capacity, mod, mc->sym_tile, g_sig, &pos);
 
@@ -372,7 +385,7 @@ int tx_build_frame(link_mode_t mode, const uint8_t *pkt_bits, int pkt_bits_n,
 enum { G_TONE_A, G_TONE_B, G_ZC_PRE, G_HDR, G_RESYNC, G_BLK, G_DONE };
 
 struct txs_state {
-    int mode, typ, mod, spd, resync_every, use_ldpc;
+    int mode, typ, mod, spd, resync_every, fec;
     const uint8_t *blocks;
     int pkt_bits_n, n_blocks, capacity, total;
     int64_t thr;
@@ -449,7 +462,7 @@ static int64_t txs_gen(struct txs_state *t)
                 t->n_syms = encode_block(t->blocks
                                              + (size_t)t->blk * t->pkt_bits_n,
                                          t->pkt_bits_n, (cc_rate_t)t->spd,
-                                         t->use_ldpc, t->capacity, t->rows);
+                                         t->fec, t->capacity, t->rows);
                 t->sym = 0;
                 t->stage = G_BLK;
                 symbol_tile(t->rows, (mod_type_t)t->mod, t->tile);
@@ -494,7 +507,7 @@ static int64_t txs_gen(struct txs_state *t)
 
 txs_t *txs_open(link_mode_t mode, const uint8_t *blocks, int pkt_bits_n,
                 int n_blocks, int typ, mod_type_t mod, cc_rate_t spd,
-                int resync_every, int use_ldpc, int *total_out)
+                int resync_every, int fec, int *total_out)
 {
     struct txs_state *t = &g_txs;
     int64_t sum_sq = 0;
@@ -503,7 +516,7 @@ txs_t *txs_open(link_mode_t mode, const uint8_t *blocks, int pkt_bits_n,
 
     if (n_blocks < 1 || pkt_bits_n > max_bits)
         return 0;
-    if (typ == PKT_TYP_EXT_DATA && use_ldpc)
+    if (typ == PKT_TYP_EXT_DATA && fec == TX_FEC_LDPC)
         return 0;
 
     /* claim before the first write: pass 1 below already runs the
@@ -520,15 +533,15 @@ txs_t *txs_open(link_mode_t mode, const uint8_t *blocks, int pkt_bits_n,
     t->mod = mod;
     t->spd = spd;
     t->resync_every = resync_every;
-    t->use_ldpc = use_ldpc;
+    t->fec = fec;
     t->capacity = N_DATA_CARRIERS * mod_mu(mod);
     t->total = n_blocks == 1 && resync_every == 0
-                   ? tx_frame_len_ex(mode, pkt_bits_n, mod, spd, use_ldpc)
+                   ? tx_frame_len_ex(mode, pkt_bits_n, mod, spd, fec)
                    : tx_burst_len(mode, pkt_bits_n, mod, spd, n_blocks,
                                   resync_every);
     if (t->total < 0)
         return 0;
-    header_encode(use_ldpc ? 2 : 1, typ, (int)mod, (int)spd,
+    header_encode(fec + 1, typ, (int)mod, (int)spd,
                   typ == PKT_TYP_EXT_DATA ? (pkt_bits_n - 36) / 8 : pkt_bits_n,
                   t->hdr_bits);
 

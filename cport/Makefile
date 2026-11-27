@@ -65,6 +65,10 @@ usbemu: $(BUILD)/usb_modem_emu
 $(BUILD)/test_ptt: tests/test_ptt.c src/ptt.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_ptt.c
 
+# receive audio tap: FIFO -> EVT_AUDIO frames on a real timeline
+$(BUILD)/test_tap: tests/test_tap.c src/audtap.c src/audtap.h | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ tests/test_tap.c src/audtap.c
+
 # channel debug mode: AWGN + Rayleigh on the transmit output
 $(BUILD)/test_chan: tests/test_chan.c $(SRC) $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_chan.c src/chanimp.c src/arena.c src/rx_demod.c \
@@ -76,7 +80,7 @@ $(BUILD)/test_rx: tests/test_rx.c $(SRC) $(GEN) | $(BUILD)
           src/link.c src/station.c \
 	    src/tx.c src/packets.c src/bits.c src/conv.c src/fft.c src/dsp.c
 
-test: $(BUILD)/test_primitives $(BUILD)/test_bits $(BUILD)/test_tx $(BUILD)/test_rx $(BUILD)/test_stream $(BUILD)/test_link $(BUILD)/test_broadcast $(BUILD)/test_usb $(BUILD)/test_chan $(BUILD)/test_ptt
+test: $(BUILD)/test_primitives $(BUILD)/test_bits $(BUILD)/test_tx $(BUILD)/test_rx $(BUILD)/test_stream $(BUILD)/test_link $(BUILD)/test_broadcast $(BUILD)/test_usb $(BUILD)/test_chan $(BUILD)/test_ptt $(BUILD)/test_tap
 	./$(BUILD)/test_primitives
 	./$(BUILD)/test_bits
 	./$(BUILD)/test_tx
@@ -87,6 +91,7 @@ test: $(BUILD)/test_primitives $(BUILD)/test_bits $(BUILD)/test_tx $(BUILD)/test
 	./$(BUILD)/test_usb
 	./$(BUILD)/test_chan
 	./$(BUILD)/test_ptt
+	./$(BUILD)/test_tap
 
 clean:
 	rm -rf $(BUILD)
@@ -393,7 +398,7 @@ interfrx: $(GEN) | $(BUILD)
 	gcc -std=c99 -O2 -Isrc -DMAX_LLRS=4416 -o $(BUILD)/interf_rx \
 	    bench/interf_rx.c src/rx_stream.c src/rx_detect.c src/rx_demod.c \
 	    src/tx.c src/fft.c src/dsp.c src/bits.c src/conv.c src/ldpc.c \
-	    src/packets.c src/link.c src/arena.c -lm
+	    src/packets.c src/link.c src/arena.c src/csense.c -lm
 
 burstrepro: $(GEN) | $(BUILD)
 	gcc -std=c99 -O2 -Isrc -DMAX_LLRS=4416 -o $(BUILD)/burst_repro \
@@ -435,12 +440,13 @@ SAN_ALL = src/arena.c src/fft.c src/dsp.c src/bits.c src/conv.c \
           src/rx_detect.c src/rx_stream.c src/ldpc.c src/link.c \
           src/station.c src/chanimp.c
 SAN_SUITES = test_primitives test_bits test_tx test_rx test_stream \
-             test_link test_broadcast test_usb test_chan test_ptt
+             test_link test_broadcast test_usb test_chan test_ptt test_tap
 
 sanitize: $(GEN) | $(BUILD)
 	@for s in $(SAN_SUITES); do \
 	    if [ $$s = test_usb ]; then srcs=src/usb_proto.c; \
 	    elif [ $$s = test_ptt ]; then srcs=; \
+	    elif [ $$s = test_tap ]; then srcs=src/audtap.c; \
 	    else srcs="$(SAN_ALL)"; fi; \
 	    $(CC) $(SAN_CFLAGS) -o $(BUILD)/san_$$s tests/$$s.c $$srcs -lm \
 	        || exit 1; \
@@ -515,7 +521,7 @@ RESYNC ?= 4
 
 USBRADIO_SRC = $(subst usb/usb_flash_main.c,usb/usb_radio_main.c,$(USBFLASH_SRC)) \
                src/rx_stream.c src/rx_detect.c src/rx_demod.c src/csense.c src/broadcast.c \
-               src/chanimp.c
+               src/chanimp.c src/audtap.c
 
 radiofw: $(GEN) check-deps | $(BUILD)
 	$(FLASHCC) $(FLASHFLAGS) -Iusb -I$(TINYUSB)/src -I$(CMSIS_H7)/Include \

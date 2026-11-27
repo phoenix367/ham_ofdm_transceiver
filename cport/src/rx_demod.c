@@ -502,8 +502,9 @@ void rxd_quantize(const llr_t *arr, int n, int target_bits, llr_t *out)
 
 /* descramble -> deinterleave -> crop -> Viterbi / LDPC min-sum */
 void rxd_decode_block(const llr_t *llrs, int n_total, cc_rate_t rate,
-                      int use_ldpc, int bits_count, uint8_t *out)
+                      int fec, int bits_count, uint8_t *out)
 {
+    int use_ldpc = fec == 1;
     /* decode phase: detection and demod are both finished with the arena */
     llr_t *const descr = (llr_t *)(rx_arena + MAX_LLRS * sizeof(llr_t));
     llr_t *const deint = (llr_t *)(rx_arena + 2 * MAX_LLRS * sizeof(llr_t));
@@ -511,7 +512,10 @@ void rxd_decode_block(const llr_t *llrs, int n_total, cc_rate_t rate,
     arena_claim(ARENA_RX); /* half-duplex arena: see arena.h */
 
     descramble_llrs(llrs, n_total, descr);
-    deinterleave_i64(descr, n_total, N_DATA_CARRIERS, deint);
+    if (fec == 2)
+        spread_deinterleave_i64(descr, n_total, deint);
+    else
+        deinterleave_i64(descr, n_total, N_DATA_CARRIERS, deint);
     if (use_ldpc) {
         int coded_len = ldpc_cc_elements(bits_count);
         ldpc_decode_int(deint, coded_len, bits_count, out);
@@ -524,6 +528,12 @@ void rxd_decode_block(const llr_t *llrs, int n_total, cc_rate_t rate,
 /* re-encoded known bits -> +-1 reference in the received stream's order */
 int rxd_known_ref(const uint8_t *coded, int n, int cap, int8_t *ref)
 {
+    return rxd_known_ref_ex(coded, n, cap, 0, ref);
+}
+
+int rxd_known_ref_ex(const uint8_t *coded, int n, int cap, int spread,
+                     int8_t *ref)
+{
     static uint8_t padded[MAX_LLRS], il[MAX_LLRS], scr[MAX_LLRS];
     int n_syms = (n + cap - 1) / cap;
     int total = n_syms * cap;
@@ -531,7 +541,10 @@ int rxd_known_ref(const uint8_t *coded, int n, int cap, int8_t *ref)
 
     memcpy(padded, coded, (size_t)n);
     memset(padded + n, 0, (size_t)(total - n));
-    interleave_u8(padded, total, N_DATA_CARRIERS, il);
+    if (spread)
+        spread_interleave_u8(padded, total, il);
+    else
+        interleave_u8(padded, total, N_DATA_CARRIERS, il);
     scramble_bits(il, total, scr);
     for (i = 0; i < total; i++)
         ref[i] = (int8_t)(2 * scr[i] - 1);
@@ -592,7 +605,10 @@ void rxd_calibrated_llrs(const llr_t *d64, int n, int scale_d,
     int shift = scale_d - hdr_scale_fit;
     int i;
     for (i = 0; i < n; i++) {
-        int64_t d_hf = shift >= 0 ? (d64[i] >> shift) : (d64[i] << -shift);
+        /* a negative shift scales UP: multiply, never left-shift a
+         * negative LLR (undefined in C; the Python twin multiplies) */
+        int64_t d_hf = shift >= 0 ? (d64[i] >> shift)
+                                  : (d64[i] * ((int64_t)1 << -shift));
         int64_t l_cal_q2 = (alpha_q12 * d_hf) >> 10;
         int64_t a = l_cal_q2 < 0 ? -l_cal_q2 : l_cal_q2;
         int64_t idx = a >> 2;
@@ -674,7 +690,7 @@ static int header_stage(rxd_t *r, int start, int64_t cfo_word,
     if (header_decode(hdr_bits, &hdr->ver, &hdr->typ, &hdr->mod, &hdr->spd,
                       &hdr->len) != 0)
         return -1;
-    if (hdr->ver != 1 && hdr->ver != 2)
+    if (hdr->ver < 1 || hdr->ver > 3)   /* 3 = spreading interleaver */
         return -2;
     if (hdr->typ == PKT_TYP_EXT_DATA && hdr->ver == 2)
         return -2; /* EXT frames are conv-only */
@@ -694,7 +710,7 @@ static llr_t *const comb = (llr_t *)(rx_arena + 3 * MAX_LLRS * sizeof(llr_t));
     static int8_t ref[MAX_LLRS];
     static uint8_t coded[MAX_LLRS];
     uint8_t hdr_bits[HEADER_BITS];
-    int n_hdr, n_data, cap, mu, coded_len, pos, use_ldpc, n_llr;
+    int n_hdr, n_data, cap, mu, coded_len, pos, use_ldpc, fec, n_llr;
     int bits_count, scale_h, scale_d, ok, combined = 0, rc;
 
     r->last_hyp = -1;
@@ -704,7 +720,8 @@ static llr_t *const comb = (llr_t *)(rx_arena + 3 * MAX_LLRS * sizeof(llr_t));
                       &n_hdr);
     if (rc != 0)
         return rc;
-    use_ldpc = hdr->ver == 2;
+    fec = hdr->ver - 1;
+    use_ldpc = fec == 1;
     bits_count = PKT_BITS_FROM_HDR(hdr->typ, hdr->len);
 
     mu = hdr->mod == 2 ? 4 : (hdr->mod == 1 ? 2 : 1);
@@ -745,14 +762,14 @@ static llr_t *const comb = (llr_t *)(rx_arena + 3 * MAX_LLRS * sizeof(llr_t));
             *llrs_n_out = n_llr;
     }
 
-    rxd_decode_block(q64, n_llr, (cc_rate_t)hdr->spd, use_ldpc, bits_count,
+    rxd_decode_block(q64, n_llr, (cc_rate_t)hdr->spd, fec, bits_count,
                  pkt_bits);
     ok = data_check_crc(pkt_bits, bits_count) == 0;
     if (!ok && prev_llrs && prev_n == n_llr) {
         int i;
         for (i = 0; i < n_llr; i++)
             comb[i] = (llr_t)(q64[i] + prev_llrs[i]);
-        rxd_decode_block(comb, n_llr, (cc_rate_t)hdr->spd, use_ldpc,
+        rxd_decode_block(comb, n_llr, (cc_rate_t)hdr->spd, fec,
                      bits_count, pkt_bits);
         ok = data_check_crc(pkt_bits, bits_count) == 0;
         combined = ok;
@@ -782,7 +799,7 @@ static llr_t *const comb = (llr_t *)(rx_arena + 3 * MAX_LLRS * sizeof(llr_t));
                 conv_encode((cc_rate_t)hdr->spd, pkt_bits, bits_count, coded);
                 ncod_d = conv_encoded_len((cc_rate_t)hdr->spd, bits_count);
             }
-            nref = rxd_known_ref(coded, ncod_d, cap, ref);
+            nref = rxd_known_ref_ex(coded, ncod_d, cap, fec == 2, ref);
             if (rxd_snr_block_moments(d64, ref, nref, cap, &bn, &bd) == 0) {
                 num += bn;
                 den += bd;
@@ -954,8 +971,8 @@ int rxd_receive_burst(rxd_t *r, const int16_t *samples, int n_samples,
                                 scale_h + fit_shift, q64);
         else
             rxd_quantize(d64, n_llr, mu == 4 ? 8 : 6, q64);
-        rxd_decode_block(q64, n_llr, (cc_rate_t)hdr->spd, 0, bits_count,
-                         out_bits);
+        rxd_decode_block(q64, n_llr, (cc_rate_t)hdr->spd, hdr->ver - 1,
+                         bits_count, out_bits);   /* ver 1 or 3 */
         ok = data_check_crc(out_bits, bits_count) == 0;
         if (ok_flags)
             ok_flags[k] = ok;

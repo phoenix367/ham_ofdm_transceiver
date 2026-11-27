@@ -12,7 +12,17 @@ Simplex operation (both stations on one frequency, half-duplex radios):
   breaking the symmetry of two stations that keyed up together;
 - a station replies when the peer's frame carried data (to ack it) or when
   it has data of its own; two idle stations fall silent -- no ack-of-ack
-  ping-pong.
+  ping-pong;
+- retransmission limit: a fragment is sent at most `max_tries` times
+  without an ack, then its message is DROPPED (stats.dropped) and the
+  peer counts as gone -- later messages get LOST_TRIES each -- until any
+  frame of its is decoded again. From the second consecutive timeout the
+  retry also waits 1x, 2x, then HOLD_MAX_X x its own last frame's air
+  time. A give-up mid-message skips a sequence number; a receiver that
+  sees a new seq other than last + 1 discards its partial reassemblies,
+  so the next message is not appended to the dead one. C twin:
+  cport/src/station.h ST_MAX_TRIES (which also covers bursts and CAPS,
+  neither of which exists here).
 
 The 3-bit LC flags: bit0 = last fragment of a message, bit1 = no-data
 (ack-only) frame, bit2 = priority stream (control/interactive fragments,
@@ -45,6 +55,17 @@ FLAG_PRIO_STREAM = 4  # fragment belongs to the control/interactive stream
 FS = 12000
 QOS_CLASSES = ("control", "interactive", "bulk")
 QOS_MAX_AIR_S = {"control": 4.0, "interactive": 6.0, "bulk": 8.0}
+
+# retransmission limit and hold-off -- the C twin's ST_MAX_TRIES,
+# ST_LOST_TRIES and ST_HOLD_MAX_X (station.h has the measurements)
+MAX_TRIES = 8
+LOST_TRIES = 2
+HOLD_MAX_X = 3.0
+# a frame carrying no user data (an ack) goes at most at this rung -- the
+# C twin's ST_ACK_RUNG_MAX (station.h has the measurements: the radios'
+# high-pass fails the punctured rates by CONTENT, and an ack is resent
+# identical with nothing on its sender's side to adapt it)
+ACK_RUNG_MAX = 7
 
 
 def estimate_air_time(rung_idx: int, payload_len: int) -> float:
@@ -82,6 +103,8 @@ class StationStats:
     rx_frames: int = 0
     retransmissions: int = 0
     timeouts: int = 0
+    dropped: int = 0        # messages abandoned at the retransmission limit
+    rx_discards: int = 0    # inbound partials discarded on a seq jump
     rung_trace: list = field(default_factory=list)  # (t, rung)
 
 
@@ -144,6 +167,11 @@ class LinkStation:
         self.afc_anchor = afc_anchor
         self._afc_total_hz = 0.0
         self._last_cfo_hz = None  # peer offset measured on the last rx frame
+        # retransmission limit (MAX_TRIES); 0 = unlimited
+        self.max_tries = MAX_TRIES
+        self.peer_lost = False   # a message hit the limit, peer unheard since
+        self._streak = 0         # consecutive timeouts since the last ack
+        self._last_air_s = 0.0   # air time of our last transmission
 
     # --- application side ---------------------------------------------------
 
@@ -187,8 +215,45 @@ class LinkStation:
         last = off + len(chunk) >= len(src["data"])
         self.seq = (self.seq + 1) & 3
         self.pending = {"chunk": chunk, "last": last, "qos": src["qos"],
-                        "seq": self.seq, "stream": stream, "first_try": True}
+                        "seq": self.seq, "stream": stream, "first_try": True,
+                        "tries": 0}
         return self.pending
+
+    # --- retransmission limit -----------------------------------------------
+
+    def _tries_limit(self) -> int:
+        if self.max_tries <= 0:
+            return 0
+        if self.peer_lost and self.max_tries > LOST_TRIES:
+            return LOST_TRIES
+        return self.max_tries
+
+    def _hold_off(self) -> float:
+        if self._streak < 2:
+            return 0.0
+        x = 1.0 if self._streak == 2 else 2.0 if self._streak == 3 else HOLD_MAX_X
+        return x * self._last_air_s
+
+    def _enforce_limit(self) -> bool:
+        """Drop the message whose fragment has used its tries; True if one
+        was dropped."""
+        lim = self._tries_limit()
+        if lim <= 0 or self.pending is None or self.pending["tries"] < lim:
+            return False
+        if self.pending.get("stream"):
+            self.cur_prio = None
+        else:
+            self.cur_bulk = None
+        self.pending = None
+        # the jump: the peer discards what it holds of our messages (both
+        # streams), so whatever else is in flight starts over
+        self.seq = (self.seq + 1) & 3
+        for src in (self.cur_prio, self.cur_bulk):
+            if src is not None:
+                src["off"] = 0
+        self.stats.dropped += 1
+        self.peer_lost = True
+        return True
 
     def poll_tx(self, t: float, channel_busy: bool):
         """Returns audio samples to transmit now, or None."""
@@ -202,16 +267,24 @@ class LinkStation:
             # reply timeout on an idle channel -> loss
             self.await_until = None
             self.stats.timeouts += 1
+            self._streak += 1
             self.ctl.on_timeout()
             if getattr(self, "_last_tx_rung", None) is not None:
                 self.ctl.note_outcome(self._last_tx_rung, False)
-            self.not_before = t + float(self.rng.uniform(*self.backoff_range))
+            # collision backoff plus the air-time hold-off (HOLD_MAX_X)
+            self.not_before = (t + float(self.rng.uniform(*self.backoff_range))
+                               + self._hold_off())
             if self.pending is not None:
                 self.pending["first_try"] = False
+            self._enforce_limit()  # the last try went unanswered: drop now
             return None  # transmit on the next poll after backoff
 
         owes_ack = self.last_rx_seq is not None and self._reply_due
         if not owes_ack and not self.has_traffic():
+            return None
+        # counted per transmission: a peer that talks but never acks clears
+        # the reply timer without a timeout, and must be bounded too
+        if self._enforce_limit():
             return None
 
         qos = self.pending["qos"] if self.pending else \
@@ -232,6 +305,7 @@ class LinkStation:
             flags = FLAG_NO_DATA
             seq = self.seq
             expects_reply = False
+            rung_idx = min(rung_idx, ACK_RUNG_MAX)
 
         # AFC/netting: ask the peer to move its carrier onto ours when the
         # measured offset exceeds the deadband
@@ -252,12 +326,16 @@ class LinkStation:
         else:
             sig = self._trx(rung_idx).build_frame(pkt, mod=rung.mod, spd=rung.spd)
 
+        if frag is not None:
+            frag["tries"] += 1
+        self._last_air_s = len(sig) / FS
         self.stats.tx_frames += 1
         self.stats.rung_trace.append((t, rung_idx))
         self._last_tx_rung = rung_idx
         self._reply_due = False
         self._expects_reply = expects_reply
-        self._reply_rung_guess = self.ctl.rx_request(t)
+        # the 1-byte reply is an ack, which the peer caps
+        self._reply_rung_guess = min(self.ctl.rx_request(t), ACK_RUNG_MAX)
         return sig
 
     def on_tx_end(self, t: float):
@@ -290,6 +368,7 @@ class LinkStation:
         self._harq_llrs = None
 
         lc = LinkControl.unpack(pkt.reserved)
+        self.peer_lost = False  # whatever it says, the peer is there
         self.stats.rx_frames += 1
         self.ctl.on_rx_frame(stats.snr_db, lc, t)
         self.await_until = None  # got a frame; the exchange continues
@@ -319,12 +398,20 @@ class LinkStation:
                 else:
                     self.cur_bulk = None
             self.pending = None
+            self._streak = 0
             self.ctl.on_ack()
             if getattr(self, "_last_tx_rung", None) is not None:
                 self.ctl.note_outcome(self._last_tx_rung, True)
 
         if not (lc.flags & FLAG_NO_DATA):
             if lc.seq != self.last_rx_seq:  # not a duplicate
+                # a new frame carries last + 1 unless the peer gave up on a
+                # message: what we hold of its messages is then dead
+                if (self.last_rx_seq is not None
+                        and lc.seq != (self.last_rx_seq + 1) & 3
+                        and any(self.rx_assembly.values())):
+                    self.rx_assembly = {0: bytearray(), 1: bytearray()}
+                    self.stats.rx_discards += 1
                 stream = 1 if lc.flags & FLAG_PRIO_STREAM else 0
                 self.rx_assembly[stream].extend(pkt.payload)
                 if lc.flags & FLAG_LAST_FRAGMENT:

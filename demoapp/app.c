@@ -196,12 +196,12 @@ static int g_bc_sent;
  * tx_build_frame/tx_build_burst are unreferenced). Bit-identical to the
  * frame-at-once path, which cport/tests/test_tx.c asserts. */
 static int build_streamed(int rung, const uint8_t *blocks, int pkt_n,
-                          int n_blocks, int typ, int resync_every,
+                          int n_blocks, int typ, int resync_every, int fec,
                           int16_t *out, int out_cap)
 {
     int total = 0, got, pos = 0;
     txs_t *t = txs_open(ladder_mode(rung), blocks, pkt_n, n_blocks, typ,
-                        ladder_mod(rung), ladder_spd(rung), resync_every, 0,
+                        ladder_mod(rung), ladder_spd(rung), resync_every, fec,
                         &total);
 
     if (!t || total < 0 || total > out_cap)
@@ -215,7 +215,9 @@ static int phy_build(void *ctx, const uint8_t *bits, int n, int typ,
                      int rung, int16_t *out, int out_cap)
 {
     (void)ctx;
-    return build_streamed(rung, bits, n, 1, typ, 0, out, out_cap);
+    /* ver 3 (spreading interleaver) once the peer declared CAP_IL2 */
+    return build_streamed(rung, bits, n, 1, typ, 0, station_tx_fec(&g_st),
+                          out, out_cap);
 }
 
 static int phy_build_burst(void *ctx, const uint8_t *blocks, int pkt_n,
@@ -224,7 +226,7 @@ static int phy_build_burst(void *ctx, const uint8_t *blocks, int pkt_n,
 {
     (void)ctx;
     return build_streamed(rung, blocks, pkt_n, n_blocks, typ, resync_every,
-                          out, out_cap);
+                          station_tx_fec(&g_st), out, out_cap);
 }
 
 static int phy_receive_unused(void *ctx, const int16_t *s, int n,
@@ -529,10 +531,10 @@ static void show_status(void)
 static void show_stats(void)
 {
     printf("--- %s stats: tx %d, rx %d, retransmissions %d, timeouts %d, "
-           "rx events %d (%d decoded)\n",
+           "dropped %d, rx events %d (%d decoded)\n",
            g_name, g_st.stats.tx_frames, g_st.stats.rx_frames,
-           g_st.stats.retransmissions, g_st.stats.timeouts, g_rx_events,
-           g_rx_ok);
+           g_st.stats.retransmissions, g_st.stats.timeouts,
+           g_st.stats.dropped, g_rx_events, g_rx_ok);
 }
 
 static struct {
@@ -1099,7 +1101,160 @@ static const struct { const char *name; int key; } USB_CFG[] = {
     { "mic_gain", 19 },
     /* an action: one 280-2700 Hz test sweep of N ms (radio firmware) */
     { "chirp", 20 },
+    /* sends of an unanswered frame before its message is dropped;
+     * 0 = unlimited (station.h ST_MAX_TRIES) */
+    { "max_tries", 21 },
+    /* the receive gate: start a frame only under a carrier (radio
+     * firmware, default 1; 0 = off, for carriers too weak to quiet) */
+    { "rx_gate", 22 },
+    /* broadcast PTT hold: keep the carrier up between a stream's groups
+     * (radio firmware, default 1; 0 = key every group separately) */
+    { "bc_hold", 23 },
+    /* the test chirp's sweep range, Hz (radio firmware; 280/2700) */
+    { "chirp_lo", 24 },
+    { "chirp_hi", 25 },
 };
+
+/* ---------------- console config file (--config, load) ----------------
+ *
+ * A board's settings live in its RAM: every reset or power cycle puts
+ * it back on the wire input with no PTT lead, and a radio link then
+ * fails silently. So a console can apply a FILE of settings at attach
+ * (`--config FILE`), re-apply one at the prompt (`load FILE`), or just
+ * check one without a board (`--check-config FILE`). The format:
+ *
+ *     # comment to the end of the line; blank lines are ignored
+ *     rx_input 1          # key value -- keys as in the config command
+ *     config ptt_lead 400 # a leading "config" is accepted too
+ *
+ * The keys are USB_CFG's, so the file and the command cannot drift
+ * apart. Values are whole integers. A file with ANY error applies
+ * NOTHING: a typo must not leave a radio half-configured. `chirp` is
+ * refused -- it is an action that keys the radio, not a setting, and a
+ * file applied at every attach must never transmit. */
+#define CFGF_MAX 64
+
+typedef struct {
+    int key;
+    int32_t val;
+    const char *name;
+} cfgf_ent_t;
+
+/* Parse `path` into out[] (at most CFGF_MAX). Prints every error as
+ * "path:line: ..." and returns the error count; *n_out = entries. */
+static int cfgf_load(const char *path, cfgf_ent_t *out, int *n_out)
+{
+    char line[256];
+    int lineno = 0, errs = 0, n = 0;
+    FILE *f = fopen(path, "r");
+
+    *n_out = 0;
+    if (!f) {
+        printf("%s: %s\n", path, strerror(errno));
+        return 1;
+    }
+    while (fgets(line, sizeof(line), f)) {
+        char *hash = strchr(line, '#'), *key, *val, *extra, *end;
+        long v;
+        size_t i;
+        int found = -1;
+
+        lineno++;
+        if (!strchr(line, '\n') && !feof(f)) {
+            int c;
+            while ((c = fgetc(f)) != EOF && c != '\n')
+                ;                                /* skip the overlong rest */
+            printf("%s:%d: line too long\n", path, lineno);
+            errs++;
+            continue;
+        }
+        if (hash)
+            *hash = 0;
+        key = strtok(line, " \t\r\n");
+        if (!key)
+            continue;                            /* blank or comment */
+        if (!strcmp(key, "config"))
+            key = strtok(0, " \t\r\n");
+        val = key ? strtok(0, " \t\r\n") : 0;
+        extra = val ? strtok(0, " \t\r\n") : 0;
+        if (!key || !val || extra) {
+            printf("%s:%d: expected '<key> <value>'\n", path, lineno);
+            errs++;
+            continue;
+        }
+        for (i = 0; i < sizeof(USB_CFG) / sizeof(USB_CFG[0]); i++)
+            if (!strcmp(key, USB_CFG[i].name)) {
+                found = USB_CFG[i].key;
+                key = (char *)USB_CFG[i].name;   /* outlives the buffer */
+            }
+        if (found < 0) {
+            printf("%s:%d: unknown key '%s' (keys:", path, lineno, key);
+            for (i = 0; i < sizeof(USB_CFG) / sizeof(USB_CFG[0]); i++)
+                printf(" %s", USB_CFG[i].name);
+            printf(")\n");
+            errs++;
+            continue;
+        }
+        if (found == 20) {                       /* UP_CFG_CHIRP */
+            printf("%s:%d: 'chirp' is an action (it keys the radio), not "
+                   "a setting -- use the config command\n", path, lineno);
+            errs++;
+            continue;
+        }
+        errno = 0;
+        v = strtol(val, &end, 0);
+        if (errno || *end || end == val || v < INT32_MIN || v > INT32_MAX) {
+            printf("%s:%d: '%s' is not an integer\n", path, lineno, val);
+            errs++;
+            continue;
+        }
+        if (n == CFGF_MAX) {
+            printf("%s:%d: more than %d settings\n", path, lineno, CFGF_MAX);
+            errs++;
+            continue;
+        }
+        out[n].key = found;
+        out[n].val = (int32_t)v;
+        out[n].name = key;
+        n++;
+    }
+    fclose(f);
+    *n_out = n;
+    return errs;
+}
+
+/* send the parsed settings to the board, then ask it for its config so
+ * the console shows what the board actually holds */
+static void usb_apply_cfgf(const char *path, const cfgf_ent_t *e, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        uint8_t body[5];
+        body[0] = (uint8_t)e[i].key;
+        memcpy(body + 1, &e[i].val, 4);
+        usb_send_frame(UP_CMD_CONFIG, body, 5);
+        printf("%s [%s] >> config %s = %d  (%s)\n", tstamp(), g_name,
+               e[i].name, (int)e[i].val, path);
+    }
+    usb_send_frame(UP_CMD_CONFIG, 0, 0);
+}
+
+/* `load FILE` at the prompt, and the attach-time --config: all or
+ * nothing */
+static void usb_load_cfgf(const char *path)
+{
+    static cfgf_ent_t ents[CFGF_MAX];
+    int n, errs = cfgf_load(path, ents, &n);
+    if (errs) {
+        printf("%s: %d error(s) -- nothing applied\n", path, errs);
+        return;
+    }
+    if (n == 0) {
+        printf("%s: no settings\n", path);
+        return;
+    }
+    usb_apply_cfgf(path, ents, n);
+}
 
 static int usb_command(char *line)
 {
@@ -1256,9 +1411,9 @@ static int usb_command(char *line)
         }
     } else if (!strcmp(cmd, "stats")) {
         if (g_ust_valid)
-            printf("tx %u  rx %u  timeouts %u  retx %u\n", g_ust.tx_frames,
-                   g_ust.rx_frames, g_ust.timeouts,
-                   g_ust.retransmissions);
+            printf("tx %u  rx %u  timeouts %u  retx %u  dropped %u\n",
+                   g_ust.tx_frames, g_ust.rx_frames, g_ust.timeouts,
+                   g_ust.retransmissions, g_ust.dropped);
         if (g_upart_n)
             printf("sending '%s': %d/%d parts handed over\n", g_upfile,
                    g_upart_sent, g_upart_n);
@@ -1277,8 +1432,12 @@ static int usb_command(char *line)
              * and a cache here would lie after a reattach */
             usb_send_frame(UP_CMD_CONFIG, 0, 0);
         } else if (found < 0) {
-            printf("config keys: rung_ceiling burst_window burst_stream "
-                   "freq_trim_mhz audio_tap anchor diag_stream win_max\n");
+            /* from the table, so a key added there is never missing
+             * here (this line stopped at win_max for twelve keys) */
+            printf("config keys:");
+            for (i = 0; i < sizeof(USB_CFG) / sizeof(USB_CFG[0]); i++)
+                printf(" %s", USB_CFG[i].name);
+            printf("\n");
         } else {
             uint8_t body[5];
             int32_t v = atoi(val);
@@ -1308,11 +1467,13 @@ static int usb_command(char *line)
         printf("diag %s: the board's event stream is %s and prints are %s\n",
                g_debug ? "ON" : "OFF", g_debug ? "on" : "off",
                g_debug ? "on" : "off");
+    } else if (!strcmp(cmd, "load") && rest) {
+        usb_load_cfgf(rest);
     } else if (!strcmp(cmd, "help")) {
         printf("  send <text> | sendfile <path> | bulk <n> | "
                "bcast [-r <rung>] <text> | bcastfile [-r <rung>] "
                "<path>\n  status | stats | "
-               "config [<key> <val>] | "
+               "config [<key> <val>] | load <config file> | "
                "debug [on|off] | quit\n");
     } else {
         printf("unknown command '%s' -- try help\n", cmd);
@@ -1339,6 +1500,8 @@ static void usb_goodbye(void)
     g_usb = 0;
 }
 
+static const char *g_cfg_path;   /* --config: applied at attach */
+
 static int usb_console(const char *serial)
 {
     uint8_t buf[512];
@@ -1361,6 +1524,8 @@ static int usb_console(const char *serial)
            "this is a terminal onto it. 'help' for commands.\n", g_name,
            usbh_serial(g_usb));
     usb_send_frame(UP_CMD_INFO, 0, 0);
+    if (g_cfg_path)
+        usb_load_cfgf(g_cfg_path);   /* checked in main: it applies */
     printf("> ");
     fflush(stdout);
 
@@ -1455,6 +1620,8 @@ static void show_help(void)
 "                       the peer cannot follow a stream.\n"
 "    window <n>         fragments per acknowledgment (ceiling; the\n"
 "                       station picks below it from what lands)\n"
+"    tries <n>          sends of an unanswered frame before its message\n"
+"                       is dropped (default 8; 0 = retry forever)\n"
 "    compress on|off    deflate files before transmitting (default on)\n"
 "    tune <hz>          manual LO trim, through the trim budget\n"
 "\n  diagnostics\n"
@@ -1588,7 +1755,8 @@ static int bc_build_next(void)
             memcpy(packed + (size_t)i * pkt_n, blocks + (size_t)i * 2600,
                    (size_t)pkt_n);
         n = build_streamed(g_bc_rung, packed, pkt_n, nf, PKT_TYP_BCAST,
-                           BURST_STREAM_RESYNC, g_bc_air + g_bc_pending,
+                           BURST_STREAM_RESYNC, TX_FEC_CC,   /* public */
+                           g_bc_air + g_bc_pending,
                            (int)(sizeof(g_bc_air) / sizeof(g_bc_air[0]))
                                - g_bc_pending);
         if (n <= 0) {
@@ -1907,6 +2075,16 @@ static void handle_command(char *line)
     } else if (!strcmp(line, "debug off")) {
         g_debug = 0;
         printf("%s [%s] diagnostic event stream OFF\n", tstamp(), g_name);
+    } else if (!strncmp(line, "tries ", 6)) {
+        int n = atoi(line + 6);
+        g_st.max_tries = n < 0 ? 0 : n > 100 ? 100 : n;
+        if (g_st.max_tries)
+            printf("%s [%s] retransmission limit = %d send%s per frame\n",
+                   tstamp(), g_name, g_st.max_tries,
+                   g_st.max_tries == 1 ? "" : "s");
+        else
+            printf("%s [%s] retransmission limit OFF (retry forever)\n",
+                   tstamp(), g_name);
     } else if (!strncmp(line, "window ", 7)) {
         int w = atoi(line + 7);
         if (w < 0)
@@ -1962,12 +2140,52 @@ int main(int argc, char **argv)
                           phy_build_burst, 0 };
     int16_t chunk[4096];
 
+    {   /* --config FILE / --check-config FILE, anywhere on the line */
+        int i, check = 0;
+        for (i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "--config") && strcmp(argv[i], "--check-config"))
+                continue;
+            if (i + 1 >= argc) {
+                fprintf(stderr, "%s needs a file\n", argv[i]);
+                return 2;
+            }
+            check = !strcmp(argv[i], "--check-config");
+            g_cfg_path = argv[i + 1];
+            memmove(argv + i, argv + i + 2,
+                    (size_t)(argc - i - 1) * sizeof(*argv)); /* keeps NULL */
+            argc -= 2;
+            i--;
+        }
+        if (g_cfg_path) {
+            static cfgf_ent_t ents[CFGF_MAX];
+            int n, errs = cfgf_load(g_cfg_path, ents, &n);
+            if (errs) {
+                printf("%s: %d error(s) -- not attaching\n", g_cfg_path,
+                       errs);
+                return 2;
+            }
+            if (check) {
+                for (i = 0; i < n; i++)
+                    printf("config %s %d\n", ents[i].name, (int)ents[i].val);
+                printf("%s: %d setting(s), ok\n", g_cfg_path, n);
+                return 0;
+            }
+            if (argc < 2 || strcmp(argv[1], "--usb")) {
+                fprintf(stderr, "--config applies to --usb mode (the "
+                                "settings live on the board)\n");
+                return 2;
+            }
+        }
+    }
     if (argc < 2) {
         fprintf(stderr,
                 "usage: %s <device.sock> [name]     virtual channel mode\n"
-                "       %s --usb [serial] [name]    USB modem mode\n"
+                "       %s --usb [serial] [name] [--config FILE]\n"
+                "                                   USB modem mode; FILE is applied"
+                " at attach\n"
+                "       %s --check-config FILE      check a config file, no board\n"
                 "       %s --list                   enumerate USB modems\n",
-                argv[0], argv[0], argv[0]);
+                argv[0], argv[0], argv[0], argv[0]);
         return 1;
     }
     if (!strcmp(argv[1], "--list"))

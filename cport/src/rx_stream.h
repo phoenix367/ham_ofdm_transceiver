@@ -87,7 +87,33 @@ int64_t rxs_preempts(const rxs_t *r);
  * EXCISION"). Diagnostic; 0 on a clean channel. */
 int rxs_notches(void);
 
+/* COLOURED-NOISE MODE (rx_stream.c): 1 while this instance's tone metric
+ * is whitened and referenced to the comb's reach because its learned
+ * noise shape is tilted -- an open-squelch FM radio's hiss. *tilt_q16
+ * (may be NULL) gets the colour measure: the median log shape of the
+ * reference band's lowest third minus its highest, Q16 octaves (engages
+ * above 1 octave, releases below 0.6; FM hiss reads ~4.4). */
+int rxs_coloured(const rxs_t *r, int32_t *tilt_q16);
+
 rxs_t *rxs_open(link_mode_t mode, int calibrate);
+
+/* RECEIVE GATE (rx_stream.c "RECEIVE GATE"). With the gate on, a tone
+ * peak starts a frame (or preempts one) only if the carrier flag was up
+ * when the peak's tone field began and is still up -- or, gate 1 only,
+ * if the peak is far stronger than any commit on noise (GATE_STRONG_X:
+ * a carrier sense that misjudges its input must not make the board
+ * deaf). Otherwise the receiver stays IDLE and keeps searching.
+ * gate: 0 off, 1 on, 2 strict (no strong-peak pass; tests, or a caller
+ * whose carrier flag is authoritative). rxs_carrier() sets the flag
+ * for the samples pushed AFTER it -- the caller computes it from the
+ * same samples (the firmware's per-256-sample carrier-sense bits). Off
+ * by default, and the flag defaults to "carrier", so a caller that
+ * never calls either behaves exactly as before. rxs_gated() counts the
+ * refused commits. A decode in progress and a burst walk are never
+ * gated. */
+void rxs_set_gate(rxs_t *r, int on);
+void rxs_carrier(rxs_t *r, int present);
+int64_t rxs_gated(const rxs_t *r);
 
 /* Mute a receiver without closing it.
  *

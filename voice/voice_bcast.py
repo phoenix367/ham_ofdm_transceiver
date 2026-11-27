@@ -101,6 +101,19 @@ def receiver():
                 rx.put((time.time(), bytes(p[1:])))
 threading.Thread(target=receiver, daemon=True).start()
 
+# Keep the SENDING board's host link alive: the radio firmware resets a
+# board whose host has been silent for 10 s (receive state, protocol
+# 3.7) -- and this script writes to it only once per broadcast chunk and
+# not at all while it drains the receiver below, which would drop the
+# broadcast still being keyed. One lock: pyusb writes from two threads.
+ma_lock = threading.Lock()
+def keepalive():
+    while not stop.is_set():
+        with ma_lock:
+            ma.t.write(encode(0x04, b"\0\0\0\0"))       # CMD_PING
+        stop.wait(1.0)
+threading.Thread(target=keepalive, daemon=True).start()
+
 CH = int(A.chunk * SR); L = int(A.left * SR); R = int(A.right * SR)
 PER = int(round(A.per_msg / A.chunk))            # chunks per broadcast
 print("\nchunk %.2f s | left %.2f s | right %.2f s -> codec latency %.2f s"
@@ -142,7 +155,8 @@ while (k + 1) * CH <= len(x):
         # still unsent, so a fresh command per group overwrites the tail
         # of the one before it (bit 7 = more follows, bit 6 = continue).
         ptype = 15 | 0x80 | (0x40 if bc_open else 0)
-        ma.t.write(encode(0x06, bytes([ptype, A.rung]) + raw))
+        with ma_lock:
+            ma.t.write(encode(0x06, bytes([ptype, A.rung]) + raw))
         bc_open = True
         sent.append({"seq": mb_seq, "n": idx.shape[0], "bytes": len(raw),
                      "t_in": t_first_sample, "t_tx": time.time()})
@@ -159,7 +173,8 @@ if tail:
     if r:
         idx = torch.cat([idx] + [idx[-1:]] * (4 - r), 0)
     raw = pack10(idx)
-    ma.t.write(encode(0x06, bytes([15 | (0x40 if bc_open else 0), A.rung]) + raw))
+    with ma_lock:
+        ma.t.write(encode(0x06, bytes([15 | (0x40 if bc_open else 0), A.rung]) + raw))
     sent.append({"seq": len(sent), "n": idx.shape[0], "bytes": len(raw),
                  "t_in": T0 + k * A.chunk, "t_tx": time.time()})
     print("  tx %2d: %3d tokens, %3d B (last)" % (len(sent) - 1, idx.shape[0], len(raw)),

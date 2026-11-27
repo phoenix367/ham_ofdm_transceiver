@@ -145,7 +145,9 @@ def main():
 
     pad16 = np.zeros(700, dtype=np.int16)
     for name, kwargs in (("LDPC (ver=2)", dict(mod=ModType.BPSK, spd=CCSpeed.R13, fec="ldpc")),
-                         ("16-QAM", dict(mod=ModType.QAM16, spd=CCSpeed.R12))):
+                         ("16-QAM", dict(mod=ModType.QAM16, spd=CCSpeed.R12)),
+                         ("spreading interleaver (ver=3)",
+                          dict(mod=ModType.QAM16, spd=CCSpeed.R23, fec="cc2"))):
         sig_x = flt.build_frame(pkt, **kwargs)
         try:
             d_x, *_ = frx.receive(np.concatenate([pad16, to_int16(sig_x)]))
@@ -166,6 +168,20 @@ def main():
         check("fixed TX LDPC -> float RX", d_fl2 == pkt)
     except DemodError as exc:
         check("fixed TX LDPC -> float RX", False, repr(exc))
+
+    # fixed TX spreading-interleaver frames (ver=3): both receivers
+    rx_s = np.concatenate([pad16, to_int16(ftx.build_frame(
+        pkt, mod=ModType.QPSK, spd=CCSpeed.R12, fec="cc2"))])
+    try:
+        d_s, hdr_s, *_ = frx.receive(rx_s)
+        check("fixed TX ver=3 -> fixed RX", d_s == pkt and hdr_s.ver == 3)
+    except DemodError as exc:
+        check("fixed TX ver=3 -> fixed RX", False, repr(exc))
+    try:
+        d_s2, st_s2 = flt.demod_frame(rx_s.astype(np.float64) / 32768.0)
+        check("fixed TX ver=3 -> float RX", d_s2 == pkt and st_s2.header.ver == 3)
+    except DemodError as exc:
+        check("fixed TX ver=3 -> float RX", False, repr(exc))
 
     # fixed TX 16-QAM frames (Q15 Gray constellation, levels {+-1,+-3}/sqrt(10))
     rx_q = np.concatenate([pad16, to_int16(

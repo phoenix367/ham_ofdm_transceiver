@@ -87,9 +87,14 @@ void rxd_wacc_add(rxd_wacc_t *w, const int64_t *rho, int exp);
 void rxd_wacc_apply(const rxd_wacc_t *w, llr_t *arr, int mu);
 
 void rxd_quantize(const llr_t *arr, int n, int target_bits, llr_t *out);
+/* fec = header ver - 1: 0 conv/transpose, 1 LDPC, 2 conv/spreading
+ * (tx.h TX_FEC_*) */
 void rxd_decode_block(const llr_t *llrs, int n_total, cc_rate_t rate,
-                      int use_ldpc, int bits_count, uint8_t *out);
+                      int fec, int bits_count, uint8_t *out);
 int rxd_known_ref(const uint8_t *coded, int n, int cap, int8_t *ref);
+/* the same in the order a ver-3 (spreading-interleaved) block was sent */
+int rxd_known_ref_ex(const uint8_t *coded, int n, int cap, int spread,
+                     int8_t *ref);
 int64_t rxd_fit_alpha_q12(const llr_t *h64, const int8_t *ref, int n,
                           int *fit_shift);
 void rxd_calibrated_llrs(const llr_t *d64, int n, int scale_d,

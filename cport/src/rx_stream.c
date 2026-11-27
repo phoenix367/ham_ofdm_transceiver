@@ -53,6 +53,84 @@
 #ifndef RXS_PREEMPT
 #define RXS_PREEMPT 1
 #endif
+/* COLOURED-NOISE MODE of the tone metric (RXS_WHITEN).
+ *
+ * The tone contrast compares the comb bins with the whole band's average,
+ * the right statistic in WHITE noise and the wrong one in coloured noise:
+ * an FM receiver with its squelch open delivers hiss ~30 dB stronger at
+ * 300-1000 Hz than at 3-5 kHz, and the frequency search slides the comb
+ * toward the loud end and finds "contrast" with no tone present. Measured
+ * on the radio stand's own hiss (replayed through this receiver): ~1
+ * NORMAL tone commit a second, ~1/3 s ROBUST, ~1/9 s EXTREME, nearly all
+ * at the low EDGE of the shift range, most passing the ZC stage into a
+ * failed header -- deaf ~25 % of the time in each mode, and in Gaussian
+ * noise COLOURED to that hiss (same false-alarm rates, so it is the
+ * spectrum, nothing else) the shipped receiver decoded 0 of 200 frames
+ * at any SNR tried, NORMAL and EXTREME alike.
+ *
+ * So when the input is coloured, two things change, together:
+ *  - WHITENING: every bin's power is divided by a slowly learned noise
+ *    shape, the LOG-domain average of log2(pow_k) - log2(block mean)
+ *    (the ratio average is biased: bins carrying most of the band ARE
+ *    most of the mean they are divided by -- measured 2.4 dB under-read
+ *    at bin 7). Learned only while SEARCHING, time constant 1024 blocks
+ *    (22 s NORMAL, 44 s ROBUST/EXTREME), 64 for the first 256 so a board
+ *    learns its input within seconds; weights within +-6 octaves.
+ *  - REACH BAND: the contrast's reference is only the bins the comb can
+ *    reach (its lowest/highest tooth +- max_shift + 2: NORMAL 5..55 =
+ *    230-2580 Hz, EXTREME 13..107 = 300-2510 Hz), not 0-6 kHz -- above
+ *    an FM radio's ~3 kHz cutoff the hiss is 30-50 dB down, beyond what
+ *    any weight clamp could undo, and whitening alone changed nothing.
+ *    Scaled (cfac) so its white-noise baseline equals the full band's:
+ *    the contrast counts the comb in its bin total, so without the scale
+ *    the reach band alone read 1.31 instead of 1.10 in white noise and
+ *    NORMAL committed 97 times in 90 s of it.
+ *
+ * Why only when COLOURED: each change costs sensitivity in white noise,
+ * measured paired at the EXTREME knee (-18 dB, 300 trials): 211 decoded
+ * shipped, 131 reach band alone, 127 whitening alone (the shape learns a
+ * little of the preamble's own 5-s tone field; the reach band makes the
+ * tones' leakage into neighbouring bins a 3x larger share of the
+ * reference). So the receiver measures how coloured its input is --
+ * the TILT of the learned log shape, median of the reach band's lowest
+ * third minus median of its highest (FM hiss ~4.4 octaves; a median
+ * ignores the narrow things that must not engage it: a carrier's bin, a
+ * notch's hole, a preamble comb) -- and engages above 1 octave, releases
+ * below 0.6, deciding every 16 blocks. On a white input it IS the
+ * shipped detector, bit for bit. A switch leaves one tone window
+ * unevaluated so no window mixes the two kinds of block. The learning
+ * itself is gated so only NOISE teaches it (see block_summary), and a
+ * notch added to the bank restarts its fast phase.
+ *
+ * Results (paired, byte-identical inputs): white noise IDENTICAL at both
+ * knees (NORMAL 70/117/150 of 200 at -10/-9.5/-9 dB, EXTREME 72/211/252
+ * of 300 at -19/-18/-17.5); noise coloured to the stand's hiss: NORMAL
+ * 39/149/196 of 200 at -8/-6/-4 dB (shipped 0/0/0), EXTREME 42/133/191
+ * at -14/-12/-9 (shipped 0/0/0); 90 s of each board's real hiss: 8-10
+ * NORMAL, 2-4 ROBUST, 1 EXTREME tone commits, all inside the first
+ * 5.5 s of learning (shipped 123 / 33-36 / 7-10); the interference
+ * sweep's C-stream rows unchanged, the CW-carrier row included.
+ * RXS_WHITEN 0 = never (the shipped detector), 1 = when coloured, 2 =
+ * always (for measurement). */
+#ifndef RXS_WHITEN
+#define RXS_WHITEN 1
+#endif
+#define WHITEN_TAU_LOG2 10        /* steady state: 1024 blocks */
+#define WHITEN_FAST_LOG2 6        /* the first WHITEN_FAST_N updates */
+#define WHITEN_FAST_N 256
+#define WHITEN_CLAMP_Q12 (6 << 12) /* weights within +-6 octaves of 1 */
+#define WHITEN_ON_Q16 65536       /* engage: band tilt > 1 octave */
+#define WHITEN_OFF_Q16 39322      /* release: band tilt < 0.6 octave */
+#define WHITEN_DECIDE_EVERY 16    /* blocks between colour decisions */
+#define WHITEN_STEP_Q16 (2 << 16) /* one update moves a bin <= 2 octaves */
+#define WHITEN_HOLE_LOG2 20       /* a bin 2^20 (60 dB) under the mean:
+                                   * the block is not noise */
+#define WHITEN_PEAK_LOG2 6        /* ... or one 2^6 (18 dB) over the
+                                   * mean of the OTHER reach bins */
+#define WHITEN_LVL_WIN_Q16 65536  /* learn only within +-3 dB of the
+                                   * background level ... */
+#define WHITEN_REBASE_S 60        /* ... which moves to a new level held
+                                   * this long (> the longest frame) */
 /* The bar is the challenger's TONE-BIN ENERGY against the locked
  * frame's, as log2 in Q4 (16 = one octave = 3 dB), not the metric
  * ratio: the contrast metric saturates against its 1 % floor
@@ -197,11 +275,31 @@ struct rxs_state {
     uint8_t ind[EXC_HIST_SAMPLES / 16];   /* hist_len blocks x B/16 bytes = 3840 */
     uint8_t hits[512 / 2];
     uint16_t ravg[512 / 2];   /* per-bin EWMA of pow/mean, Q8, tau 64 blocks */
+    int32_t lshape[512 / 2];  /* RXS_WHITEN: log2(pow) - log2(mean), Q16 */
+    uint32_t nshape_n;        /* updates so far (saturating) */
+    int band_lo, band_hi;     /* the tone metric's reference band */
+    int64_t cfac;             /* reach-band contrast scale, Q10 */
+    int wh_on;                /* coloured-noise mode engaged */
+    int wh_settle;            /* blocks until a window is all one mode */
+    int32_t wh_mad;           /* last colour (band tilt), Q16 octaves */
+    int64_t prev_metric;      /* the last SEARCH window's tone metric */
+    uint32_t notch_adds_seen; /* g_notch_adds when the learning restarted */
+    int32_t lvl;              /* background log2(block mean), Q16 */
+    uint32_t lvl_n;           /* 0 = no level yet */
+    uint32_t lvl_out;         /* consecutive blocks away from it */
     int hist_len, hist_fill, hist_pos;
     int64_t preempts;         /* decodes abandoned for a stronger peak */
+    /* RECEIVE GATE (rxs_set_gate): the caller's carrier flag, tracked
+     * per sample as one run with a hang-over (GATE_HANG) */
+    int gate;                 /* 0 off, 1 on, 2 strict (no strong pass) */
+    int car_on;               /* the flag for the samples being pushed */
+    int64_t car_since;        /* first sample of the current carrier run */
+    int64_t car_last;         /* last carrier sample, -1 = none yet */
+    int64_t gated;            /* commits the gate refused */
     int64_t cs_abs, start_abs, cfo_word;
     int64_t cw; /* coarse tone word */
     int sym_idx, n_hdr, n_data, mu, cap, use_ldpc;
+    int fec;           /* header ver - 1: tx.h TX_FEC_* */
     /* streamed bursts: data_base is the first symbol of the CURRENT
      * block, so continuing a burst is a matter of stepping it on */
     int64_t data_base;
@@ -233,6 +331,9 @@ static int16_t g_raw[RXS_RAW_RING_LEN];
  * it has processed: instances push the same samples, the first to push
  * an index filters and writes it, the others skip (idempotent ring) */
 static notch_bank_t g_bank;
+/* notches ADDED to the bank so far: each instance's coloured-noise
+ * learning restarts its fast phase when this moves (see block_summary) */
+static uint32_t g_notch_adds;
 static int64_t g_notch_done = -1;
 static blk_sum_t g_blk[BLK_TOTAL];
 static lag_sum_t g_lag[LAG_TOTAL];
@@ -354,6 +455,7 @@ rxs_t *rxs_open(link_mode_t mode, int calibrate)
      * exactly one receiver per link mode). */
     rxs_t *r = &g_pool[(int)mode];
     int inst = (int)mode;
+    int k_lo, k_hi, k;
     static const struct {
         int B, T, max_shift, thr, nmask;
         int64_t wpb;
@@ -371,6 +473,8 @@ rxs_t *rxs_open(link_mode_t mode, int calibrate)
     };
     memset(r, 0, sizeof(*r));
     r->inst = inst;
+    /* RXS_WHITEN: lshape starts at 0 = flat, the unwhitened detector */
+    r->notch_adds_seen = g_notch_adds;
     /* the shared raw ring is NOT cleared: another instance may be live,
      * and a fresh instance only ever reads samples it has written */
     rxd_init(&r->demod, mode);
@@ -384,6 +488,34 @@ rxs_t *rxs_open(link_mode_t mode, int calibrate)
     r->word_per_bin = D[mode].wpb;
     r->mask0 = D[mode].m0;
     r->mask1 = D[mode].m1;
+    /* the comb's reach (coloured-noise mode's reference band) */
+    k_lo = r->B;
+    k_hi = 0;
+    for (k = 0; k < r->B; k++)
+        if (r->mask0[k] || r->mask1[k]) {
+            if (k < k_lo)
+                k_lo = k;
+            k_hi = k;
+        }
+    r->band_lo = k_lo - r->max_shift - 2;
+    r->band_hi = k_hi + r->max_shift + 2;
+    if (r->band_lo < 1)
+        r->band_lo = 1;
+    if (r->band_hi > r->B / 2 - 1)
+        r->band_hi = r->B / 2 - 1;
+    {   /* Keep the WHITE-NOISE baseline the thresholds were tuned on. The
+         * contrast divides by the WHOLE band's bin count, comb included,
+         * so in white noise it reads n_band / (n_band - n_mask): 1.10
+         * over the full NORMAL band (127 / 115) but 1.31 over the reach
+         * band (51 / 39) -- and that alone took NORMAL from 0 to 97 tone
+         * commits in 90 s of white noise. So the reach-band contrast is
+         * the per-bin ratio times the FULL band's baseline. */
+        int64_t full = r->B / 2 - 1;
+        int64_t n_ref = (int64_t)(r->band_hi - r->band_lo + 1)
+                        - r->n_mask_bins;
+        r->cfac = (n_ref * full * 1024)
+                  / ((full - r->n_mask_bins) * r->n_mask_bins);
+    }
     r->tone0 = 2 * r->T * FFT_BINS / r->B;
     r->tone1 = r->T * FFT_BINS / r->B;
     r->total_blocks = r->tone0 + r->tone1;
@@ -426,6 +558,8 @@ rxs_t *rxs_open(link_mode_t mode, int calibrate)
     r->ch.best_metric = -1;
     r->locked_metric = -1;
     r->last_eval_blk = -1;
+    r->car_on = 1;            /* no caller flag: every sample is carrier */
+    r->car_last = -1;
     r->ring_hwm = 0;
     r->ring_miss = 0;
     return r;
@@ -444,6 +578,30 @@ int64_t rxs_ring_miss(const rxs_t *r)
 int64_t rxs_preempts(const rxs_t *r)
 {
     return r->preempts;
+}
+
+void rxs_set_gate(rxs_t *r, int on)
+{
+    if (r)
+        r->gate = on < 0 ? 0 : on > 2 ? 2 : on;
+}
+
+void rxs_carrier(rxs_t *r, int present)
+{
+    if (r)
+        r->car_on = !!present;
+}
+
+int64_t rxs_gated(const rxs_t *r)
+{
+    return r ? r->gated : 0;
+}
+
+int rxs_coloured(const rxs_t *r, int32_t *tilt_q16)
+{
+    if (tilt_q16)
+        *tilt_q16 = r->wh_mad;
+    return r->wh_on;
 }
 
 int rxs_notches(void)
@@ -555,6 +713,7 @@ static void carrier_track(rxs_t *r, int64_t blk_idx, const uint8_t *bits)
                               / r->B);
             SDBG("carrier: bin %d word %u -> notch\n", best, word);
             if (notch_bank_request(&g_bank, word) == 2) {
+                g_notch_adds++;
                 /* A carrier just got its notch: whatever tone region
                  * the search has been tracking was built on the raw
                  * carrier, not on a preamble. Measured at EXTREME:
@@ -663,6 +822,129 @@ static void block_summary(rxs_t *r, int64_t blk_idx)
          * and each bin's running average of its ratio to the mean */
         uint8_t bits[512 / 16];
         int64_t mean = bs->band / (B / 2 - 1);
+#if RXS_WHITEN
+        /* The noise shape learns from SEARCH blocks only (see the
+         * RXS_WHITEN comment), from raw powers, in the LOG domain:
+         * log2(pow_k) - log2(block mean). The first version averaged
+         * the RATIO pow_k / mean, and that is biased exactly where it
+         * matters -- on hiss, bins 6..11 carry ~60 % of the band, so
+         * they ARE most of the mean they are divided by, and their
+         * ratio is compressed: measured 2.4 dB under-read at bin 7,
+         * which over-weighted the comb's lowest teeth at shift -8 and
+         * left NORMAL at 33 false commits a minute. A log difference
+         * subtracts the SAME per-block number from every bin, so the
+         * between-bin shape is unbiased (log of an exponential is a
+         * constant offset), and it stays level-invariant: a loud
+         * preamble cannot dominate it as an average of powers would. */
+        /* Only NOISE teaches it. Three gates, each for a measured case:
+         * not while decoding; not while the last tone window was STRONG
+         * (>= WEAK_COMMIT_X thr^2, where real preambles score 1e4-1e6x:
+         * a preamble being detected must not teach the detector to
+         * discount it -- and not the plain threshold, which unwhitened
+         * hiss crosses ~1x a second at ~20x, so that gate kept the mode
+         * from ever learning the hiss it exists for); and not from a
+         * block with a bin 60
+         * dB under its mean -- real noise practically never has one
+         * (P ~ 1e-6 per bin), a tone field over digital silence always
+         * does: the C suites' noiseless synthetic streams otherwise
+         * learned their own preamble combs as "noise" (3-5 octaves of
+         * colour), engaged, and the broadcast soak lost a group. And
+         * not from a block with a bin 18 dB over the mean of the OTHER
+         * reach-band bins (not the block mean: a dominant carrier IS
+         * most of that, which caps its ratio at the bin count): a CW
+         * carrier
+         * 30-40 dB up leaks across many bins through the rectangular
+         * window, the fast phase learned that skirt as a 1-2 octave
+         * tilt in the seconds before the notch bank caught the carrier,
+         * the mode engaged, and frames were whitened by a shape the
+         * notch had already removed (interference sweep, tone row:
+         * 16.7 % PER at ISR +10 dB, never 10 % before). Noise peaks at
+         * ~5x the rest, FM hiss at ~8x; a strong preamble's teeth go
+         * over, which is one more reason they teach nothing.
+         * Each step is also clipped to +-2 octaves, so a strong signal
+         * on a quiet channel moves the shape slowly however loud. */
+        /* A notch ADDED means the input changed under the learning: the
+         * carrier's leakage skirt, learned in the seconds before the
+         * bank caught it, reads as a 1-2 octave tilt (measured: 7 of 55
+         * ISR +10 dB carrier recordings engaged at the first decision
+         * and 4 lost the frame). Restart the fast phase on the notched
+         * input; the mode holds its state until the next decision. */
+        if (r->notch_adds_seen != g_notch_adds) {
+            r->notch_adds_seen = g_notch_adds;
+            r->nshape_n = 0;
+        }
+        /* ... and only at the BACKGROUND LEVEL. An FM receiver's carrier
+         * QUIETS its hiss: for the whole of a peer's frame (an EXTREME
+         * one is up to 45 s, and a NORMAL receiver hears it as search
+         * blocks) the input is the frame 9 dB under the hiss, or near
+         * silence during the PTT lead. Those blocks passed every other
+         * gate, so a NORMAL receiver learned an EXTREME frame's carrier
+         * pattern as its noise, kept its tilt, and fired on the hiss
+         * after it: measured on the stand (A, 16 failed headers in a
+         * minute where a fresh receiver on the same audio made none)
+         * and reproduced on the host (30-44 commits per 30 s of hiss
+         * after each quieted frame, the mode released at tilt 0.34). The
+         * level is a log2 tracker of the block mean, learned from the
+         * blocks inside its own +-3 dB window; a new level held for
+         * WHITEN_REBASE_S (a squelch opened or closed) becomes the
+         * background and restarts the fast phase. */
+        if (mean > 0) {
+            /* the TRUE level: the block-floating-point mantissas are
+             * renormalised per block (true = mantissa >> 2*exp), so the
+             * mantissa mean alone is nearly level-invariant -- the first
+             * version of this gate saw a frame 9 dB under the hiss as
+             * the same level and let it teach */
+            int32_t L = (rxd_log2_q4(mean) - 32 * exp) * 4096; /* Q16 */
+            if (r->lvl_n == 0) {
+                r->lvl = L;
+                r->lvl_n = 1;
+            }
+            if (L > r->lvl - WHITEN_LVL_WIN_Q16
+                && L < r->lvl + WHITEN_LVL_WIN_Q16) {
+                r->lvl += (L - r->lvl) / 64;
+                r->lvl_out = 0;
+            } else if (++r->lvl_out
+                       > (uint32_t)(WHITEN_REBASE_S * 12000 / r->B)) {
+                r->lvl = L;
+                r->lvl_out = 0;
+                r->nshape_n = 0;
+            }
+        }
+        if (r->st == S_SEARCH && mean > 0 && r->lvl_out == 0
+            && r->prev_metric < (int64_t)r->thr_q10 * r->thr_q10
+                                    * WEAK_COMMIT_X) {
+            int hole = 0;
+            int64_t rsum = 0, rmax = 0;
+            for (k = r->band_lo; k <= r->band_hi; k++) {
+                rsum += pow_[k];
+                if (pow_[k] > rmax)
+                    rmax = pow_[k];
+                if ((pow_[k] << WHITEN_HOLE_LOG2) < mean)
+                    hole = 1;
+            }
+            if (rmax > (((rsum - rmax) << WHITEN_PEAK_LOG2)
+                        / (r->band_hi - r->band_lo)))
+                hole = 1;
+            if (!hole) {
+                int lg = r->nshape_n < WHITEN_FAST_N ? WHITEN_FAST_LOG2
+                                                     : WHITEN_TAU_LOG2;
+                int lm = rxd_log2_q4(mean);
+                for (k = r->band_lo; k <= r->band_hi; k++) {
+                    /* Q16: at tau 1024 a Q12 shape had a 0.25-octave
+                     * dead zone per update */
+                    int32_t d = (int32_t)(rxd_log2_q4(pow_[k] + 1) - lm)
+                                * 4096;  /* Q4 -> Q16; may be negative */
+                    if (d > r->lshape[k] + WHITEN_STEP_Q16)
+                        d = r->lshape[k] + WHITEN_STEP_Q16;
+                    if (d < r->lshape[k] - WHITEN_STEP_Q16)
+                        d = r->lshape[k] - WHITEN_STEP_Q16;
+                    r->lshape[k] += (d - r->lshape[k]) / (1 << lg);
+                }
+                if (r->nshape_n < 0xFFFFFFFFu)
+                    r->nshape_n++;
+            }
+        }
+#endif
         memset(bits, 0, sizeof bits);
         for (k = 1; k < B / 2; k++) {
             int64_t rq = mean > 0 ? (pow_[k] << 8) / mean : 0;
@@ -674,6 +956,81 @@ static void block_summary(rxs_t *r, int64_t blk_idx)
         }
         carrier_track(r, blk_idx, bits);
     }
+#if RXS_WHITEN
+    /* coloured-noise mode: decide, then whiten the reach band by
+     * 2^(c - lshape[k]), c the band's mean log shape (any constant
+     * cancels in the contrast; this one keeps the weights near 1 for the
+     * regularizer and the int64 headroom), clamped to +-6 octaves */
+    {
+        static const int32_t EXP2_Q14[17] = {
+            16384, 17112, 17873, 18667, 19497, 20363, 21269, 22214, 23170,
+            24200, 25276, 26400, 27574, 28799, 30080, 31417, 32768 };
+        int64_t acc = 0;
+        int32_t c;
+        int nb = r->band_hi - r->band_lo + 1, on = r->wh_on;
+        for (k = r->band_lo; k <= r->band_hi; k++)
+            acc += r->lshape[k];
+        c = (int32_t)(acc / nb);
+        /* The COLOUR measure is the band's TILT: the median log shape
+         * of its lowest third minus that of its highest. FM hiss is a
+         * broad slope (~4-5 octaves between the thirds); what must NOT
+         * engage this mode is narrow -- a CW carrier's bin (the notch
+         * bank's job), a notch's hole, the learned trace of a preamble
+         * comb (3 bins in 8) -- and a median ignores all of those. The
+         * first measure, the mean |deviation|, counted one carrier bin
+         * enough to engage under a CW interferer, and the interference
+         * sweep's tone row went from never reaching 10 % PER to 20 %
+         * at ISR +10 dB. */
+        if (blk_idx % WHITEN_DECIDE_EVERY == 0) {
+            int32_t v[512 / 2 / 3 + 1] = { 0 }, med[2];
+            int third = nb / 3, part, a, b;
+            for (part = 0; part < 2; part++) {
+                int k0 = part ? r->band_hi - third + 1 : r->band_lo;
+                for (a = 0; a < third; a++) {      /* insertion sort */
+                    int32_t x = r->lshape[k0 + a];
+                    for (b = a; b > 0 && v[b - 1] > x; b--)
+                        v[b] = v[b - 1];
+                    v[b] = x;
+                }
+                med[part] = v[third / 2];
+            }
+            r->wh_mad = med[0] - med[1];
+            if (RXS_WHITEN == 2)
+                on = 1;
+            else if (r->nshape_n >= WHITEN_FAST_N)   /* else: hold */
+                on = (r->wh_mad > 0 ? r->wh_mad : -r->wh_mad)
+                     > (r->wh_on ? WHITEN_OFF_Q16 : WHITEN_ON_Q16);
+        }
+        if (on != r->wh_on) {
+            SDBG("whiten: %s at blk %lld, colour %.2f octave\n",
+                 on ? "ENGAGED" : "released", (long long)blk_idx,
+                 r->wh_mad / 65536.0);
+            r->wh_on = on;
+            r->wh_settle = r->total_blocks;
+        }
+        for (k = r->band_lo; r->wh_on && k <= r->band_hi; k++) {
+            int32_t e = (c - r->lshape[k]) / 16, f, n, m, i;  /* Q12 */
+            if (e > WHITEN_CLAMP_Q12)
+                e = WHITEN_CLAMP_Q12;
+            if (e < -WHITEN_CLAMP_Q12)
+                e = -WHITEN_CLAMP_Q12;
+            n = e >> 12;                 /* floor: arithmetic shift */
+            f = e - n * 4096;            /* n may be negative */
+            i = f >> 8;
+            m = EXP2_Q14[i] + (((EXP2_Q14[i + 1] - EXP2_Q14[i])
+                                * (f & 255)) >> 8);   /* 2^frac, Q14 */
+            pow_[k] = n >= 0 ? ((pow_[k] * m) << n) >> 14
+                             : (pow_[k] * m) >> (14 - n);
+        }
+        if (r->wh_on) {   /* the reference becomes the reach band */
+            bs->band = 0;
+            for (k = r->band_lo; k <= r->band_hi; k++)
+                bs->band += pow_[k];
+        }
+        if (r->wh_settle > 0)
+            r->wh_settle--;
+    }
+#endif
     for (sh = -r->max_shift; sh <= r->max_shift; sh++) {
         int64_t s0 = 0, s1 = 0;
         for (k = 0; k < B; k++) {
@@ -699,6 +1056,13 @@ static void eval_tone_window(rxs_t *r, int64_t blk_idx, int64_t *metric_out,
     int64_t floor_v = 0, best = -1, best_sig = 0;
     int best_sh = 0;
     int n_band_bins = r->B / 2 - 1;
+
+    if (r->wh_settle > 0) {   /* the window still mixes the two modes */
+        *metric_out = -1;
+        *shift_out = 0;
+        *energy_out = 0;
+        return;
+    }
 
     for (b = 0; b < r->total_blocks; b++) {
         int e = g_blk[r->blk_base + (int)((off0 + b) & r->blk_mask)].exp;
@@ -749,8 +1113,13 @@ static void eval_tone_window(rxs_t *r, int64_t blk_idx, int64_t *metric_out,
             rest1 = 1;
         rest0 += (floor_v * r->tone0) / 100;
         rest1 += (floor_v * r->tone1) / 100;
-        c0 = (sig0 * n_band_bins * 1024) / (rest0 * r->n_mask_bins);
-        c1 = (sig1 * n_band_bins * 1024) / (rest1 * r->n_mask_bins);
+        if (r->wh_on) {
+            c0 = (sig0 * r->cfac) / rest0;
+            c1 = (sig1 * r->cfac) / rest1;
+        } else {
+            c0 = (sig0 * n_band_bins * 1024) / (rest0 * r->n_mask_bins);
+            c1 = (sig1 * n_band_bins * 1024) / (rest1 * r->n_mask_bins);
+        }
         metric = c0 * c1;
         if (metric > best) {
             best = metric;
@@ -767,6 +1136,51 @@ static void eval_tone_window(rxs_t *r, int64_t blk_idx, int64_t *metric_out,
                   - (int64_t)32 * e_min;
 }
 
+
+/* RECEIVE GATE. With the gate on (rxs_set_gate), a tone peak may start
+ * a frame only if the caller's carrier flag (rxs_carrier) was up when
+ * that peak's tone field began and is still up: an IDLE receiver
+ * commits nothing, so noise cannot hold it in a ZC wait, a header or a
+ * data block. Why: an FM radio with its squelch open hands the board
+ * loud hiss, and on the radio stand the receivers committed on it every
+ * ~3 s even with the coloured-noise mode (57 failed attempts on board A
+ * in 150 s), each one a stretch of deafness and, at EXTREME, a data
+ * block of tens of seconds. The detector keeps evaluating while idle --
+ * its noise learning, notches and history stay current -- and a frame
+ * loses nothing: its commit comes at the END of the tone field, long
+ * after the carrier rose. GATE_LATE is how far into the tone field the
+ * flag may rise (the noise squelch's 85-ms average reaches -8 dB ~170
+ * ms after a carrier with no PTT lead); GATE_HANG bridges a flag that
+ * flickers inside one transmission. Only the search and the challenger
+ * are gated -- a decode in progress and a burst walk are not. */
+#define GATE_LATE 3600   /* 0.3 s */
+#define GATE_HANG 6000   /* 0.5 s */
+/* ...and a preamble this far over the threshold starts a frame with or
+ * without the flag: carrier sense can be wrong (a radio whose hiss it
+ * misjudges), and a gate that trusted it alone would make the board
+ * deaf. Measured on the stand's recordings, all six: commits on noise
+ * (hiss, a squelched radio's idle) scored 1..105 x thr^2, every decoded
+ * frame 944 x or more (NORMAL >= 1953); 512 sits between with ~5x on
+ * the noise side. */
+#define GATE_STRONG_X 512
+static int gate_pass(rxs_t *r, const peak_t *p)
+{
+    int64_t tone = p->best_off_blk * r->B;
+    if (!r->gate
+        || (r->gate == 1 && p->best_metric
+                                >= (int64_t)r->thr_q10 * r->thr_q10
+                                       * GATE_STRONG_X))
+        return 1;
+    if (r->car_last >= 0 && r->abs_n - 1 - r->car_last <= GATE_HANG
+        && r->car_since <= tone + GATE_LATE)
+        return 1;
+    r->gated++;
+    SDBG("gate: refused off_blk=%lld (tone %lld, carrier %lld..%lld, now %lld)\n",
+         (long long)p->best_off_blk, (long long)tone,
+         (long long)r->car_since, (long long)r->car_last,
+         (long long)r->abs_n);
+    return 0;
+}
 
 /* commit the tone peak: coarse CFO word from shift + lag-N residual */
 static void tone_commit(rxs_t *r)
@@ -919,8 +1333,10 @@ static int challenge(rxs_t *r)
     }
     if (!track_peak(r, &r->ch, blk, metric, shift, energy))
         return 0;
-    if (r->ch.best_energy < r->locked_energy + RXS_PREEMPT_LOG2_Q4) {
-        /* not worth the frame in hand: drop this region, keep listening */
+    if (r->ch.best_energy < r->locked_energy + RXS_PREEMPT_LOG2_Q4
+        || !gate_pass(r, &r->ch)) {
+        /* not worth the frame in hand (or no carrier under it): drop
+         * this region, keep listening */
         r->ch.crossed = 0;
         r->ch.decline = 0;
         r->ch.best_metric = -1;
@@ -979,7 +1395,7 @@ static int finish_frame(rxs_t *r, rxs_event_t *ev)
         rxd_quantize(g_d64[r->inst], n_llr, r->mu == 4 ? 8 : 6, g_q64);
     }
 
-    rxd_decode_block(g_q64, n_llr, (cc_rate_t)r->hdr.spd, (int)r->use_ldpc,
+    rxd_decode_block(g_q64, n_llr, (cc_rate_t)r->hdr.spd, r->fec,
                      r->pkt_bits_count, ev->bits);
     ok = data_check_crc(ev->bits, r->pkt_bits_count) == 0;
 
@@ -1015,7 +1431,8 @@ static int finish_frame(rxs_t *r, rxs_event_t *ev)
                 ncod_d = conv_encoded_len((cc_rate_t)r->hdr.spd,
                                           r->pkt_bits_count);
             }
-            nref = rxd_known_ref(coded, ncod_d, r->cap, ref);
+            nref = rxd_known_ref_ex(coded, ncod_d, r->cap, r->fec == 2,
+                                    ref);
             if (rxd_snr_block_moments(g_d64[r->inst], ref, nref, r->cap, &bn, &bd)
                 == 0) {
                 num += bn;
@@ -1047,6 +1464,7 @@ static int advance(rxs_t *r, rxs_event_t *ev)
                 return 0;
             r->last_eval_blk = blk;
             eval_tone_window(r, blk, &metric, &shift, &energy);
+            r->prev_metric = metric;   /* gates the noise-shape learning */
             /* partial tone overlap already crosses the threshold ~a full
              * window before the true peak, so a decline-from-best rule
              * commits too early (measured). Instead: track the argmax over
@@ -1086,8 +1504,14 @@ static int advance(rxs_t *r, rxs_event_t *ev)
              * noise, forever). Prefer not committing garbage over
              * recovering from having committed it. */
             if (track_peak(r, &r->pk, blk, metric, shift, energy)) {
-                tone_commit(r);
-                continue;
+                if (gate_pass(r, &r->pk)) {
+                    tone_commit(r);
+                    continue;
+                }
+                /* idle: drop the region, the search goes on */
+                r->pk.crossed = 0;
+                r->pk.decline = 0;
+                r->pk.best_metric = -1;
             }
             return 0;
         }
@@ -1200,13 +1624,14 @@ static int advance(rxs_t *r, rxs_event_t *ev)
                 rearm(r, r->cs_abs + r->B);
                 return 1;
             }
-            if ((r->hdr.ver != 1 && r->hdr.ver != 2)
+            if (r->hdr.ver < 1 || r->hdr.ver > 3   /* 3 = spreading */
                 || (r->hdr.typ == PKT_TYP_EXT_DATA && r->hdr.ver == 2)) {
                 ev->type = -2;
                 rearm(r, r->start_abs + r->n_hdr * r->demod.symbol_len);
                 return 1;
             }
             r->use_ldpc = r->hdr.ver == 2;
+            r->fec = r->hdr.ver - 1;
             r->mu = r->hdr.mod == 2 ? 4 : (r->hdr.mod == 1 ? 2 : 1);
             r->cap = N_DATA_CARRIERS * r->mu;
             {
@@ -1329,6 +1754,11 @@ int rxs_push(rxs_t *r, const int16_t *chunk, int n, rxs_event_t *ev)
             g_raw[(int)(r->abs_n % RXS_RAW_RING_LEN)] =
                 notch_bank_push(&g_bank, chunk[m]);
             g_notch_done = r->abs_n;
+        }
+        if (r->car_on) {      /* the receive gate's carrier run */
+            if (r->car_last < 0 || r->abs_n - r->car_last > GATE_HANG)
+                r->car_since = r->abs_n;
+            r->car_last = r->abs_n;
         }
         r->abs_n++;
         if (!r->active)

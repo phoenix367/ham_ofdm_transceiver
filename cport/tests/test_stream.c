@@ -101,8 +101,263 @@ static void report_cfo(const char *tag, int64_t got, int64_t want)
         check("stream " #TAG " (2 chunk patterns)", ok_all);                \
     } while (0)
 
+/* DEAD SUBCARRIERS (interleaver.py, bits.h SPREAD_MULT). A QAM16 R1/2
+ * EXT frame of 57 bytes -- what a 54-byte message rides in -- through a
+ * sub-audio high-pass that kills the band's two lowest carriers
+ * (gen_vectors DEADCAR_SOS: the measured edge of the two-Baofeng stand,
+ * moved up with the band so it still bites). The article's transpose
+ * interleaver turns the two dead carriers into a 128-bit hole at this
+ * length and the frame fails CRC whatever the SNR; the spreading
+ * interleaver (ver 3) must decode it. Noise-free: the failure is
+ * structural, not marginal. And through the radios' REAL edge
+ * (RADIO_HP_SOS, 315 Hz) the system band (bins 7..29, modes.py) loses
+ * nothing: ver 1 decodes -- the reason the band moved. */
+static void hp_filter(const double *sos, int nsos, int total)
+{
+    double z[16][2];
+    int i, s;
+    memset(z, 0, sizeof(z));
+    for (i = 0; i < total; i++) {      /* scipy sosfilt, DF-II transposed */
+        double x = g_samples[i];
+        for (s = 0; s < nsos; s++) {
+            const double *c = sos + 6 * s;
+            double y = c[0] * x + z[s][0];
+            z[s][0] = c[1] * x - c[4] * y + z[s][1];
+            z[s][1] = c[2] * x - c[5] * y;
+            x = y;
+        }
+        x = x > 32767.0 ? 32767.0 : x < -32768.0 ? -32768.0 : x;
+        g_samples[i] = (int16_t)(x < 0 ? x - 0.5 : x + 0.5);
+    }
+}
+
+static void test_dead_carriers(void)
+{
+    static uint8_t pkt[36 + 8 * 57];
+    int ver, i;
+    uint8_t pay[57];
+    for (i = 0; i < 57; i++)
+        pay[i] = (uint8_t)(i * 37 + 11);
+    for (ver = 1; ver <= 4; ver++) {
+        /* 1, 3: the dead-carrier filter; 4 = ver 1 through the REAL edge */
+        int fec = ver == 3 ? TX_FEC_CC2 : TX_FEC_CC;
+        int n_pkt = data_encode(0xA07A, pay, 57, pkt);
+        int n, got, total;
+        rxs_event_t ev;
+        if (ver == 2)
+            continue;
+        n = tx_build_frame_ex(MODE_NORMAL, pkt, n_pkt, PKT_TYP_EXT_DATA,
+                              MOD_QAM16, CC_R12, fec, g_samples + 2000);
+        total = n + 4000;
+        memset(g_samples, 0, 2000 * sizeof(int16_t));
+        memset(g_samples + 2000 + n, 0, 2000 * sizeof(int16_t));
+        if (ver == 4)
+            hp_filter(RADIO_HP_SOS, RADIO_HP_NSOS, total);
+        else
+            hp_filter(DEADCAR_SOS, DEADCAR_NSOS, total);
+        got = run_stream(MODE_NORMAL, g_samples, total, 0, &ev);
+        if (ver == 1)
+            check("dead carriers: the article interleaver fails this length "
+                  "(control)", !(got && ev.type == 1));
+        else if (ver == 3)
+            check("dead carriers: the spreading interleaver (ver 3) decodes it",
+                  got && ev.type == 1 && ev.hdr.ver == 3
+                  && memcmp(ev.bits, pkt, (size_t)n_pkt) == 0);
+        else
+            check("dead carriers: through the radios' real 315 Hz edge the "
+                  "system band loses no carrier (ver 1 decodes)",
+                  got && ev.type == 1 && ev.hdr.ver == 1
+                  && memcmp(ev.bits, pkt, (size_t)n_pkt) == 0);
+    }
+}
+
+/* COLOURED-NOISE MODE (rx_stream.c). An open-squelch FM radio's hiss is
+ * steeply coloured, and the shipped tone metric -- comb bins against the
+ * whole 0-6 kHz band -- read "contrast" in it at every shift: on the
+ * stand's recorded hiss ~1 NORMAL commit a second, and in noise coloured
+ * to that hiss it decoded 0 of 200 frames at any SNR. This filter is a
+ * stand-in for that hiss (1-pole 300 Hz for the de-emphasis slope, a
+ * 2nd-order 280 Hz high-pass for the sub-audio filter, a 4th-order 2.8 kHz
+ * low-pass for the audio cutoff: PSD 47.5 / 40.9 / 34.3 / 18.1 dB over
+ * 0.3-1 / 1-2 / 2-3 / 3-5 kHz), and in this stream the shipped receiver
+ * (-DRXS_WHITEN=0) makes 41 failed header attempts after the first 10 s
+ * of a minute -- each one a stretch of deafness; it catches this one
+ * frame only because none was in progress at 45 s (in the paired sweep
+ * it decoded 0-3 of 200). The mode must engage, stay quiet
+ * after its learning, and decode a 0 dB frame; in WHITE noise it must
+ * never engage (there it is the shipped detector, bit for bit). Noise is
+ * generated and pushed in chunks: 60 s does not fit g_samples, nor the
+ * QEMU target. */
+static void test_coloured_noise(void)
+{
+    static const double HISS_SOS[4][6] = {
+        { 0.0729596572683, 0.0729596572683, 0, 1, -0.854080685463, 0 },
+        { 0.901513189503, -1.80302637901, 0.901513189503, 1,
+          -1.79330309158, 0.812749666427 },
+        { 0.0756738630715, 0.151347726143, 0.0756738630715, 1,
+          -0.108950864733, 0.0423081075465 },
+        { 1, 2, 1, 1, -0.151426109755, 0.448659102231 } };
+    static uint8_t pkt[36 + 8 * 27];
+    uint8_t pay[27];
+    int coloured, i;
+    for (i = 0; i < 27; i++)
+        pay[i] = (uint8_t)(i * 7 + 3);
+    for (coloured = 1; coloured >= 0; coloured--) {
+        int n_pkt = data_encode(123, pay, 27, pkt), nf, pos, k, s;
+        int f0 = 45 * 12000, total = 60 * 12000, fa_late = 0, ok = 0;
+        uint32_t lcg = coloured ? 4242u : 2424u;
+        double z[4][2], frms = 0.0, nrms = 0.0, gain = 1.0;
+        int16_t chunk[256];
+        rxs_t *r;
+        rxs_event_t ev;
+        int32_t tilt = 0;
+        nf = tx_build_frame(MODE_NORMAL, pkt, n_pkt, PKT_TYP_DATA, MOD_BPSK,
+                            CC_R12, g_samples);
+        for (k = 0; k < nf; k++)
+            frms += (double)g_samples[k] * g_samples[k];
+        frms = frms / nf;
+        memset(z, 0, sizeof(z));
+        r = rxs_open(MODE_NORMAL, 0);
+        for (pos = 0; pos < total; pos += 256) {
+            for (k = 0; k < 256; k++) {
+                double x = -6.0;
+                int u;
+                for (u = 0; u < 12; u++) {      /* ~Gaussian, unit var */
+                    lcg = lcg * 1103515245u + 12345u;
+                    x += (double)(lcg >> 8) / 16777216.0;
+                }
+                for (s = 0; coloured && s < 4; s++) {  /* DF-II transposed */
+                    const double *c = HISS_SOS[s];
+                    double y = c[0] * x + z[s][0];
+                    z[s][0] = c[1] * x - c[4] * y + z[s][1];
+                    z[s][1] = c[2] * x - c[5] * y;
+                    x = y;
+                }
+                if (pos == 0)
+                    nrms += x * x;        /* first chunk sets the level */
+                if (pos == 0 && k == 255) {   /* 0 dB re the frame */
+                    double q = frms / (nrms / 256.0);
+                    int it;
+                    gain = q > 1.0 ? q : 1.0;  /* Newton: no libm here */
+                    for (it = 0; it < 40; it++)
+                        gain = 0.5 * (gain + q / gain);
+                }
+                x = pos == 0 ? 0.0 : x * gain;
+                if (pos + k >= f0 && pos + k < f0 + nf)
+                    x += g_samples[pos + k - f0];
+                x = x > 32767.0 ? 32767.0 : x < -32768.0 ? -32768.0 : x;
+                chunk[k] = (int16_t)x;
+            }
+            if (!rxs_push(r, chunk, 256, &ev))
+                continue;
+            if (ev.type == 1 && memcmp(ev.bits, pkt, (size_t)n_pkt) == 0)
+                ok = 1;
+            else if (ev.start_abs > 10 * 12000)
+                fa_late++;
+        }
+        if (coloured) {
+            check("coloured noise (FM-hiss stand-in): the mode engages",
+                  rxs_coloured(r, &tilt) == 1);
+            check("coloured noise: no failed header attempts after the first "
+                  "10 s of a minute (the shipped receiver: 41)", fa_late == 0);
+            check("coloured noise: a 0 dB frame at 45 s decodes", ok);
+        } else {
+            check("white noise: the mode never engages (bit-identical "
+                  "detector)", rxs_coloured(r, &tilt) == 0);
+            check("white noise: no failed header attempts, the frame decodes",
+                  fa_late == 0 && ok);
+        }
+        printf("  %s noise: tilt %.2f octave, %d late failed attempt(s), "
+               "frame %s\n", coloured ? "coloured" : "white",
+               tilt / 65536.0, fa_late, ok ? "decoded" : "LOST");
+    }
+}
+
+/* RECEIVE GATE: one NORMAL frame at 5 s in 8 s of white noise (+10 dB
+ * in band: a strong preamble), pushed with a carrier flag schedule
+ * [car_from, car_to) in samples (car_from < 0: never). Returns 1 if the
+ * frame decoded; *gated gets the refused commits. */
+static int gate_run(int gate, int car_from, int car_to, int64_t *gated)
+{
+    static int16_t frame[60000], s[8 * 12000];
+    static uint8_t pkt[36 + 8 * 27];
+    static int nf, n_pkt;
+    int pos, ok = 0;
+    rxs_t *r;
+    rxs_event_t ev;
+    if (!nf) {
+        uint8_t pay[27];
+        uint32_t lcg = 777u;
+        double frms = 0.0, g;
+        int k, it;
+        for (k = 0; k < 27; k++)
+            pay[k] = (uint8_t)(k * 11 + 5);
+        n_pkt = data_encode(77, pay, 27, pkt);
+        nf = tx_build_frame(MODE_NORMAL, pkt, n_pkt, PKT_TYP_DATA, MOD_BPSK,
+                            CC_R12, frame);
+        for (k = 0; k < nf; k++)
+            frms += (double)frame[k] * frame[k];
+        frms /= nf;
+        g = frms / 10.0;                    /* noise power, -10 dB */
+        {   /* Newton square root: no libm here */
+            double q = g;
+            for (it = 0; it < 60; it++)
+                g = 0.5 * (g + q / g);
+        }
+        for (k = 0; k < 8 * 12000; k++) {
+            double x = -6.0;
+            int u;
+            for (u = 0; u < 12; u++) {
+                lcg = lcg * 1103515245u + 12345u;
+                x += (double)(lcg >> 8) / 16777216.0;
+            }
+            x *= g;
+            if (k >= 5 * 12000 && k < 5 * 12000 + nf)
+                x += frame[k - 5 * 12000];
+            s[k] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+        }
+    }
+    r = rxs_open(MODE_NORMAL, 0);
+    rxs_set_gate(r, gate);
+    for (pos = 0; pos < 8 * 12000; pos += 128) {
+        rxs_carrier(r, car_from >= 0 && pos + 127 >= car_from && pos < car_to);
+        if (rxs_push(r, s + pos, 128, &ev) && ev.type == 1
+            && memcmp(ev.bits, pkt, (size_t)n_pkt) == 0)
+            ok = 1;
+    }
+    *gated = rxs_gated(r);
+    return ok;
+}
+
+static void test_receive_gate(void)
+{
+    const int F = 5 * 12000, END = 5 * 12000 + 30000;
+    int64_t g0, g1, g2, g3, g4, g5;
+    int off = gate_run(0, -1, 0, &g0);
+    int strict_none = gate_run(2, -1, 0, &g1);
+    int strict_lead = gate_run(2, F - 4800, END, &g2);      /* 0.4-s lead */
+    int strict_late = gate_run(2, F + 1200, END, &g3);      /* +0.1 s */
+    int strict_old = gate_run(2, 12000, 24000, &g4);        /* long gone */
+    int on_none = gate_run(1, -1, 0, &g5);
+    check("receive gate off: the frame decodes, nothing refused",
+          off && g0 == 0);
+    check("receive gate (strict): no carrier flag -> the frame is refused",
+          !strict_none && g1 >= 1);
+    check("receive gate (strict): flag up from a 0.4-s PTT lead -> decodes",
+          strict_lead && g2 == 0);
+    check("receive gate (strict): flag rising 0.1 s into the tone field "
+          "(noise-squelch delay, no lead) -> decodes", strict_late && g3 == 0);
+    check("receive gate (strict): a carrier that ended 3 s earlier does not "
+          "open it", !strict_old && g4 >= 1);
+    check("receive gate (on): a strong preamble passes without the flag "
+          "(carrier sense may misjudge the input)", on_none && g5 == 0);
+}
+
 int main(void)
 {
+    test_dead_carriers();
+    test_coloured_noise();
+    test_receive_gate();
     STREAM_CASE(NORM_BPSK);
     STREAM_CASE(NORM_QAM16);
     STREAM_CASE(ROBUST_BPSK);
@@ -113,11 +368,22 @@ int main(void)
         int n = (int)(sizeof(RX_NOISY_SAMPLES) / sizeof(int16_t));
         int got = run_stream(MODE_NORMAL, RX_NOISY_SAMPLES, n, 1, &ev);
         int64_t dc = ev.cfo_word - RX_NOISY_CFO_WORD;
+        /* +-1 sample: the frame-at-once model and the streaming receiver
+         * pick adjacent samples of a near-tied ZC peak on this -5 dB
+         * multipath capture (measured 5114 vs 5115 after the band moved
+         * to bins 7..29; bit-exact decode either way, inside the 32-sample
+         * cyclic prefix). The clean cases still land on the exact sample. */
+        int64_t ds = ev.start_abs - RX_NOISY_START;
         check("stream noisy (-5 dB, CFO, multipath)",
-              got == 1 && ev.type == 1 && ev.start_abs == RX_NOISY_START &&
+              got == 1 && ev.type == 1 && ds >= -1 && ds <= 1 &&
               (dc < 0 ? -dc : dc) <= CFO_TOL &&
               memcmp(ev.bits, RX_NOISY_PKT, sizeof(RX_NOISY_PKT)) == 0);
         report_cfo("noisy", ev.cfo_word, RX_NOISY_CFO_WORD);
+        printf("  noisy: got %d type %d start %d (want %d), bits %s\n", got,
+               ev.type, (int)ev.start_abs, RX_NOISY_START,
+               got && ev.type == 1
+                   && memcmp(ev.bits, RX_NOISY_PKT, sizeof(RX_NOISY_PKT)) == 0
+                   ? "match" : "differ");
     }
 
     {

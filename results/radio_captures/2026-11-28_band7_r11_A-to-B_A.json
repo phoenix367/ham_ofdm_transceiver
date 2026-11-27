@@ -1,0 +1,153 @@
+{
+ "board": "A",
+ "serial": "320047000851333438363436",
+ "fw": "2.0",
+ "sample_rate": 12000,
+ "decim": 1,
+ "samples": 900107,
+ "seconds": 75.009,
+ "first_tick": 1089853,
+ "first_frame_host_s": 0.01591658592224121,
+ "frames": 4482,
+ "lost_samples": 0,
+ "note": "DC-blocked int16 as captured by the board's ADC (capture FIFO). Silence = the board was not listening (own transmission, FIFO overrun) or the tap lost samples (lost_samples).",
+ "gaps_s": [
+  [
+   1.0368,
+   1.5813
+  ],
+  [
+   15.0315,
+   1.5813
+  ],
+  [
+   29.0343,
+   1.5813
+  ],
+  [
+   43.0369,
+   1.5813
+  ]
+ ],
+ "events": [
+  {
+   "host_s": 0.001,
+   "tick": null,
+   "status": {
+    "tx": 4,
+    "rx": 3,
+    "timeouts": 0,
+    "rung": 7,
+    "snr_db": 22.5
+   }
+  },
+  {
+   "host_s": 1.013,
+   "tick": 1101997,
+   "submitted": 54
+  },
+  {
+   "host_s": 1.363,
+   "tick": 1101997,
+   "status": {
+    "tx": 5,
+    "rx": 3,
+    "timeouts": 0,
+    "rung": 11,
+    "snr_db": 22.5
+   }
+  },
+  {
+   "host_s": 4.364,
+   "tick": 1141878,
+   "status": {
+    "tx": 5,
+    "rx": 4,
+    "timeouts": 0,
+    "rung": 11,
+    "snr_db": 22.5
+   }
+  },
+  {
+   "host_s": 15.016,
+   "tick": 1269942,
+   "submitted": 54
+  },
+  {
+   "host_s": 15.376,
+   "tick": 1269942,
+   "status": {
+    "tx": 6,
+    "rx": 4,
+    "timeouts": 0,
+    "rung": 11,
+    "snr_db": 22.5
+   }
+  },
+  {
+   "host_s": 18.876,
+   "tick": 1316071,
+   "status": {
+    "tx": 6,
+    "rx": 5,
+    "timeouts": 0,
+    "rung": 11,
+    "snr_db": 22.5
+   }
+  },
+  {
+   "host_s": 29.019,
+   "tick": 1437879,
+   "submitted": 54
+  },
+  {
+   "host_s": 29.383,
+   "tick": 1438063,
+   "status": {
+    "tx": 7,
+    "rx": 5,
+    "timeouts": 0,
+    "rung": 11,
+    "snr_db": 22.5
+   }
+  },
+  {
+   "host_s": 32.887,
+   "tick": 1484288,
+   "status": {
+    "tx": 7,
+    "rx": 6,
+    "timeouts": 0,
+    "rung": 11,
+    "snr_db": 22.8984375
+   }
+  },
+  {
+   "host_s": 43.021,
+   "tick": 1605912,
+   "submitted": 54
+  },
+  {
+   "host_s": 43.391,
+   "tick": 1606096,
+   "status": {
+    "tx": 8,
+    "rx": 6,
+    "timeouts": 0,
+    "rung": 11,
+    "snr_db": 22.8984375
+   }
+  },
+  {
+   "host_s": 46.892,
+   "tick": 1652320,
+   "status": {
+    "tx": 8,
+    "rx": 7,
+    "timeouts": 0,
+    "rung": 11,
+    "snr_db": 22.8984375
+   }
+  }
+ ]
+}

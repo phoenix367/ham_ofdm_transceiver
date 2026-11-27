@@ -103,6 +103,18 @@ class OFDMModem:
     def symbol_len(self):
         return self._cyclic_prefix + self._fft_bins
 
+    # The transmitter's clip-and-filter low-pass sits this many subcarriers
+    # above the band's top bin: 7 x 93.75 = 656.25 Hz, which is the
+    # article's 3000 Hz for its band (top 2343.75 Hz) and follows the band
+    # wherever it is placed -- a fixed 3 kHz under a band moved up would
+    # cut its top carriers (the 33-tap fixed-point FIR is -1.4 dB at
+    # 2.72 kHz).
+    TX_LPF_MARGIN_BINS = 7
+
+    @property
+    def tx_lpf_hz(self) -> float:
+        return (self._bin_hi + self.TX_LPF_MARGIN_BINS) * self._freq_step
+
     @property
     def data_carriers_len(self):
         return self._data_carriers_len

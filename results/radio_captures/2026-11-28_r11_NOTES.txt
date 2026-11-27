@@ -1,0 +1,69 @@
+2026-11-28 ~01:12, radio stand (Baofengs at SQL 0, both boards on PA0 via
+radio.conf: ptt_lead 400, mic_gain -6, rx_gate 1), rung_ceiling 11 on both
+for the recording (restored to 12 after).
+
+Recorded with host/audio_tap.py (what each board's ADC captured, 12 kHz,
+silence = the board's own transmission), 75 s per run:
+  2026-11-28_r11_A-to-B_{A,B}.wav/.json  A submits 4 x 54-byte bulk messages
+  2026-11-28_r11_B-to-A_{A,B}.wav/.json  B submits 4 x 54-byte bulk messages
+Spectrograms: tools/baofeng/tap_spectrogram.py PREFIX -> PREFIX_spec.png
+(full length) and PREFIX_frames.png (every received transmission zoomed +
+average spectrum inside transmissions vs idle).
+
+Outcome: 4/4 delivered each way, 7 transmissions for 4 messages each way.
+
+Offline decode of the recordings (cport/build/interf_rx -m 0, which now
+prints an HDR line per event) reproduces the boards' outcomes exactly:
+
+  B hearing A (A-to-B_B.wav)          A hearing B (B-to-A_A.wav)
+  t s   rung  hdr         result      t s   rung  hdr         result
+   1.8   9   QPSK  3/4    ok           1.8  11   QAM16 2/3   DATA CRC
+  15.8  11   QAM16 2/3    ok           7.1  11   QAM16 2/3   ok (retry #1)
+  29.8  11   QAM16 2/3    DATA CRC    15.8  11   QAM16 2/3   ok
+  35.4  11   QAM16 2/3    DATA CRC    29.8  11   QAM16 2/3   DATA CRC
+  46.0  11   QAM16 2/3    DATA CRC    38.9  11   QAM16 2/3   DATA CRC
+  62.3   8   QPSK  2/3    ok          47.6  10   QAM16 1/2   ok
+  66.8  10   QAM16 1/2    ok          51.4  10   QAM16 1/2   ok
+
+All data frames are header ver 3 (the spreading interleaver, CAP_IL2),
+typ 5 EXT_DATA, len 57. Acks: ver 3, typ 4, QPSK 1/3..1/2, all decoded.
+Message #3 failed at rung 11 in BOTH directions, every try (3x A->B, 2x
+B->A), and went through once the ladder dropped to rung 8/10. Message #1
+B->A failed once and passed on the retry at the same rung (the LC word's
+ack/seq bits differ between tries, so the frame content differs).
+-> rung 11 (QAM16 2/3) fails by FRAME CONTENT on this channel even with
+   the ver-3 interleaver; it is not an acquisition problem (every failure
+   passed its header) and not a real-time board problem (offline decode of
+   the captured audio fails identically). These files are the repro.
+
+Spectrogram observations:
+- idle: open-squelch hiss 0.3-3.1 kHz, cut sharply at 300 Hz (the radio's
+  sub-audio high-pass) and 3.1 kHz, de-emphasised slope; A's hiss ~8-10 dB
+  louder than B's.
+- frames: the tone preamble's staircase (0.7-2 kHz) then the data block,
+  0.33-2.4 kHz; the carrier quiets the hiss for the frame's duration.
+- inside transmissions the spectrum shows content 2.4-3.1 kHz ~20 dB under
+  the data band -- distortion products of the transmitting radio's
+  limiter / pre-emphasis chain; the lowest data subcarriers sit on the
+  300 Hz high-pass edge.
+- failed and decoded frames look alike: no dropouts, no fades.
+- the "EV -1" events in the offline decode between frames are header
+  attempts on the hiss (the offline run has no receive gate).
+
+Per-subcarrier SNR (tools/baofeng/carrier_snr.py, the float model's own
+per-carrier Es/N0 estimate over each frame's data block) ->
+2026-11-28_r11_carrier_snr.png:
+- NORMAL occupies bins 3..25 (281-2344 Hz, 93.75 Hz spacing): pilots at
+  281, 562, 937, 1312, 1594, 1969, 2344 Hz; data 375 .. 2250 Hz. The
+  lowest PILOT (281 Hz) is BELOW the radios' ~300 Hz high-pass.
+- the lowest data carrier (375 Hz) reads 6-11 dB, 6-8 dB under its
+  neighbour (469 Hz, 14-18 dB); the best carriers (1.0-1.2 kHz) 16-21 dB;
+  a ~2 dB dip at 750 Hz, mid-way between two pilots.
+- per-carrier SNR does NOT separate failed from decoded frames: A->B #3
+  (failed 3x) measured ~1.5 dB better on every carrier than #2 (decoded).
+Per-symbol SNR (same estimator, symbol by symbol) varies 12-22 dB inside
+a frame and REPEATS EXACTLY across retries of the same message (A->B #3 at
+29.0/34.7/45.2 s: 19.4 15.7 18.5 13.2 21.1 ...): the error is a
+deterministic function of the transmitted waveform -- distortion (the
+radio's limiter, or a channel response longer than the cyclic prefix /
+too fast in frequency for the pilot spacing), not noise.

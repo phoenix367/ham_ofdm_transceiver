@@ -151,7 +151,36 @@ enum {
      * as soon as the transmitter is idle -- PTT, lead and tail, both DAC
      * channels, mic_gain and mic_boost all apply, at the RMS of a modem
      * frame. Announced by a log line; counted in tx_frames. */
-    UP_CFG_CHIRP        = 20
+    UP_CFG_CHIRP        = 20,
+    /* station: how many times a frame that expects an answer is sent
+     * without one before its message is DROPPED (station.h
+     * ST_MAX_TRIES, default 8; 0 = unlimited, clamped to 100). After a
+     * drop the peer counts as gone and later messages get ST_LOST_TRIES
+     * until a frame of its is heard. Every drop is announced by an
+     * EVT_LOG line and counted in the status frame's `dropped`. */
+    UP_CFG_MAX_TRIES    = 21,
+    /* the RECEIVE GATE (radio firmware), 0/1, default 1: the receivers
+     * start a frame only while carrier sense saw a carrier at its
+     * preamble (rx_stream.c "RECEIVE GATE"), so an idle board ignores
+     * noise -- an open-squelch radio's hiss no longer holds it in failed
+     * acquisitions. The gate opens by itself on a loud input carrier
+     * sense cannot judge; 0 turns it off (weak-signal work: an FM
+     * carrier too weak to quiet the hiss 8 dB is not heard with it on) */
+    UP_CFG_RX_GATE      = 22,
+    /* BROADCAST PTT HOLD (radio firmware), 0/1, default 1: a broadcast
+     * stream keeps the transmitter keyed between its groups, on
+     * mid-rail silence, instead of keying each group separately -- one
+     * PTT lead, one squelch opening at the far radio, for the stream.
+     * Released at the stream's end, for a block-stats reply window,
+     * after BC_HOLD_IDLE_MS with nothing to send, and after
+     * BC_HOLD_MAX_S of continuous carrier (carrier-sense time
+     * constants). 0 = one keying per group, the original behaviour */
+    UP_CFG_BC_HOLD      = 23,
+    /* the test chirp's sweep range in Hz (radio firmware), read when a
+     * `chirp` starts: default 280 -> 2700 (the modem band); widen it to
+     * find a radio path's edges. Clamped to 50..5800, lo < hi */
+    UP_CFG_CHIRP_LO     = 24,
+    UP_CFG_CHIRP_HI     = 25
 };
 
 /* --- payload layouts, all little-endian, all fixed size ------------- */
@@ -213,6 +242,10 @@ typedef struct {
                               * codec from this; what it does about 0 is
                               * its own policy. Absent from an older
                               * firmware's frame; decoders default 0. */
+    uint16_t dropped;        /* messages abandoned at the retransmission
+                              * limit (UP_CFG_MAX_TRIES), saturating.
+                              * Absent from an older firmware's frame --
+                              * which never dropped one: decode as 0. */
 } up_status_t;
 
 /* "no reading" -- must equal TEMP_Q8_NONE in src/temp.h */
@@ -225,7 +258,7 @@ typedef struct {
  * refused the frame, and the board simply stopped pushing status --
  * enumeration and commands all still worked, which is what made it
  * look like a firmware hang rather than an arithmetic slip. */
-#define UP_STATUS_LEN 44
+#define UP_STATUS_LEN 46
 
 /* the status frame carried no rung_now (firmware older than this field) */
 #define UP_RUNG_ABSENT ((int8_t)-128)

@@ -15,8 +15,9 @@ trx = Transceiver()
 rng = np.random.default_rng(42)
 
 
-def run_case(name, packet, mod, spd, channel_kwargs=None, time_shift=700, freq_shift_hz=0.0):
-    sig = trx.build_frame(packet, mod=mod, spd=spd)
+def run_case(name, packet, mod, spd, channel_kwargs=None, time_shift=700, freq_shift_hz=0.0,
+             fec="cc"):
+    sig = trx.build_frame(packet, mod=mod, spd=spd, fec=fec)
     if channel_kwargs is None:
         rx_sig = np.concatenate([np.zeros(time_shift), sig])
     else:
@@ -159,6 +160,14 @@ try:  # a receiver that tunes in half-way through group 1
 except Exception as exc:
     print(f"[FAIL] broadcast late join: {type(exc).__name__}: {exc}")
     results.append(False)
+
+# spreading interleaver (header ver 3, fec="cc2") over the article channel.
+# LAST on purpose: every case draws from the one rng, so a case inserted
+# earlier would hand every later case a different noise realisation (it
+# flipped the EXTREME -18 dB edge case when it was tried mid-list).
+results.append(run_case("article channel @ -3 dB, spreading interleaver ver 3 (data QPSK R13)",
+                        data, ModType.QPSK, CCSpeed.R13, dict(snr_db=-3), freq_shift_hz=-40.0,
+                        fec="cc2"))
 
 print(f"\n{sum(results)}/{len(results)} cases passed")
 sys.exit(0 if all(results) else 1)

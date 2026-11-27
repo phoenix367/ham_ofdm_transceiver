@@ -1,0 +1,23 @@
+Same session as 2026-11-27_usb_B-to-A (150 s, B submits six 54-byte
+messages to A, one every 10 s) but with both radios' squelch at SQL 0.
+Recorded over USB with the receive audio tap (threaded recorder, 0 lost).
+
+Result: B keyed ONCE (85.19 s, 4.12 s incl. 400 ms lead), A never; 0 of 6
+delivered. Both beacons showed carrier sense BUSY on an idle channel (LED
+2 Hz "receiving"); B's one key-up came when its CS floor had climbed to
+the hiss (cs 4.9e7 vs floor 4.2e7).
+
+Why, measured at A around B's transmission (dB re 1 LSB^2, 50 ms blocks):
+                         total   300-2700 Hz   3000-5500 Hz
+  idle (hiss)             82.5      82            56
+  B keyed, lead (no mod)  25-45     21-44         16-20
+  B's frame               73.5      73.5          39
+An open-squelch FM receiver is LOUDEST when nothing is on the air: a frame
+is 9 dB below the idle hiss, so energy carrier sense is inverted, and each
+peer carrier's quieting drags the CS floor down so that the hiss that
+follows reads busy for minutes. Above the OFDM band the carrier still
+shows clearly as quieting: 17 dB during a frame, ~37 dB during the lead.
+
+Idle hiss levels: A rms ~13400 (peaks 30886, near ADC full scale), B rms
+~7500. Receive attempts on hiss: A 496 failed of 505 since boot, B 413 of
+420.

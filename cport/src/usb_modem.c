@@ -23,7 +23,9 @@ static int txq_push(usb_modem_t *m, const uint8_t *f, int n)
 
 static void emit(usb_modem_t *m, uint8_t type, const void *p, int len)
 {
-    uint8_t f[UP_HDR_LEN + 256];
+    /* holds the config query's worst case (384, see there): at 256 the
+     * longest line was silently truncated by the clamp below */
+    uint8_t f[UP_HDR_LEN + 384];
     int n;
     if (len > (int)sizeof(f) - UP_HDR_LEN)
         len = (int)sizeof(f) - UP_HDR_LEN;
@@ -113,13 +115,13 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
              * newlib's syscall stubs behind it (the link broke on
              * _isatty; station_diag_format's snprintf never linked
              * because only consoles call it). */
-            /* sized by the WORST case, not the typical one: 191 bytes of
-             * labels + 15 ints of up to 11 chars ("-2147483648") = 356.
+            /* sized by the WORST case, not the typical one: 203 bytes of
+             * labels + 16 ints of up to 11 chars ("-2147483648") = 379.
              * It was 224 against a 245-byte worst case before the PTT
              * fields -- unreachable only because nobody had yet set
              * burst_window (unclamped) to an 11-char value. Add a field,
-             * grow this. */
-            char msg[364], *q = msg;
+             * grow this AND emit()'s frame buffer. */
+            char msg[384], *q = msg;
             q = um_str(q, "config: rung_ceiling ");
             q = um_num(q, m->st->my_max_rung);
             q = um_str(q, "  win_max ");
@@ -134,6 +136,8 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
             q = um_num(q, m->diag_on);
             q = um_str(q, "  freq_trim_hz ");
             q = um_num(q, (int)station_freq_trim_total(m->st));
+            q = um_str(q, "  max_tries ");
+            q = um_num(q, m->st->max_tries);
             if (m->chan) {
                 q = um_str(q, "  chan_snr ");
                 q = um_num(q, m->chan->snr_db);
@@ -159,6 +163,20 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
             if (m->mic_gain) {
                 q = um_str(q, "  mic_gain ");
                 q = um_num(q, *m->mic_gain);
+            }
+            if (m->rx_gate) {
+                q = um_str(q, "  rx_gate ");
+                q = um_num(q, *m->rx_gate);
+            }
+            if (m->bc_hold) {
+                q = um_str(q, "  bc_hold ");
+                q = um_num(q, *m->bc_hold);
+            }
+            if (m->chirp_lo && m->chirp_hi) {
+                q = um_str(q, "  chirp_lo ");
+                q = um_num(q, *m->chirp_lo);
+                q = um_str(q, "  chirp_hi ");
+                q = um_num(q, *m->chirp_hi);
             }
             emit(m, UP_EVT_LOG, msg, (int)(q - msg));
         } else if (len >= 5) {
@@ -214,9 +232,32 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
                 if (m->mic_gain)
                     *m->mic_gain = v > 0 ? 0 : v < -40 ? -40 : (int)v;
                 break;
+            case UP_CFG_MAX_TRIES:
+                /* 0 = unlimited; the clamp only keeps a typo from
+                 * meaning "forever" in all but name */
+                m->st->max_tries = v < 0 ? 0 : v > 100 ? 100 : (int)v;
+                break;
             case UP_CFG_CHIRP:
                 if (m->chirp_req)
                     *m->chirp_req = v <= 0 ? 0 : v > 30000 ? 30000 : (int)v;
+                break;
+            case UP_CFG_AUDIO_TAP:
+                if (m->audio_tap)
+                    *m->audio_tap = v <= 0 ? 0 : v > 48 ? 48 : (int)v;
+                break;
+            case UP_CFG_RX_GATE:
+                if (m->rx_gate) *m->rx_gate = v ? 1 : 0;
+                break;
+            case UP_CFG_BC_HOLD:
+                if (m->bc_hold) *m->bc_hold = v ? 1 : 0;
+                break;
+            case UP_CFG_CHIRP_LO:
+                if (m->chirp_lo)
+                    *m->chirp_lo = v < 50 ? 50 : v > 5800 ? 5800 : (int)v;
+                break;
+            case UP_CFG_CHIRP_HI:
+                if (m->chirp_hi)
+                    *m->chirp_hi = v < 50 ? 50 : v > 5800 ? 5800 : (int)v;
                 break;
             default: break;
             }
@@ -329,6 +370,8 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
         s.temp_q8 = m->temp_q8;
         s.rung_now = (int8_t)station_tx_rung(m->st, now);
         s.peer_codecs = (uint8_t)(m->st->peer.valid ? m->st->peer.codecs : 0);
+        s.dropped = (uint16_t)(m->st->stats.dropped > 0xFFFF
+                                   ? 0xFFFF : m->st->stats.dropped);
         n = up_encode_status(&s, out, (int)sizeof(out));
         if (n > 0)
             txq_push(m, out, n);
@@ -375,6 +418,23 @@ void usb_modem_diag(void *ctx, int ev, int a, int b, int c, int d,
     uint8_t out[UP_HDR_LEN + 21];
     int n;
 
+    /* a dropped message is the host's business whether or not it asked
+     * for the diagnostic stream: it is the only word it will ever get
+     * that the message did not arrive */
+    if (ev == ST_EV_GIVEUP) {
+        char msg[112], *q = msg;
+        q = um_str(q, "message dropped: ");
+        q = um_num(q, b);
+        q = um_str(q, b == 1 ? " byte " : " bytes ");
+        q = um_str(q, a == QOS_CONTROL ? "control"
+                      : a == QOS_INTERACTIVE ? "interactive" : "bulk");
+        q = um_str(q, ", ");
+        q = um_num(q, d);
+        q = um_str(q, " acknowledged, no answer after ");
+        q = um_num(q, c);
+        q = um_str(q, c == 1 ? " try" : " tries");
+        emit(m, UP_EVT_LOG, msg, (int)(q - msg));
+    }
     if (!m->diag_on || m->txq_len > UM_TXQ / 2) {
         m->diag_suppressed++;
         return;
