@@ -388,7 +388,7 @@ Cross-module invariants that are easy to break:
 - CO-CHANNEL INTERFERENCE (`experiments/interference.py`, 60
   frames/point, both receivers on byte-identical recordings with the
   interferer on >= 5.1 s before the frame; `--quick` is the 1-minute
-  regression; README has the table). Against a stranger's PREAMBLE
+  regression; docs/design-notes.md has the table). Against a stranger's PREAMBLE
   TRAIN or FRAMES there is no margin beyond being the stronger signal:
   the 10 % PER threshold is at ISR -3..-5 dB (C streaming) and at
   EXTREME -2.5 dB with the interferer 15 dB under the NOISE -- its tone
@@ -1660,4 +1660,5 @@ Cross-module invariants that are easy to break:
 
 Known intentional deviations from the article (normalized ZC detection metric,
 tone-contrast Newman metric, preamble gain, Wiener estimator model) are listed
-in README.md "Known deviations" — keep that list updated.
+in docs/design-notes.md "Known deviations" — keep that list updated (the
+root README carries a four-line summary of it).

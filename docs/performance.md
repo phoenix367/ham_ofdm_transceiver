@@ -98,4 +98,4 @@ S/N₀ ≈ +20.3 dB-Hz ≈ −13.7 dB in the ham 2.5 kHz convention (≈7 dB shy
 FT8). On 80 m at 10 W: 500–2000 km nightly, 3000–5000 km from quiet rural
 sites; on 40 m at 10 W: 300–1500 km all day, worldwide multi-hop on winter
 nights from quiet sites; 100 W adds one ionospheric hop to everything.
-Details in the README's link-budget section.
+Details in [design-notes.md](design-notes.md#link-budget-10-w-on-80-m-with-extreme-mode).

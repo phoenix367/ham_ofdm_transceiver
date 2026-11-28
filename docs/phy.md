@@ -412,9 +412,9 @@ flowchart TD
 
 ### Interference handling
 
-Measured in `experiments/interference.py` (README "Co-channel
-interference"); three mechanisms, each in the float model, the fixed
-model and the C port (the integer twins bit-exact with each other):
+Measured in `experiments/interference.py`
+([design-notes.md](design-notes.md#co-channel-interference-measured));
+three mechanisms, each in the float model, the fixed model and the C port (the integer twins bit-exact with each other):
 
 - **Stationary-carrier excision** (`FullOFDMModem.excise`, fixed
   `_find_tones`/`dsp.Notch`, C `rx_find_tones`/`notch_bank_t`, streaming
