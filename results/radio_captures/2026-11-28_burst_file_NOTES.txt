@@ -1,0 +1,24 @@
+2026-11-28 ~02:20-02:30, system band (bins 7..29), radio.conf, audio tap on
+both boards. Run to reproduce the operator's B->A `sendfile` failure of
+02:12/02:14 (the B console log): A failed the HEADERS of B's stream starts
+twice (beacon type -1 typ 5, bursts starts 0) and never stored the file.
+
+burst_*  two 668-byte bulk messages per direction (burst ARQ engaged)
+file_*   the console's exact file envelope for 2026-11-28_band7_r11_NOTES.txt
+         (709 bytes), sent twice per direction with
+         `host/audio_tap.py --payload FILE`
+
+                  submitted -> delivered (s, one host clock per run)
+burst A->B        1.0 -> 41.1   36.0 -> 53.2
+burst B->A        1.0 -> 11.5   36.0 -> 46.5
+file  A->B        1.0 -> 11.1   41.0 -> 51.1
+file  B->A        1.0 -> 13.7   41.0 -> 51.9
+
+8/8 delivered, no new timeouts on either board. The first A->B is the slow
+one: both ladders had decayed while idle (A rung 5, B rung 0), so B's reply
+to A's opening frame was a 27-s EXTREME frame; once it arrived A sent at
+rung 12 and the burst landed 10 s later. The other seven took 10-17 s.
+The failure did not
+reproduce: an intermittent B->A radio-path event, the third of the night
+(compare 2026-11-27_jtag_NOTES.txt: radio A muting for 80 ms and switching
+to another voice signal -- check A's TDR, VOICE and SAVE menus).

@@ -1272,7 +1272,8 @@ Cross-module invariants that are easy to break:
     6-11); post-flash warm-up 70 s with the handshake both ways (434 s,
     none); webvoice speech, 40 s each way at rung 12: 0.0 % lost, 68/68
     frames both ways (14-45 % lost before). `results/radio_captures/
-    2026-11-28_band7_r11_NOTES.txt`, `results/board_bench_band7_speech.*`.
+    2026-11-28_band7_r11_NOTES.txt`, `results/board_bench_band7_speech.*`
+    (repeated in `_speech2`: 0.0 % lost, 68/68 frames each way again).
 - `modes.py` defines SNR-adaptive presets (NORMAL 4×/ROBUST 16×/EXTREME 64×
   tiling → ≈ −7/−13.5/−19 dB sensitivity). Constraints: `detect_fft_len` must
   divide the tone-field lengths (`newman_tile·fft_bins`); each mode's

@@ -106,6 +106,10 @@ def main():
                     help="submit messages from this board while recording")
     ap.add_argument("--count", type=int, default=1)
     ap.add_argument("--len", type=int, default=54)
+    ap.add_argument("--payload", metavar="FILE",
+                    help="submit FILE's raw bytes as each message instead of "
+                         "a text pattern (e.g. a console's file envelope, to "
+                         "replay an exact transfer)")
     ap.add_argument("--gap", type=float, default=6.0,
                     help="seconds between submitted messages")
     ap.add_argument("--at", action="append", default=[],
@@ -212,10 +216,15 @@ def main():
                 tr.note(now - t_start, "config", f"{key}={val}")
             if args.send and sent < args.count and now >= next_send:
                 tr = next(t for t in tracks if t.name == args.send)
-                text = (f"{args.send} #{sent + 1} " +
-                        "the quick brown fox jumps over the lazy dog " * 80)
-                tr.m.submit(text[:args.len].encode(), qos=2)
-                tr.note(now - t_start, "submitted", args.len)
+                if args.payload:
+                    with open(args.payload, "rb") as fh:
+                        msg = fh.read()
+                else:
+                    text = (f"{args.send} #{sent + 1} " +
+                            "the quick brown fox jumps over the lazy dog " * 80)
+                    msg = text[:args.len].encode()
+                tr.m.submit(msg, qos=2)
+                tr.note(now - t_start, "submitted", len(msg))
                 sent += 1
                 next_send = now + args.gap
     finally:

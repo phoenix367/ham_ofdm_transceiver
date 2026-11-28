@@ -109,7 +109,7 @@ PA6, mic_gain 0 and no lead.
 | `band_response.py` | the END-TO-END path from a widened test chirp recorded by the far board: amplitude, group delay, harmonics, noise under the carrier, and every 23-subcarrier placement ranked |
 | `tap_spectrogram.py` | spectrograms of an audio-tap recording: full length per board, every received transmission zoomed, average spectrum in and out of transmissions |
 | `carrier_snr.py` | per-subcarrier SNR of each recorded frame, from the float demodulator's own estimate |
-| `../../host/audio_tap.py` | records what each board hears over USB (`--send` for traffic, `--at NAME:S:KEY=VAL` for a timed config such as a chirp) |
+| `../../host/audio_tap.py` | records what each board hears over USB (`--send` for traffic, `--payload FILE` to send exact bytes such as a console's file envelope, `--at NAME:S:KEY=VAL` for a timed config such as a chirp) |
 
 ## Measurements
 

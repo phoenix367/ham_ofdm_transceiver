@@ -42,7 +42,8 @@ both without hardware).
     kiss_bridge.py       a KISS TNC over the modem's ARQ
     audio_tap.py         record what each board hears (receive audio tap) to WAV;
                          --send for traffic, --at NAME:S:KEY=VAL for a timed
-                         config (e.g. A:1:chirp=8000 keys a test sweep)
+                         config (e.g. A:1:chirp=8000 keys a test sweep),
+                         --payload FILE to send exact bytes as each message
     ip_tun.py            IP over the link, no AX.25 in the path
     ax25_ip.sh           bring up / tear down / inspect the AX.25 IP path
     webvoice/            push-to-talk voice (its own README)
