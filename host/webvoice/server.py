@@ -26,7 +26,7 @@ Enrolment is OUT OF BAND here: the receiver's speaker prompt is derived
 from the first 2 s of the talker's own audio, held server-side. On a
 real link it would be a one-off ~4 kB transfer, cached per correspondent.
 """
-import http.server, io, json, os, socketserver, sys, threading, time, wave
+import http.server, io, json, os, signal, socketserver, sys, threading, time, wave
 import urllib.parse
 import numpy as np
 
@@ -1178,7 +1178,52 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
+def _raise_interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def shutdown(srv):
+    """Leave without letting the interpreter tear down under live workers.
+
+    Ctrl-C used to end serve_forever() and nothing else: the link's four
+    workers kept running inside libusb reads and CUDA calls while Python
+    finalised the modules under them. Measured after one short talk: the
+    process died with SIGSEGV (rc -11), and in a terminal it HUNG -- one
+    thread left blocked on a pipe, every further Ctrl-C ignored, the
+    boards held until a kill -9. So: stop and join the workers and close
+    both boards (which sends CMD_DISCONNECT, so they reset to IDLE now
+    instead of 10 s later), then os._exit() -- past that point the
+    finalisers have nothing to do that the OS will not do itself. A
+    second Ctrl-C or a TERM during the cleanup leaves at once, and a
+    watchdog bounds it in case a worker is stuck where join() cannot
+    reach it (board_bench gives a server it spawned 10 s)."""
+    signal.signal(signal.SIGINT, lambda *_: os._exit(130))
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
+    dog = threading.Timer(8.0, lambda: os._exit(1))
+    dog.daemon = True
+    dog.start()
+    print("shutting down: stopping the link and releasing the boards",
+          flush=True)
+    try:
+        LINK.close()
+    except Exception as e:      # noqa: BLE001 -- leaving regardless
+        print("close failed: %r" % (e,), flush=True)
+    srv.server_close()
+    print("bye", flush=True)
+    sys.stderr.flush()
+    os._exit(0)
+
+
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
     print("http://localhost:%d   (recordings land in %s)" % (port, OUTDIR), flush=True)
-    Server(("127.0.0.1", port), Handler).serve_forever()
+    srv = Server(("127.0.0.1", port), Handler)
+    # TERM takes the same path as Ctrl-C: board_bench stops a server it
+    # spawned with terminate(), and the boards should get their goodbye.
+    signal.signal(signal.SIGTERM, _raise_interrupt)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        shutdown(srv)

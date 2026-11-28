@@ -112,6 +112,14 @@ one-second GAP the decoder resumes past -- which is what makes
 non-acknowledged voice viable. Each recording keeps its sent and received
 byte streams (`tx_*.bin` / `rx_*.bin`) so a loss can be located exactly.
 
+**Exit closes the link before the interpreter does.** Ctrl-C used to end
+the HTTP loop and nothing else, so Python finalised libusb and CUDA under
+four live workers: after a talk the server segfaulted or hung (every
+further Ctrl-C ignored, a board held until `kill -9`). `shutdown()` joins
+the workers, closes both boards (they get `CMD_DISCONNECT` and drop to
+IDLE at once) and leaves with `os._exit`; TERM takes the same path, a
+second Ctrl-C leaves immediately, and an 8-s watchdog bounds the rest.
+
 ## What is NOT the cause of group loss
 
 An earlier version of this file credited the warm-up `settle()` with
