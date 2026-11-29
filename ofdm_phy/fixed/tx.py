@@ -116,7 +116,8 @@ class FixedTransmitter:
         return scramble(il).reshape(n_syms, capacity)
 
     def build_frame(self, packet, mod: ModType = ModType.BPSK,
-                    spd: CCSpeed = CCSpeed.R13, fec: str = "cc") -> np.ndarray:
+                    spd: CCSpeed = CCSpeed.R13, fec: str = "cc",
+                    addr: int = 0) -> np.ndarray:
         """Returns int16 audio samples.
 
         fec="ldpc" codes the DATA block with the rate-1/3 IRA LDPC
@@ -132,7 +133,7 @@ class FixedTransmitter:
         data_codec = LDPCCodec if fec == "ldpc" else CODECS[spd]
 
         chunks = [self.preamble_rom]
-        for row in self._encode_block(header.encode(net_key=self.net_key), HEADER_CODEC, HEADER_MAPPER):
+        for row in self._encode_block(header.encode(net_key=self.net_key, addr=addr), HEADER_CODEC, HEADER_MAPPER):
             chunks.append(self._modulate_symbol(row, HEADER_MAPPER))
         for row in self._encode_block(pkt_bits, data_codec, MAPPERS[mod],
                                       spread=fec == "cc2"):
@@ -155,7 +156,7 @@ class FixedTransmitter:
 
     def build_stream(self, packets, mod: ModType = ModType.BPSK,
                      spd: CCSpeed = CCSpeed.R13, resync_every: int = 4,
-                     fec: str = "cc", typ=None) -> np.ndarray:
+                     fec: str = "cc", typ=None, addr: int = 0) -> np.ndarray:
         """Streamed burst: one preamble and one header for N equal blocks.
 
         Fixed-point twin of Transceiver.build_stream (see docs/phy.md). The
@@ -182,7 +183,7 @@ class FixedTransmitter:
         data_codec = LDPCCodec if fec == "ldpc" else CODECS[spd]
 
         chunks = [self.preamble_rom]
-        for row in self._encode_block(header.encode(net_key=self.net_key), HEADER_CODEC, HEADER_MAPPER):
+        for row in self._encode_block(header.encode(net_key=self.net_key, addr=addr), HEADER_CODEC, HEADER_MAPPER):
             chunks.append(self._modulate_symbol(row, HEADER_MAPPER))
         for k, block_bits in enumerate(bits):
             if resync_every and k and k % resync_every == 0:

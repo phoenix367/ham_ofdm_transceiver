@@ -44,25 +44,32 @@ device-side C running as a process.
         trim-budget and anchor guard scenarios (PASS/FAIL) \\
     \texttt{simplex\_session.py}& --- & whole-system two-station test,
         bit-exact delivery assert (PASS/FAIL) \\
+    \texttt{station\_addressing.py}& 19 & station addressing: switching,
+        busy drops, stale partials, the peer table, the header seed on
+        both PHYs, three stations over the float PHY
+        (\S\ref{sec:addressing}) \\
     \midrule
     \multicolumn{3}{@{}l}{\textit{C implementation (\texttt{make -C cport test})}} \\
     \texttt{test\_primitives}   & 13 & FFT, Hilbert, NCO, CORDIC, notch
         tracking against the fixed-point ROMs \\
     \texttt{test\_bits}         & 20 & CRC, FEC, puncturing, both
         interleavers, scrambler, LDPC \\
-    \texttt{test\_tx}           & 16 & frames and bursts against golden
-        hashes, all modes and modulations \\
+    \texttt{test\_tx}           & 18 & frames and bursts against golden
+        hashes, all modes and modulations, the addressed header seed
+        over all 256 ids \\
     \texttt{test\_rx}           & 27 & detection and demodulation
         against genie vectors, two-lag unwrap, SNR map, carrier
         excision \\
     \texttt{test\_stream}       & 30 & streaming receiver: chunked
         feeding, burst continuation, block-aligned leads, coloured
         noise, dead carriers, the receive gate \\
-    \texttt{test\_link}         & 118 & controller, station, ARQ, bursts,
+    \texttt{test\_link}         & 147 & controller, station, ARQ, bursts,
         capability handshake, operator ceilings, retransmission limit,
-        ack rung cap, the host-gone reset, sentinel codes \\
+        ack rung cap, the host-gone reset, sentinel codes, station
+        addressing (three stations, every quiet term, the host
+        protocol) \\
     \texttt{test\_broadcast}    &  4 & group build and walk \\
-    \texttt{test\_usb}          & 21 & framing, parser resync, structure
+    \texttt{test\_usb}          & 23 & framing, parser resync, structure
         round trips and grow-only decoding \\
     \texttt{test\_chan}         & 20 & channel debug mode: AWGN and
         Rayleigh on the transmit output \\
@@ -76,8 +83,8 @@ device-side C running as a process.
         runs the suites under ASan/UBSan at the shipping geometries \\
     \midrule
     \multicolumn{3}{@{}l}{\textit{Hosts}} \\
-    \texttt{host/test\_ofdm\_modem.py} & 11 & driver against the
-        device-side C on stdio \\
+    \texttt{host/test\_ofdm\_modem.py} & 15 & driver against the
+        device-side C on stdio, addressing commands \\
     \texttt{host/test\_modem.py}       & 11 & driver in isolation: serial
         retry, langid cache, payload cap \\
     \texttt{host/test\_kiss.py}        & 41 & KISS codec, air-time
@@ -373,6 +380,12 @@ recorded run of Part~\ref{part:impl} on the two-board stand:
           broadcast, decoded as it arrives: 24 of 24 transmissions with
           zero loss after the receiver fix, first audio 3.6\,s after
           the talker starts (\S\ref{sec:voice_onair}).
+    \item \textbf{Several stations} --- with ids, a 3000-byte message
+          byte-identical over two FM radios with its sender named, a
+          frame for an absent station decoded nowhere, and a peer's
+          rung kept across a call to another station; three stations
+          on one simulated channel with the full C stack
+          (\S\ref{sec:addressing}).
     \item \textbf{Off the air} --- three frames in two modes and two
           modulations recovered over a 7\,MHz RF path through an SDR,
           mode identified from the preamble root alone

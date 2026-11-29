@@ -150,9 +150,10 @@ class FixedReceiver:
                           15, 15, 15, 15], dtype=np.int64)
 
     def __init__(self, mode: LinkMode = LinkMode.NORMAL, calibrate: bool = False,
-                 excise: bool = True, net_key: int = 0):
+                 excise: bool = True, net_key: int = 0, addr: int = 0):
         self.excise = excise
         self.net_key = net_key   # header CRC seed (packets.Header)
+        self.addr = addr         # station id answered to (0 = unaddressed)
         self.last_notch_words = []
         # calibrate=True: header-based integer temperature fit brings LLRs to
         # a stable calibrated scale (one divider), then the reliability ROM
@@ -875,7 +876,8 @@ class FixedReceiver:
                                              n_hdr, HEADER_MAPPER)
             hdr_bits = self._decode_block(self._quantize6(h64), HEADER_CODEC,
                                           Header.PACKET_SIZE)
-            header = Header.decode(hdr_bits, check_crc=True, net_key=self.net_key)
+            header = Header.decode(hdr_bits, check_crc=True, net_key=self.net_key,
+                                   addr=self.addr)
         except DemodError:
             raise
         except Exception as exc:
@@ -977,7 +979,8 @@ class FixedReceiver:
                                              n_hdr, HEADER_MAPPER)
             hdr_bits = self._decode_block(self._quantize6(h64), HEADER_CODEC,
                                           Header.PACKET_SIZE)
-            header = Header.decode(hdr_bits, check_crc=True, net_key=self.net_key)
+            header = Header.decode(hdr_bits, check_crc=True, net_key=self.net_key,
+                                   addr=self.addr)
         except DemodError:
             raise
         except Exception as exc:

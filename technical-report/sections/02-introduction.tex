@@ -40,8 +40,9 @@ bit-exactly, in portable C:
           reduction);
     \item \textbf{link layer} --- a rate ladder and receiver-driven
           adaptation controller (\texttt{link.py}) and a full station
-          with QoS queues, ARQ/HARQ, simplex channel access, and AFC
-          netting (\texttt{station.py});
+          with QoS queues, ARQ/HARQ, simplex channel access, AFC
+          netting, and station addressing for several stations on one
+          channel (\texttt{station.py});
     \item \textbf{RF/channel} --- the article's audio-domain channel
           simulator (\texttt{channel.py}) and an SSB RF chain with
           per-station reference oscillators (\texttt{rf.py});
@@ -51,8 +52,8 @@ bit-exactly, in portable C:
     \item \textbf{C implementation} --- the whole stack in C99
           (\texttt{cport/}), verified against golden vectors the
           fixed-point twin generates, extended with selective-repeat
-          bursts, streamed windows, a capability handshake and an
-          adaptive broadcast, and running as flash-resident firmware on
+          bursts, streamed windows, a capability handshake, station
+          addressing and an adaptive broadcast, and running as flash-resident firmware on
           two STM32H743 boards that enumerate as USB modems;
     \item \textbf{hosts} --- a USB driver and protocol
           (\texttt{host/}), two consoles, a KISS TNC, an IP tunnel, an

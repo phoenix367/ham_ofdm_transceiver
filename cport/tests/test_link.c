@@ -10,6 +10,8 @@
 #include "../src/tx.h"
 #include "../src/rx_demod.h"
 #include "../src/rom_link.h"
+#include "../src/usb_modem.h"
+#include "../src/usb_proto.h"
 #include "test_vectors.h"
 
 static int g_pass, g_fail;
@@ -21,6 +23,28 @@ static void check(const char *name, int ok)
         g_pass++;
     else
         g_fail++;
+}
+
+/* Every frame any station in this suite builds, hashed (FNV-1a over the
+ * packet bits, type, rung and the header's transmit address). Printed at
+ * the end: a refactor that must not change behaviour keeps it identical.
+ * Not asserted, because a deliberate protocol change moves it. */
+static uint32_t g_fhash = 2166136261u;
+static long g_fcount;
+
+static void fh_byte(uint32_t v)
+{
+    g_fhash = (g_fhash ^ (v & 0xFFu)) * 16777619u;
+}
+
+static void fh(const uint8_t *bits, int n, int typ, int rung)
+{
+    int i;
+    fh_byte((uint32_t)n); fh_byte((uint32_t)n >> 8);
+    fh_byte((uint32_t)typ); fh_byte((uint32_t)rung);
+    for (i = 0; i < n; i++)
+        fh_byte(bits[i]);
+    g_fcount++;
 }
 
 /* ---------------- LC word ---------------- */
@@ -101,6 +125,7 @@ static void test_ctl(void)
 static int stub_build(void *ctx, const uint8_t *bits, int n, int typ,
                       int rung, int16_t *out, int out_cap)
 {
+    fh(bits, n, typ, rung);
     (void)ctx; (void)bits; (void)n; (void)typ; (void)rung; (void)out;
     (void)out_cap;
     return 1000; /* pretend a 1000-sample frame went out */
@@ -273,6 +298,7 @@ static uint8_t g_rx_bits[2600];
 static int phy_build(void *ctx, const uint8_t *bits, int n, int typ,
                      int rung, int16_t *out, int out_cap)
 {
+    fh(bits, n, typ, rung);
     (void)ctx;
     if (tx_frame_len(ladder_mode(rung), n, ladder_mod(rung),
                      ladder_spd(rung)) > out_cap)
@@ -316,6 +342,7 @@ static int phy_build_burst(void *ctx, const uint8_t *blocks, int pkt_n,
                            int n_blocks, int typ, int rung, int resync_every,
                            int16_t *out, int out_cap)
 {
+    fh(blocks, pkt_n * n_blocks, typ, rung);
     (void)ctx;
     if (tx_burst_len(ladder_mode(rung), pkt_n, ladder_mod(rung),
                      ladder_spd(rung), n_blocks, resync_every) > out_cap)
@@ -504,6 +531,8 @@ static void test_session(void)
 
 /* run the two stations against each other until B has a new delivery or
  * the clock runs out; returns the frames put on air */
+static station_t *g_eaves;  /* a third station that hears every frame */
+
 static int pump(station_t *A, station_t *B, double *tp, double limit,
                 int deliv0)
 {
@@ -521,7 +550,14 @@ static int pump(station_t *A, station_t *B, double *tp, double limit,
                 g_rxbuf[700 + k] = (int16_t)(g_air[k] + nz());
             for (k = 0; k < 700; k++)
                 g_rxbuf[700 + air_n + k] = nz();
+            /* the receive address is a process-wide global (packets.c):
+             * set it to the receiving station's id before each decode */
+            packets_set_rx_addr(peer->my_id);
             station_rx_frame(peer, g_rxbuf, air_n + 1400, tx_end);
+            if (g_eaves) {
+                packets_set_rx_addr(g_eaves->my_id);
+                station_rx_frame(g_eaves, g_rxbuf, air_n + 1400, tx_end);
+            }
             owner = 0;
         }
         if (!owner) {
@@ -1181,6 +1217,7 @@ static int stub_build_burst(void *ctx, const uint8_t *b, int pn, int nb,
                             int typ, int rung, int rs, int16_t *out,
                             int cap)
 {
+    fh(b, pn * nb, typ, rung);
     (void)ctx; (void)b; (void)pn; (void)nb; (void)typ; (void)rung;
     (void)rs; (void)out; (void)cap;
     return 5000;
@@ -1249,14 +1286,18 @@ static void test_peer_stream_memory(void)
  * is a line of code, not a noise level. A frame lasts g_lb_len samples. */
 static uint8_t g_lb_bits[2600];
 static int g_lb_n, g_lb_len = 1200;
+static int g_lb_dst, g_lb_rung;      /* header address / rung of the last */
 static int g_ev_giveup, g_ev_discard;
 
 static int lb_build(void *ctx, const uint8_t *bits, int n, int typ,
                     int rung, int16_t *out, int out_cap)
 {
+    fh(bits, n, typ, rung);
     (void)ctx; (void)typ; (void)rung; (void)out; (void)out_cap;
     memcpy(g_lb_bits, bits, (size_t)n);
     g_lb_n = n;
+    g_lb_dst = packets_tx_addr();
+    g_lb_rung = rung;
     return g_lb_len;
 }
 
@@ -1749,6 +1790,8 @@ static int phy_build_fec(void *ctx, const uint8_t *bits, int n, int typ,
                          int rung, int16_t *out, int out_cap)
 {
     int fec = station_tx_fec((const station_t *)ctx);
+    fh(bits, n, typ, rung);
+    fh_byte((uint32_t)fec);
     if (ctx == g_fec_who)
         g_fec_hist[fec]++;
     if (fec == ST_FEC_CC2 && lc_flags_of(bits) == FLAG_CAPS)
@@ -1765,6 +1808,8 @@ static int phy_build_burst_fec(void *ctx, const uint8_t *blocks, int pkt_n,
                                int resync_every, int16_t *out, int out_cap)
 {
     int fec = station_tx_fec((const station_t *)ctx);
+    fh(blocks, pkt_n * n_blocks, typ, rung);
+    fh_byte((uint32_t)fec);
     if (ctx == g_fec_who)
         g_fec_hist[fec]++;
     if (tx_burst_len(ladder_mode(rung), pkt_n, ladder_mod(rung),
@@ -1857,6 +1902,7 @@ static void ak_note(const void *ctx, int flags, int rung)
 static int ak_build(void *ctx, const uint8_t *bits, int n, int typ,
                     int rung, int16_t *out, int out_cap)
 {
+    fh(bits, n, typ, rung);
     ak_note(ctx, lc_flags_of(bits), rung);
     return phy_build(ctx, bits, n, typ, rung, out, out_cap);
 }
@@ -1865,6 +1911,7 @@ static int ak_build_burst(void *ctx, const uint8_t *blocks, int pkt_n,
                           int n_blocks, int typ, int rung, int resync_every,
                           int16_t *out, int out_cap)
 {
+    fh(blocks, pkt_n * n_blocks, typ, rung);
     ak_note(ctx, 0, rung);            /* a streamed window: always data */
     return phy_build_burst(ctx, blocks, pkt_n, n_blocks, typ, rung,
                            resync_every, out, out_cap);
@@ -1998,6 +2045,773 @@ static void test_ack_rung_cap(void)
            ak_count(1, AK_BITMAP), ak_count(0, AK_CAPS), ak_count(1, AK_CAPS));
 }
 
+/* ---------------- station addressing ----------------
+ * A PHY-less harness for three stations on one channel: a frame goes to
+ * the station its header names (packets.c fails it at every other
+ * receiver, which test_tx pins), so delivery here is by the tx address
+ * the station set for the build. */
+#define AD_MAX 3
+typedef struct { int rx, src, len; uint32_t h; } ad_rec_t;
+static ad_rec_t g_ad_rec[64];
+static int g_ad_n, g_ad_mute[AD_MAX], g_ad_nodata[AD_MAX];
+static int g_ad_to_other[AD_MAX];          /* frames to a non-watched dst */
+static int g_ad_watch = -1;                /* count frames not to this id */
+static uint8_t g_ad_saved[2600];
+static int g_ad_saved_n;
+static station_t g_SA, g_SB, g_SC;
+
+static uint32_t ad_hash(const uint8_t *p, int n)
+{
+    uint32_t h = 2166136261u;
+    int i;
+    for (i = 0; i < n; i++)
+        h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+static int ad_idx(const station_t *S, int id)
+{
+    int i;
+    for (i = 0; i < ST_PEERS; i++)
+        if (S->peers[i].id == id)
+            return i;
+    return 0;
+}
+
+static void ad_init(station_t *S, uint64_t seed, int id, double t)
+{
+    lb_init(S, seed, 0, t);
+    station_set_id(S, id);
+}
+
+/* make `id` S's active peer and give that link a climbed ladder */
+static void ad_link(station_t *S, int id, int rung, double t)
+{
+    station_select(S, id, t);
+    S->ctl.peer_req = rung;
+    S->ctl.peer_report_db = 20.0;
+    S->ctl.peer_req_time = t;
+}
+
+static void ad_collect(station_t *S)
+{
+    int i;
+    for (i = 0; i < S->delivered_n; i++)
+        if (g_ad_n < 64) {
+            ad_rec_t *r = &g_ad_rec[g_ad_n++];
+            r->rx = S->my_id;
+            r->src = station_delivered_src(S, i);
+            r->len = S->delivered_len[i];
+            r->h = ad_hash(station_delivered(S, i), r->len);
+        }
+    station_delivered_reset(S);
+}
+
+static int ad_count(int rx, int src, int len, uint32_t h)
+{
+    int i, c = 0;
+    for (i = 0; i < g_ad_n; i++)
+        if (g_ad_rec[i].rx == rx && g_ad_rec[i].src == src
+            && g_ad_rec[i].len == len && g_ad_rec[i].h == h)
+            c++;
+    return c;
+}
+
+static int ad_count_from(int rx, int src)
+{
+    int i, c = 0;
+    for (i = 0; i < g_ad_n; i++)
+        if (g_ad_rec[i].rx == rx && g_ad_rec[i].src == src)
+            c++;
+    return c;
+}
+
+static void ad_deliver(station_t **all, int n, int from, double t)
+{
+    int j;
+    for (j = 0; j < n; j++)
+        if (j != from && !g_ad_mute[j] && all[j]->my_id == g_lb_dst) {
+            station_on_decoded(all[j], g_lb_bits, g_lb_n, 10.0, 0.0, 0, t);
+            ad_collect(all[j]);
+        }
+}
+
+/* every station polls once; a frame reaches the station its header names */
+static int ad_round(station_t **all, int n, double *t)
+{
+    static int16_t out[16];
+    int i, any = 0;
+    for (i = 0; i < n; i++) {
+        int k;
+        if (g_ad_mute[i])
+            continue;
+        k = station_poll_tx(all[i], *t, 0, out, 16);
+        if (k <= 0)
+            continue;
+        any = 1;
+        *t += (double)k / 12000.0;
+        station_on_tx_end(all[i], *t);
+        if (lb_flags() == FLAG_NO_DATA)
+            g_ad_nodata[i]++;
+        if (g_ad_watch >= 0 && g_lb_dst != g_ad_watch)
+            g_ad_to_other[i]++;
+        if (lb_flags() == FLAG_BURST_DATA) {
+            memcpy(g_ad_saved, g_lb_bits, (size_t)g_lb_n);
+            g_ad_saved_n = g_lb_n;
+        }
+        ad_deliver(all, n, i, *t);
+    }
+    if (!any)
+        *t += 0.25;
+    return any;
+}
+
+static int ad_busy(station_t **all, int n)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (!g_ad_mute[i]
+            && (station_wants_tx(all[i]) || all[i]->await_until >= 0.0))
+            return 1;
+    return 0;
+}
+
+static void ad_run(station_t **all, int n, double *t, int limit)
+{
+    int k, quiet = 0;
+    for (k = 0; k < limit && quiet < 40; k++) {
+        ad_round(all, n, t);
+        quiet = ad_busy(all, n) ? 0 : quiet + 1;
+    }
+}
+
+static void ad_reset(void)
+{
+    g_ad_n = 0;
+    g_ad_saved_n = 0;
+    g_ad_watch = -1;
+    memset(g_ad_mute, 0, sizeof(g_ad_mute));
+    memset(g_ad_nodata, 0, sizeof(g_ad_nodata));
+    memset(g_ad_to_other, 0, sizeof(g_ad_to_other));
+    g_lb_len = 1200;
+}
+
+static void test_addr_pair(void)
+{
+    station_t *all[2];
+    static uint8_t big[250];
+    double t = 100.0;
+    int k;
+    all[0] = &g_SA;
+    all[1] = &g_SB;
+    ad_reset();
+    for (k = 0; k < 250; k++)
+        big[k] = (uint8_t)(k * 7 + 3);
+    ad_init(&g_SA, 201, 1, t);
+    ad_init(&g_SB, 202, 2, t);
+    g_SA.burst_window = 8;
+    check("addressing: a message with no destination is refused",
+          station_submit(&g_SA, (const uint8_t *)"x", 1, QOS_INTERACTIVE)
+              == -1
+          && station_submit_to(&g_SA, 1, (const uint8_t *)"x", 1,
+                               QOS_INTERACTIVE) == -1);
+    station_set_dst(&g_SA, 2);
+    station_set_dst(&g_SB, 1);
+    ad_link(&g_SA, 2, 11, t);
+    ad_link(&g_SB, 1, 11, t);
+    station_submit(&g_SA, (const uint8_t *)"hello B", 7, QOS_INTERACTIVE);
+    check("addressing: (test) the bulk message fits ST_MSG_MAX",
+          station_submit(&g_SA, big, 250, QOS_BULK) == 0);
+    station_submit(&g_SB, (const uint8_t *)"hello A", 7, QOS_INTERACTIVE);
+    ad_run(all, 2, &t, 4000);
+    check("addressing: ids 1/2 deliver chat and a burst both ways, source "
+          "named",
+          ad_count(2, 1, 7, ad_hash((const uint8_t *)"hello B", 7)) == 1
+          && ad_count(2, 1, 250, ad_hash(big, 250)) == 1
+          && ad_count(1, 2, 7, ad_hash((const uint8_t *)"hello A", 7)) == 1
+          && g_ad_n == 3 && g_SA.stats.last_burst_win > 0);
+    check("addressing: nothing refused, dropped or busy between two",
+          g_SA.stats.rx_refused + g_SB.stats.rx_refused == 0
+          && g_SA.stats.rx_busy_drops + g_SB.stats.rx_busy_drops == 0
+          && g_SA.stats.dropped + g_SB.stats.dropped == 0
+          && g_SA.pool_used + g_SB.pool_used == 0);
+}
+
+/* C calls B while A's bulk is mid-transfer to B: dropped, then served;
+ * no duplicate, nothing lost; B's link memory for A survives the switch
+ * and a re-sent block of A's finished transfer is not delivered twice */
+static void test_addr_third(void)
+{
+    station_t *all[3];
+    static uint8_t big[250];
+    double t = 100.0;
+    int k, from_a;
+    all[0] = &g_SA;
+    all[1] = &g_SB;
+    all[2] = &g_SC;
+    ad_reset();
+    for (k = 0; k < 250; k++)
+        big[k] = (uint8_t)(k * 13 + 1);
+    ad_init(&g_SA, 211, 1, t);
+    ad_init(&g_SB, 212, 2, t);
+    ad_init(&g_SC, 213, 3, t);
+    g_SA.burst_window = 8;
+    ad_link(&g_SA, 2, 11, t);
+    ad_link(&g_SB, 1, 11, t);
+    ad_link(&g_SC, 2, 11, t);
+    station_submit_to(&g_SA, 2, big, 250, QOS_BULK);
+    station_submit_to(&g_SC, 2, (const uint8_t *)"C here", 6,
+                      QOS_INTERACTIVE);
+    ad_run(all, 3, &t, 6000);
+    check("addressing: a third station is dropped mid-transfer, then served",
+          g_SB.stats.rx_busy_drops > 0
+          && ad_count(2, 1, 250, ad_hash(big, 250)) == 1
+          && ad_count(2, 3, 6, ad_hash((const uint8_t *)"C here", 6)) == 1
+          && g_ad_n == 2 && g_SC.stats.dropped == 0
+          && g_SA.stats.dropped == 0);
+
+    /* A's last streamed/per-frame block again, after B talked to C */
+    from_a = ad_count_from(2, 1);
+    if (g_ad_saved_n > 0) {
+        g_lb_dst = 2;
+        memcpy(g_lb_bits, g_ad_saved, (size_t)g_ad_saved_n);
+        g_lb_n = g_ad_saved_n;
+        ad_deliver(all, 3, 0, t);
+    }
+    check("addressing: a finished transfer's block re-sent after a switch "
+          "is not delivered twice",
+          g_ad_saved_n > 0 && ad_count_from(2, 1) == from_a
+          && g_SB.peer_id == 1);
+}
+
+/* going back to a peer resumes its ladder instead of re-bootstrapping */
+static void test_addr_memory(void)
+{
+    station_t *all[3];
+    double t = 100.0;
+    int r_b, back_rung = -1, k;
+    all[0] = &g_SA;
+    all[1] = &g_SB;
+    all[2] = &g_SC;
+    ad_reset();
+    ad_init(&g_SA, 221, 1, t);
+    ad_init(&g_SB, 222, 2, t);
+    ad_init(&g_SC, 223, 3, t);
+    ad_link(&g_SA, 2, 11, t);
+    station_submit_to(&g_SA, 2, (const uint8_t *)"one", 3, QOS_INTERACTIVE);
+    ad_run(all, 3, &t, 2000);
+    r_b = station_tx_rung(&g_SA, t);
+    station_submit_to(&g_SA, 3, (const uint8_t *)"two", 3, QOS_INTERACTIVE);
+    ad_run(all, 3, &t, 2000);
+    station_submit_to(&g_SA, 2, (const uint8_t *)"three", 5,
+                      QOS_INTERACTIVE);
+    for (k = 0; k < 400 && back_rung < 0; k++) {
+        static int16_t out[16];
+        int n = station_poll_tx(&g_SA, t, 0, out, 16);
+        if (n > 0 && g_lb_dst == 2 && lb_flags() != FLAG_NO_DATA)
+            back_rung = g_lb_rung;
+        if (n > 0) {
+            t += (double)n / 12000.0;
+            station_on_tx_end(&g_SA, t);
+            ad_deliver(all, 3, 0, t);
+        } else {
+            ad_round(all + 1, 2, &t);
+        }
+    }
+    check("addressing: the ladder for a peer survives talking to another",
+          r_b >= 10 && back_rung >= r_b - 1
+          && ad_count(3, 1, 3, ad_hash((const uint8_t *)"two", 3)) == 1);
+}
+
+/* B has half of A's stop-and-wait message when A goes silent; C's call
+ * expires it; A's continuation is refused until A gives up and jumps;
+ * A's next message then arrives whole and nothing headless ever does */
+static void test_addr_stale_partial(void)
+{
+    station_t *all[3];
+    static uint8_t msg[100];
+    double t = 100.0;
+    int k;
+    all[0] = &g_SA;
+    all[1] = &g_SB;
+    all[2] = &g_SC;
+    ad_reset();
+    for (k = 0; k < 100; k++)
+        msg[k] = (uint8_t)(200 - k);
+    ad_init(&g_SA, 231, 1, t);
+    ad_init(&g_SB, 232, 2, t);
+    ad_init(&g_SC, 233, 3, t);
+    station_submit_to(&g_SA, 2, msg, 100, QOS_BULK);
+    for (k = 0; k < 2000 && g_SB.assembly_len[0] < 40; k++)
+        ad_round(all, 3, &t);
+    g_ad_mute[0] = 1;                       /* A goes silent */
+    t += 400.0;
+    station_submit_to(&g_SC, 2, (const uint8_t *)"C calls", 7,
+                      QOS_INTERACTIVE);
+    ad_run(all, 3, &t, 3000);
+    check("addressing: a silent peer's partial is expired for a caller",
+          ad_count(2, 3, 7, ad_hash((const uint8_t *)"C calls", 7)) == 1
+          && g_SB.stats.rx_discards >= 1
+          && g_SB.peers[ad_idx(&g_SB, 1)].rx_poison);
+    g_ad_mute[0] = 0;                       /* A is back, mid-message */
+    ad_run(all, 3, &t, 20000);
+    station_submit_to(&g_SA, 2, (const uint8_t *)"after", 5,
+                      QOS_INTERACTIVE);
+    ad_run(all, 3, &t, 5000);
+    check("addressing: its continuation is refused until it gives up, "
+          "then the next message is whole",
+          g_SA.stats.dropped == 1
+          && ad_count_from(2, 1) == 1
+          && ad_count(2, 1, 5, ad_hash((const uint8_t *)"after", 5)) == 1);
+}
+
+/* each QUIET term alone keeps the station from switching */
+static void test_addr_quiet(void)
+{
+    station_t *all[2];
+    static station_t base;
+    double t = 100.0;
+    int k, ok = 1;
+    all[0] = &g_SA;
+    all[1] = &g_SB;
+    ad_reset();
+    ad_init(&g_SA, 241, 1, t);
+    ad_init(&g_SB, 242, 2, t);
+    station_submit_to(&g_SB, 1, (const uint8_t *)"hi", 2, QOS_INTERACTIVE);
+    ad_run(all, 2, &t, 2000);
+    base = g_SA;                            /* A: active peer 2, quiet */
+    for (k = 0; k < 14; k++) {
+        g_SA = base;
+        switch (k) {
+        case 0: g_SA.pending.active = 1; break;
+        case 1: g_SA.cur_prio.active = 1; break;
+        case 2: g_SA.cur_bulk.active = 1; break;
+        case 3: g_SA.btx.active = 1; break;
+        case 4: g_SA.brx.active = 1; g_SA.brx.done = 0; break;
+        case 5: g_SA.brx.ack_due = 1; break;
+        case 6: g_SA.reply_due = 1; break;
+        case 7: g_SA.caps_reply_due = 1; break;
+        case 8: g_SA.caps_inflight = 1; break;
+        case 9: g_SA.caps_kick = 1; break;
+        case 10: g_SA.await_until = t + 5.0; break;
+        case 11: g_SA.assembly_len[0] = 5; break;
+        case 12: g_SA.assembly_len[1] = 5; break;
+        default: break;                     /* 13: nothing set */
+        }
+        if ((station_select(&g_SA, 3, t + 1.0) == 1) != (k == 13))
+            ok = 0;
+        if (k < 13 && g_SA.peer_id != 2)
+            ok = 0;
+    }
+    g_SA = base;
+    check("addressing: every quiet term alone blocks a switch", ok);
+}
+
+/* a message queued for C neither blocks A's burst to B nor makes A emit
+ * no-data frames; it goes once B's transfer is done */
+static void test_addr_queue(void)
+{
+    station_t *all[3];
+    static uint8_t big[240];
+    double t = 100.0;
+    int k;
+    all[0] = &g_SA;
+    all[1] = &g_SB;
+    all[2] = &g_SC;
+    ad_reset();
+    for (k = 0; k < 240; k++)
+        big[k] = (uint8_t)k;
+    ad_init(&g_SA, 251, 1, t);
+    ad_init(&g_SB, 252, 2, t);
+    ad_init(&g_SC, 253, 3, t);
+    g_SA.burst_window = 8;
+    ad_link(&g_SA, 2, 11, t);
+    station_submit_to(&g_SA, 2, big, 240, QOS_BULK);
+    station_submit_to(&g_SA, 3, (const uint8_t *)"later", 5,
+                      QOS_INTERACTIVE);
+    g_ad_watch = 2;
+    for (k = 0; k < 4000 && !ad_count_from(2, 1); k++)
+        ad_round(all, 3, &t);
+    check("addressing: a message for C does not stall the burst to B",
+          ad_count(2, 1, 240, ad_hash(big, 240)) == 1
+          && g_ad_to_other[0] == 0 && g_SA.stats.last_burst_win > 0);
+    g_ad_watch = -1;
+    ad_run(all, 3, &t, 4000);
+    check("addressing: ... then goes, and A never sent a no-data frame",
+          ad_count(3, 1, 5, ad_hash((const uint8_t *)"later", 5)) == 1
+          && g_ad_nodata[0] == 0);
+}
+
+static void test_addr_drop_and_table(void)
+{
+    station_t *all[2];
+    double t = 100.0;
+    int k, ok = 1;
+    all[0] = &g_SB;
+    all[1] = &g_SC;
+    ad_reset();
+    ad_init(&g_SA, 261, 1, t);
+    station_submit_to(&g_SA, 2, (const uint8_t *)"b", 1, QOS_BULK);
+    station_submit_to(&g_SA, 3, (const uint8_t *)"c", 1, QOS_INTERACTIVE);
+    station_select(&g_SA, 4, t);
+    station_select(&g_SA, 5, t);            /* 4 saved, 5 active */
+    g_SA.peers[ad_idx(&g_SA, 4)].caps_kick = 1;    /* kicked, inactive */
+    ok &= station_wants_tx(&g_SA);
+    station_drop_traffic(&g_SA);
+    check("addressing: dropping traffic clears every peer",
+          !station_wants_tx(&g_SA) && g_SA.pool_used == 0);
+
+    /* B's table: 8 callers fill it, a 9th is refused while they are
+     * fresh, and taken once they have been idle past the forget time */
+    ad_init(&g_SB, 262, 2, t);
+    for (k = 0; k < ST_PEERS; k++) {
+        ad_init(&g_SC, 263 + k, 10 + k, t);
+        station_submit_to(&g_SC, 2, (const uint8_t *)"x", 1,
+                          QOS_INTERACTIVE);
+        ad_run(all, 2, &t, 2000);
+        if (ad_count_from(2, 10 + k) != 1)
+            ok = 0;
+    }
+    ad_init(&g_SC, 280, 30, t);
+    station_submit_to(&g_SC, 2, (const uint8_t *)"y", 1, QOS_INTERACTIVE);
+    ad_run(all, 2, &t, 4000);
+    check("addressing: a full table of fresh peers refuses a new one",
+          ok && ad_count_from(2, 30) == 0 && g_SB.stats.rx_refused > 0
+          && g_SC.stats.dropped == 1);
+    t += ST_PEER_FORGET_S + 10.0;
+    station_submit_to(&g_SC, 2, (const uint8_t *)"z", 1, QOS_INTERACTIVE);
+    g_SC.peer_lost = 0;
+    ad_run(all, 2, &t, 4000);
+    check("addressing: ... and takes it once the others are forgotten",
+          ad_count(2, 30, 1, ad_hash((const uint8_t *)"z", 1)) == 1);
+}
+
+static int g_ad_trims;
+static void ad_trim(void *ctx, double hz) { (void)ctx; (void)hz; g_ad_trims++; }
+
+static void test_addr_misc(void)
+{
+    station_t *all[2];
+    static station_t U;
+    uint8_t pl[8], bits[200];
+    int n, ack = 0, ok = 1, anchor;
+    double t = 100.0;
+    all[0] = &g_SA;
+    all[1] = &g_SB;
+    ad_reset();
+
+    /* a source id >= 128 must not read as the streamed marker */
+    ad_init(&g_SB, 271, 2, t);
+    lb_init(&U, 272, 0, t);
+    {
+        lc_word_t lc;
+        memset(&lc, 0, sizeof(lc));
+        lc.flags = FLAG_BURST_DATA;
+        pl[0] = 200;                   /* src */
+        pl[1] = 5;                     /* idx 5, not streamed */
+        pl[2] = 0x80 | 10;             /* ack request, 10 fragments */
+        pl[3] = 4;
+        pl[4] = pl[5] = pl[6] = pl[7] = 0;
+        n = data_encode(lc_pack(&lc), pl, 8, bits);
+        ok &= station_frame_streamed(&g_SB, bits, n, &ack) == 0 && ack == 1;
+        ok &= station_frame_streamed(&U, bits, n, 0) == 1; /* the hazard */
+        pl[1] = 5 | BURST_SUB_STREAMED;
+        n = data_encode(lc_pack(&lc), pl, 8, bits);
+        ok &= station_frame_streamed(&g_SB, bits, n, 0) == 1;
+        ok &= station_frame_src(&g_SB, bits, n) == 200;
+    }
+    check("addressing: a source id >= 128 does not read as 'streamed'", ok);
+
+    /* AFC: addressed, only the anchor asks for corrections */
+    for (anchor = 0; anchor < 2; anchor++) {
+        lc_word_t lc;
+        uint32_t v = 0;
+        int i;
+        static int16_t out[16];
+        ad_init(&g_SA, 273, 1, t);
+        station_set_freq_trim(&g_SA, ad_trim, 0, 150.0, anchor);
+        ad_link(&g_SA, 2, 11, t);
+        g_SA.has_cfo = 1;
+        g_SA.last_cfo_hz = 50.0;
+        station_submit_to(&g_SA, 2, (const uint8_t *)"f", 1,
+                          QOS_INTERACTIVE);
+        station_poll_tx(&g_SA, t, 0, out, 16);
+        for (i = 0; i < 20; i++)
+            v = (v << 1) | (g_lb_bits[i] & 1);
+        lc_unpack(v, &lc);
+        if ((lc.freq_corr_hz != 0.0) != anchor)
+            ok = 0;
+    }
+    check("addressing: only the AFC anchor asks for corrections", ok);
+
+    /* a timeout while other stations held the channel is forgiven */
+    {
+        int busy, losses[2];
+        static int16_t out[16];
+        for (busy = 0; busy < 2; busy++) {
+            int k;
+            ad_init(&g_SA, 274, 1, t);
+            ad_link(&g_SA, 2, 11, t);
+            station_submit_to(&g_SA, 2, (const uint8_t *)"q", 1,
+                              QOS_INTERACTIVE);
+            double au, tt;
+            n = station_poll_tx(&g_SA, t, 0, out, 16);
+            station_on_tx_end(&g_SA, t + (double)n / 12000.0);
+            au = g_SA.await_until;        /* nobody answers */
+            for (k = 0, tt = t; busy && tt < au + 5.0; tt += 0.25, k++)
+                station_poll_tx(&g_SA, tt, 1, out, 16);
+            station_poll_tx(&g_SA, au + 5.0, 0, out, 16);
+            losses[busy] = g_SA.ctl.consecutive_losses;
+        }
+        check("addressing: a timeout behind other stations' traffic is "
+              "not charged to the ladder",
+              losses[0] == 1 && losses[1] == 0);
+    }
+
+    /* the capability handshake runs with the source byte in front */
+    ad_init(&g_SA, 275, 1, t);
+    ad_init(&g_SB, 276, 2, t);
+    g_SA.caps_disabled = 0;
+    g_SB.caps_disabled = 0;
+    ad_link(&g_SA, 2, 11, t);
+    station_submit_to(&g_SA, 2, (const uint8_t *)"bulk", 4, QOS_BULK);
+    ad_run(all, 2, &t, 3000);
+    check("addressing: the capability records cross with the source byte",
+          g_SA.peer.valid && g_SA.peer.msg_max == ST_MSG_MAX
+          && g_SB.peer.valid && g_SB.peer.msg_max == ST_MSG_MAX
+          && ad_count(2, 1, 4, ad_hash((const uint8_t *)"bulk", 4)) == 1);
+    packets_set_tx_addr(0);
+    packets_set_rx_addr(0);
+}
+
+/* addressing over the real fixed PHY: the destination in the header
+ * seed, the source byte in front of a STREAMED burst, and a third
+ * station on the channel that hears every frame and decodes none */
+static int g_ad_streams;
+static void ad_diag(void *ctx, int ev, int a, int b, int c, int d, double t)
+{
+    (void)ctx; (void)a; (void)b; (void)c; (void)d; (void)t;
+    if (ev == ST_EV_BURST_STREAM)
+        g_ad_streams++;
+}
+
+static void test_addr_phy(void)
+{
+    static station_t A, B, E;
+    station_phy_t p = { 0, phy_build, phy_receive, phy_build_burst,
+                        phy_receive_burst };
+    static uint8_t big[250];
+    lc_word_t lc;
+    double t = 100.0;
+    int k;
+
+    for (k = 0; k < 250; k++)
+        big[k] = (uint8_t)(k * 29 + 11);
+    station_init(&A, &p, 4343);
+    station_init(&B, &p, 3434);
+    station_init(&E, &p, 5353);
+    A.burst_window = B.burst_window = 8;
+    A.burst_stream = B.burst_stream = 1;
+    station_set_id(&A, 1);
+    station_set_id(&B, 2);
+    station_set_id(&E, 3);
+    station_set_dst(&A, 2);
+    station_select(&A, 2, t);
+    station_select(&B, 1, t);
+    memset(&lc, 0, sizeof(lc));
+    lc.flags = FLAG_NO_DATA;
+    lc.req_rung = 5;
+    lc.snr_db = -4.0;
+    ctl_on_rx_frame(&A.ctl, -4.0, &lc, t);
+    ctl_on_rx_frame(&B.ctl, -4.0, &lc, t);
+    g_ad_streams = 0;
+    station_set_diag(&A, ad_diag, 0);
+    station_submit(&A, big, 250, QOS_BULK);
+    g_eaves = &E;
+    pump(&A, &B, &t, 3000.0, 0);
+    g_eaves = 0;
+    check("addressing over the PHY: a streamed burst from id 1 reaches id 2 "
+          "whole",
+          B.delivered_n >= 1 && B.delivered_len[0] == 250
+          && memcmp(station_delivered(&B, 0), big, 250) == 0
+          && station_delivered_src(&B, 0) == 1 && g_ad_streams > 0);
+    check("addressing over the PHY: a third station decodes none of it",
+          E.stats.rx_frames == 0 && E.delivered_n == 0);
+    packets_set_rx_addr(0);
+    packets_set_tx_addr(0);
+}
+
+/* addressing over the host protocol (usb_modem.c): the config keys,
+ * SUBMIT_TO, the source event riding with its message, PEERS, and the
+ * status bytes */
+#define UF_MAX 16
+static struct { uint8_t type; int len; uint8_t d[400]; } g_uf[UF_MAX];
+static int g_uf_n;
+
+static void uf_sink(void *ctx, uint8_t type, const uint8_t *p, int len)
+{
+    (void)ctx;
+    if (g_uf_n >= UF_MAX)
+        return;
+    g_uf[g_uf_n].type = type;
+    g_uf[g_uf_n].len = len;
+    memcpy(g_uf[g_uf_n].d, p, (size_t)(len < 400 ? len : 400));
+    g_uf_n++;
+}
+
+static void uf_cmd(usb_modem_t *M, uint8_t type, const uint8_t *p, int n)
+{
+    uint8_t f[UP_HDR_LEN + 300];
+    int k = up_encode(type, p, n, f, (int)sizeof(f));
+    usb_modem_rx(M, f, k);
+}
+
+static void uf_cfg(usb_modem_t *M, int key, int v)
+{
+    uint8_t p[5];
+    p[0] = (uint8_t)key;
+    p[1] = (uint8_t)v; p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)(v >> 16); p[4] = (uint8_t)(v >> 24);
+    uf_cmd(M, UP_CMD_CONFIG, p, 5);
+}
+
+static void uf_drain(usb_modem_t *M)
+{
+    static uint8_t out[UM_TXQ];
+    static up_parser_t par;
+    int n = usb_modem_poll(M, out, (int)sizeof(out));
+    g_uf_n = 0;
+    up_parser_init(&par);
+    up_parser_push(&par, out, n, uf_sink, 0);
+}
+
+static int uf_find(uint8_t type)
+{
+    int i;
+    for (i = 0; i < g_uf_n; i++)
+        if (g_uf[i].type == type)
+            return i;
+    return -1;
+}
+
+/* T (id 7) and g_SA (id 5) talk until g_SA has delivered something;
+ * the host has not drained it yet */
+static void uf_exchange(station_t *T, double *t)
+{
+    static int16_t out[16];
+    int k, w;
+    for (k = 0; k < 400 && g_SA.delivered_n == 0; k++) {
+        int any = 0;
+        for (w = 0; w < 2; w++) {
+            station_t *S = w ? &g_SA : T, *R = w ? T : &g_SA;
+            int n = station_poll_tx(S, *t, 0, out, 16);
+            if (n <= 0)
+                continue;
+            any = 1;
+            *t += (double)n / 12000.0;
+            station_on_tx_end(S, *t);
+            if (g_lb_dst == R->my_id)
+                station_on_decoded(R, g_lb_bits, g_lb_n, 10.0, 0.0, 0, *t);
+        }
+        if (!any)
+            *t += 0.25;
+    }
+}
+
+static void test_addr_usb(void)
+{
+    static usb_modem_t M;
+    static station_t T;
+    uint8_t uid[12], p[8];
+    up_info_t info;
+    up_status_t s;
+    double t = 100.0;
+    int i, ok;
+
+    memset(uid, 0, sizeof(uid));
+    lb_init(&g_SA, 301, 0, t);
+    usb_modem_init(&M, &g_SA, uid, 0x0102, 0);
+    uf_cmd(&M, UP_CMD_INFO, 0, 0);
+    uf_drain(&M);
+    i = uf_find(UP_RSP_INFO);
+    check("addressing over USB: INFO advertises UP_CAP_ADDR",
+          i >= 0 && up_decode_info(g_uf[i].d, g_uf[i].len, &info) == 0
+          && (info.caps & UP_CAP_ADDR));
+
+    /* off: SUBMIT_TO is refused with a reason, SUBMIT works as ever */
+    p[0] = 7; p[1] = 1; p[2] = 'x';
+    uf_cmd(&M, UP_CMD_SUBMIT_TO, p, 3);
+    uf_drain(&M);
+    check("addressing over USB: SUBMIT_TO is refused while addressing is "
+          "off", uf_find(UP_EVT_LOG) >= 0 && g_SA.qcount[1] == 0);
+
+    uf_cfg(&M, UP_CFG_STATION_ID, 5);
+    p[0] = 1; p[1] = 'a';
+    uf_cmd(&M, UP_CMD_SUBMIT, p, 2);
+    uf_drain(&M);
+    check("addressing over USB: a plain SUBMIT with no peer set is refused",
+          g_SA.my_id == 5 && uf_find(UP_EVT_LOG) >= 0
+          && g_SA.qcount[1] == 0);
+    uf_cfg(&M, UP_CFG_PEER, 7);
+    uf_cmd(&M, UP_CMD_SUBMIT, p, 2);
+    p[0] = 9; p[1] = 1; p[2] = 'b';
+    uf_cmd(&M, UP_CMD_SUBMIT_TO, p, 3);
+    p[0] = 5;                                   /* our own id */
+    uf_cmd(&M, UP_CMD_SUBMIT_TO, p, 3);
+    uf_drain(&M);
+    check("addressing over USB: SUBMIT goes to the peer, SUBMIT_TO to its "
+          "dst, our own id is refused",
+          g_SA.qcount[1] == 2 && g_SA.qdst[1][g_SA.qhead[1]] == 7
+          && g_SA.qdst[1][(g_SA.qhead[1] + 1) % ST_MAX_MSGS] == 9
+          && uf_find(UP_EVT_LOG) >= 0);
+    station_drop_traffic(&g_SA);
+
+    /* a message from station 7 reaches the host behind its source */
+    lb_init(&T, 302, 0, t);
+    station_set_id(&T, 7);
+    station_submit_to(&T, 5, (const uint8_t *)"from seven", 10,
+                      QOS_INTERACTIVE);
+    uf_exchange(&T, &t);
+    M.now = t;
+    usb_modem_tick(&M, t, 1);
+    uf_drain(&M);
+    i = uf_find(UP_EVT_MSG_FROM);
+    ok = i >= 0 && i + 1 < g_uf_n && g_uf[i].len == 1 && g_uf[i].d[0] == 7
+         && g_uf[i + 1].type == UP_EVT_MESSAGE && g_uf[i + 1].len == 11
+         && memcmp(g_uf[i + 1].d + 1, "from seven", 10) == 0;
+    check("addressing over USB: MSG_FROM rides immediately before its "
+          "message", ok);
+    i = uf_find(UP_EVT_STATUS);
+    check("addressing over USB: status carries station_id, dst and the "
+          "active peer",
+          i >= 0 && g_uf[i].len == UP_STATUS_LEN
+          && up_decode_status(g_uf[i].d, g_uf[i].len, &s) == 0
+          && s.station_id == 5 && s.dst == 7 && s.active == 7);
+
+    uf_cmd(&M, UP_CMD_PEERS, 0, 0);
+    uf_drain(&M);
+    i = uf_find(UP_EVT_PEERS);
+    check("addressing over USB: PEERS lists station 7, active, heard",
+          i >= 0 && g_uf[i].d[0] == 1
+          && g_uf[i].len == 1 + UP_PEER_ENTRY_LEN && g_uf[i].d[1] == 7
+          && (g_uf[i].d[2] & 1) && g_uf[i].d[7] == 0 && g_uf[i].d[9] >= 1);
+
+    /* no room for the pair: neither half goes, the loss is counted */
+    station_submit_to(&T, 5, (const uint8_t *)"again", 5, QOS_INTERACTIVE);
+    uf_exchange(&T, &t);
+    {
+        uint32_t d0 = M.dropped;
+        M.txq_len = UM_TXQ - 8;          /* nearly full ring */
+        usb_modem_tick(&M, t, 0);
+        check("addressing over USB: a source event never goes out without "
+              "its message", M.txq_len == UM_TXQ - 8 && M.dropped == d0 + 1
+              && g_SA.delivered_n == 0);
+        M.txq_len = 0;
+    }
+    packets_set_rx_addr(0);
+    packets_set_tx_addr(0);
+}
+
 int main(void)
 {
     test_lc();
@@ -2027,10 +2841,27 @@ int main(void)
     test_burst_takeover();
     test_il2();
     test_ack_rung_cap();
+    /* the pin: every frame the unaddressed suites build (a refactor of
+     * the station must leave it unchanged) */
+    printf("  frame hash %08lx over %ld frames (unaddressed suites)\n",
+           (unsigned long)g_fhash, g_fcount);
+    test_addr_pair();
+    test_addr_third();
+    test_addr_memory();
+    test_addr_stale_partial();
+    test_addr_quiet();
+    test_addr_queue();
+    test_addr_drop_and_table();
+    test_addr_misc();
+    test_addr_phy();
+    test_addr_usb();
     check("message store: no allocation refused, no slot double-freed",
           station_pool_refused() == 0 && station_pool_double_free() == 0);
     printf("  message store peak %d of %d slots\n",
            station_pool_peak(), ST_POOL_SLOTS);
+
+    printf("  frame hash %08lx over %ld frames\n", (unsigned long)g_fhash,
+           g_fcount);
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

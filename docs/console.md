@@ -7,6 +7,9 @@ modem runs:
 ```bash
 ./ofdm_console /tmp/ofdmchan/s1.sock S1     # socket mode: DSP + station IN THIS PROCESS,
                                             # audio to a channel driver (drivers.md)
+./ofdm_console /tmp/ofdmchan/s3.sock S3 --id 3
+                                            # ... with station addressing (driver.py
+                                            # --stations 3 puts three on one channel)
 ./ofdm_console --list                       # enumerate attached boards
 ./ofdm_console --usb [serial] [name]        # USB mode: a terminal onto a real board's
                                             # own station (usb-protocol.md)
@@ -51,6 +54,19 @@ Configuration and diagnostics:
 | `debug [on\|off]` | the board's diagnostic event stream + printing (one command does both) |
 | `status` | rung (the next frame's; `last tx N` when it differs), SNR, die temperature, queues, peer capabilities, broadcastfile feed progress |
 | `stats` | frame counters: tx, rx, timeouts, retransmissions, messages dropped at the limit |
+
+Station addressing (several stations on one channel; [link.md
+"Addressing"](link.md#addressing-several-stations-on-one-channel)):
+
+| command | what it does |
+|---|---|
+| `config station_id <1..254>` | turn addressing on with this id (`--id N` in socket mode); 0 = off. Starts the link over: queued messages are dropped, peers forgotten |
+| `to <id>` | where `send`, `bulk` and `sendfile` go from now on (`config peer <id>` on a board). A file keeps the destination it started with |
+| `peers` | the stations this one knows: who it is talking to now (`*`), when each was last heard, its SNR, the rung asked for and sent at, frame counts |
+
+Received messages then print their sender (`<< message from 3`), and
+`status` adds a line: this station's id, where it sends, and who it is
+talking to.
 
 ## Behaviors worth knowing
 

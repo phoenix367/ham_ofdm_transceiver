@@ -68,6 +68,17 @@ anything and before its link-control word (which carries no identity)
 reaches the station; BEACON and BCAST frames are public and a keyed
 receiver still accepts them under key 0.
 
+With station addressing on, the same seed also carries the DESTINATION
+of the addressed types (DATA, EXT_DATA, BCSTAT): `0xFF ^ net_key ^
+h(dst)`, `h(d) = (d * 0x9D) & 0xFF`, id 0 hashing to 0. The CRC is
+linear in its seed, so a frame for another station always fails here
+-- the receive side of addressing costs no air bits
+([link.md](link.md#addressing-several-stations-on-one-channel)). In the
+Python model the destination is `build_frame(..., addr=)` /
+`build_stream(..., addr=)` (float and fixed) and the receiving station's
+own id is `Transceiver(addr=)` / `FixedReceiver(addr=)`; `FixedPHY`
+takes both per call.
+
 ## Streaming bursts
 
 `Transceiver.build_stream` / `demod_stream` pay the fixed cost once for a

@@ -203,12 +203,29 @@ class Header(PacketCRC8):
     # foreign frame passes the keyed check with probability 1/256 per
     # attempt, the same as noise always did.
     PUBLIC_TYPES = (PacketType.BEACON.value, PacketType.BCAST.value)
+    # STATION ADDRESSING (twin of cport/src/packets.c): the destination of
+    # a link or stats frame (DATA 4, EXT_DATA 5, BCSTAT 7 -- the last two
+    # exist only in the C stack) rides in the same seed, XORed in as
+    # addr_hash(dst). Id 0 is unaddressed and hashes to 0, so every frame
+    # built without an address is unchanged. The CRC is linear in the seed
+    # and has a constant term, so a header addressed to another station
+    # never passes, rather than 1 time in 256.
+    ADDRESSED_TYPES = (4, 5, 7)
 
     @staticmethod
-    def _crc_keyed(data: npt.NDArray[np.uint8], net_key: int) -> int:
-        return crc(data, POLY_ITU_LTE, 0xFF ^ (int(net_key) & 0xFF), 8)
+    def addr_hash(station_id: int) -> int:
+        return (int(station_id) * 0x9D) & 0xFF
 
-    def encode(self, net_key: int = 0) -> npt.NDArray[np.uint8]:
+    @staticmethod
+    def _crc_keyed(data: npt.NDArray[np.uint8], net_key: int,
+                   addr: int = 0) -> int:
+        typ = Header._from_bits(data[2:5])
+        seed = 0xFF ^ (int(net_key) & 0xFF)
+        if typ in Header.ADDRESSED_TYPES:
+            seed ^= Header.addr_hash(addr)
+        return crc(data, POLY_ITU_LTE, seed, 8)
+
+    def encode(self, net_key: int = 0, addr: int = 0) -> npt.NDArray[np.uint8]:
         ver = self._to_bits(self.ver, 2)
         typ = self._to_bits(self.typ.value, 3)
         mod = self._to_bits(self.mod.value, 2)
@@ -217,18 +234,18 @@ class Header(PacketCRC8):
 
         data = np.concatenate([ver, typ, mod, spd, length])
 
-        return np.concatenate([data, self._to_bits(self._crc_keyed(data, net_key), self.CRC_SIZE)])
+        return np.concatenate([data, self._to_bits(self._crc_keyed(data, net_key, addr), self.CRC_SIZE)])
 
     @classmethod
     def decode(cls, bits: npt.NDArray[np.uint8], check_crc: bool = True,
-               net_key: int = 0) -> 'Header':
+               net_key: int = 0, addr: int = 0) -> 'Header':
         assert bits.shape == (cls.PACKET_SIZE,)
 
         data = bits[:17]
         typ = cls._from_bits(data[2:5])
         if check_crc:
             their = cls._from_bits(bits[17:17 + cls.CRC_SIZE])
-            ok = cls._crc_keyed(data, net_key) == their
+            ok = cls._crc_keyed(data, net_key, addr) == their
             if not ok and net_key != 0 and typ in cls.PUBLIC_TYPES:
                 ok = cls._crc_keyed(data, 0) == their
             if not ok:

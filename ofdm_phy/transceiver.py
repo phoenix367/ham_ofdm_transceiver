@@ -138,9 +138,12 @@ STREAM_RESYNC_EVERY = 4
 class Transceiver:
     def __init__(self, modem: FullOFDMModem = None,
                  papr_cutoff_db: float = 6.0, papr_filter_hz: float = None,
-                 net_key: int = 0):
+                 net_key: int = 0, addr: int = 0):
         self._modem = modem if modem is not None else FullOFDMModem()
         self.net_key = net_key   # header CRC seed, see packets.Header
+        # station id this receiver answers to (0 = unaddressed): the header
+        # of a link frame addressed elsewhere fails its CRC (Header.addr_hash)
+        self.addr = addr
         self._papr_cutoff_db = papr_cutoff_db
         # None: follow the band (OFDMModem.tx_lpf_hz) -- 3000 Hz for the
         # article's band, as it always was
@@ -198,12 +201,15 @@ class Transceiver:
 
     def build_frame(self, packet: typing.Union[Beacon, Data],
                     mod: ModType = ModType.BPSK, spd: CCSpeed = CCSpeed.R13,
-                    clip: bool = True, fec: str = "cc", net_key: int = None) -> np.ndarray:
+                    clip: bool = True, fec: str = "cc", net_key: int = None,
+                    addr: int = 0) -> np.ndarray:
         """Build the complete baseband frame (float64 audio samples).
 
         fec="ldpc" codes the DATA block with the rate-1/3 IRA LDPC instead of
         the convolutional code (signalled via header ver=2; the header itself
         stays convolutional -- 25 bits is below LDPC's useful block size).
+        addr = destination station id, folded into the header CRC seed of a
+        DATA frame (0 = unaddressed, the frame is unchanged).
         """
         m = self._modem
 
@@ -218,7 +224,7 @@ class Transceiver:
 
         m.set_mapper(HEADER_MAPPER)
         key = self.net_key if net_key is None else net_key
-        for row in self._encode_block(header.encode(net_key=key), HEADER_CODEC, HEADER_MAPPER):
+        for row in self._encode_block(header.encode(net_key=key, addr=addr), HEADER_CODEC, HEADER_MAPPER):
             chunks.append(m.modulate_symbol_cp(row))
 
         m.set_mapper(MAPPERS[mod])
@@ -248,7 +254,8 @@ class Transceiver:
     def build_stream(self, packets: typing.Sequence[typing.Union[Beacon, Data]],
                      mod: ModType = ModType.BPSK, spd: CCSpeed = CCSpeed.R13,
                      resync_every: int = STREAM_RESYNC_EVERY,
-                     clip: bool = True, fec: str = "cc", typ=None) -> np.ndarray:
+                     clip: bool = True, fec: str = "cc", typ=None,
+                     addr: int = 0) -> np.ndarray:
         """One preamble and one header, then N data blocks back to back.
 
             [preamble][header][blk 0][ZC][blk 1]..[ZC][blk k]..
@@ -290,7 +297,7 @@ class Transceiver:
         chunks = list(m.gen_preamble())
 
         m.set_mapper(HEADER_MAPPER)
-        for row in self._encode_block(header.encode(net_key=self.net_key), HEADER_CODEC, HEADER_MAPPER):
+        for row in self._encode_block(header.encode(net_key=self.net_key, addr=addr), HEADER_CODEC, HEADER_MAPPER):
             chunks.append(m.modulate_symbol_cp(row))
 
         zc = m.gen_zc_preamble()
@@ -447,7 +454,8 @@ class Transceiver:
         try:
             hdr_llrs, _, _ = self._demod_symbols(corrected, start, n_hdr_syms)
             hdr_bits = self._decode_block(hdr_llrs, HEADER_CODEC, Header.PACKET_SIZE)
-            header = Header.decode(hdr_bits, check_crc=check_crc, net_key=self.net_key)
+            header = Header.decode(hdr_bits, check_crc=check_crc, net_key=self.net_key,
+                                   addr=self.addr)
         except DemodError:
             raise
         except Exception as exc:
@@ -584,7 +592,8 @@ class Transceiver:
         try:
             hdr_llrs, _, _ = self._demod_symbols(sig, start, n_hdr_syms)
             hdr_bits = self._decode_block(hdr_llrs, HEADER_CODEC, Header.PACKET_SIZE)
-            header = Header.decode(hdr_bits, check_crc=check_crc, net_key=self.net_key)
+            header = Header.decode(hdr_bits, check_crc=check_crc, net_key=self.net_key,
+                                   addr=self.addr)
         except DemodError:
             raise
         except Exception as exc:
@@ -685,6 +694,7 @@ class Transceiver:
             trx = self._AUTO_TRX_CACHE[mode]
             trx.llr_recal = llr_recal
             trx.net_key = self.net_key
+            trx.addr = self.addr
             try:
                 packet, stats = trx.demod_frame(real_signal, check_crc=check_crc,
                                                 prev_data_llrs=prev_data_llrs)

@@ -29,6 +29,12 @@ Everything runs through the local venv (`./venv/bin/python`); install deps with
 - `./venv/bin/python experiments/retry_limit.py` — the Python station's
   retransmission limit, hold-off and give-up sequence jump over a
   pass-through PHY (1 s; twin of the C `test_link.c` cases).
+- `./venv/bin/python experiments/station_addressing.py [--quick]` — the
+  Python station's addressing (switching, busy drops, stale partials,
+  the peer table, the header seed on both PHYs) over a pass-through PHY
+  that keeps the real header CRC, plus three stations over the float
+  PHY (~20 s; `--quick` skips the last; twin of `test_link.c`
+  "addressing").
 - `./venv/bin/python experiments/stream_mode.py [--trials N]` — streamed
   bursts vs per-frame preambles (delivery, goodput, fitted dB cost).
 - `./venv/bin/python experiments/interference.py [--trials N] [--quick]` —
@@ -230,7 +236,8 @@ Cross-module invariants that are easy to break:
   `caps_reply_due` so the refreshed record is pushed rather than
   waiting for the next transfer.
 - The radio boards hold 3328-byte messages (`-DST_MSG_MAX=3328`,
-  `-DBURST_STREAM_MAX=16` in radiofw). Placement: `g_st` (~58 kB)
+  `-DBURST_STREAM_MAX=16` in radiofw). Placement: `g_st` (~63 kB with
+  the addressing peer table; 2.5 kB of SRAM4 left)
   lives in SRAM4 -- the D3 domain, the SLOWEST RAM for the M7 (two bus
   bridges), which is fine because the station runs at frame cadence
   from the main loop and never the ISR; the 16-block stream TX buffer
@@ -538,6 +545,63 @@ Cross-module invariants that are easy to break:
   receiver re-checks those two types under key 0. One key per program
   in C (a global); the sweep keys its link 0x5A and its strangers 0.
   Both ends of a link must hold the same key; there is no negotiation.
+- STATION ADDRESSING (`station.c` "station addressing", `packets.c`
+  `hdr_seed`, `config station_id`/`peer` = UP_CFG 26/27, `SUBMIT_TO`,
+  `PEERS`, `EVT_MSG_FROM`; docs/link.md "Addressing"). Several stations
+  on one channel, ONE conversation at a time. Invariants:
+  * Id 0 = OFF and must stay byte-identical: `test_link` prints the
+    FNV hash of every frame the unaddressed suites build ("frame hash
+    ... (unaddressed suites)", 93e60606 at introduction). A station
+    change that moves it changed unaddressed behaviour -- deliberate or
+    not, say which.
+  * Destination = header CRC seed (`0xFF ^ key ^ h(dst)`, h = *0x9D,
+    for DATA/EXT_DATA/BCSTAT only); the decoder picks the seed by the
+    typ bits it reads, so tries per header are unchanged. Source = a
+    1-byte payload prefix, stripped ONCE at the top of
+    `station_on_decoded` (everything below reads the old layout) and
+    added by `st_data_encode`; every payload-bytes -> air/size site adds
+    `addr_bytes()`. The tx address is a process-wide global set by
+    `st_build` just before each build (the header is encoded inside the
+    build call); the rx address is too -- a process running several
+    stations over one PHY sets `packets_set_rx_addr` before each
+    receive (test_link's pump does).
+  * The station's per-peer fields ARE the active peer's link; the
+    table (`st_link_t`, ST_PEERS 8) holds the others, saved/restored
+    by `link_save`/`link_load` -- a field added to the per-peer state
+    must be added to st_link_t and BOTH functions. Switch only when
+    `st_quiet` (13 terms, each pinned alone by "addressing: every quiet
+    term alone blocks a switch"); a frame from another station while
+    not quiet is dropped BEFORE it touches state.
+  * Queue tests in the transmit decision use `q_ready` (head of queue
+    for the active peer), never `qcount`, or a message for C blocks a
+    burst to B / produces no-data frames (the gate-agreement rule).
+  * Expire a silent peer's partial ONLY when another station wants the
+    channel; a stop-and-wait partial POISONS (drop its +1 frames
+    unanswered until its seq jumps) -- dropping it plainly delivers the
+    next fragment headless. Evict / forget only after
+    ST_PEER_FORGET_S with nothing heard or sent, or a restarted seq is
+    taken for a duplicate. `brx` (with `done`) is per-peer state, or a
+    re-sent block of a finished transfer is delivered twice.
+  * Addressed: max_tries 0 means 8; a timeout behind other stations'
+    traffic (busy > reply air + 2 s) is not charged to the ladder; only
+    the AFC anchor issues frequency requests.
+  * Broadcast stays public; its reserved bits carry src<<12 and the
+    ONE named stats responder<<4 (else every receiver answers an EOB
+    into the same window); BCSTAT is addressed to the broadcaster.
+  * RAM: g_st is 62.9 kB of SRAM4's 64 kB with the table. The receive
+    strip buffer is a STACK array on purpose: as a static it overflowed
+    AXI .bss (2.3 kB left) and the radio image stopped linking.
+  * PYTHON TWIN (`station.py`, `experiments/station_addressing.py`):
+    the same rules on the stop-and-wait station (7 quiet terms -- no
+    bursts or CAPS there). Its per-peer fields are `_LINK_FIELDS` plus
+    `_link_fresh` (add a field to both). The PHY takes the address PER
+    CALL (`build_frame(..., addr=dst)`, `demod_frame_auto(..., addr=
+    my_id)`, `Transceiver(addr=)` for the receiver) because one adapter
+    may serve several stations (demo_wav.py shares a FixedPHY); a PHY
+    adapter or test fake must accept the `addr` keyword. Unaddressed,
+    simplex_session / retry_limit / afc_netting print the same output
+    line for line as before the twin -- the Python counterpart of the
+    frame hash. Each of nine rules removed alone fails a check there.
 - COLOURED-NOISE MODE of the C streaming receiver's tone metric
   (`rx_stream.c` `RXS_WHITEN`; `rxs_coloured()`; beacon `rx_colour`).
   An open-squelch FM radio's hiss is ~30 dB louder at 300-1000 Hz than

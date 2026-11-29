@@ -77,7 +77,8 @@ types under key 0), a foreign frame passes the keyed check with the
 probability noise always had ($1/256$ per attempt), and the key is an
 operator setting on the boards (configuration key 10) that both ends
 of a link must share -- there is no negotiation, by design: the
-capability handshake runs over link frames.
+capability handshake runs over link frames.  The same seed later took
+the \emph{destination station} as well (\S\ref{sec:addressing}).
 
 \subsection{Rate Adaptation: Three Feedback Paths}
 
@@ -500,3 +501,185 @@ forces B to absorb the full $+292$\,Hz and the pair's absolute
 frequency never moves.  Beyond robustness margin, a netted link could
 shrink EXTREME's per-symbol frequency-search range (compute) and eases
 mask-grid detection at the extremes.
+
+\subsection{Station Addressing: Several Stations on One Channel}
+\label{sec:addressing}
+
+Everything above assumes exactly two stations. The link-control word
+carries no identity, and a station holds \emph{one} peer's ladder,
+sequence numbers, capability record and burst state; a third station
+on the frequency feeds its acknowledgments and rung requests straight
+into that state. The net key (\S\ref{sec:net_key}) keeps out other
+\emph{nets}, not other stations of the same one. Station addressing
+gives every station an 8-bit id (1--254, \texttt{config station\_id};
+the default destination is \texttt{config peer}) so that several
+stations share a channel and an operator talks to a chosen one.
+\textbf{Id~0 means off}, and an unaddressed station's frames are byte
+for byte what they were.
+
+\paragraph{No new bits on the air.} Neither the 25-bit header nor the
+20-bit word has a spare bit, so the two halves of an address go where
+they cost nothing:
+
+\begin{itemize}
+    \item \textbf{The destination seeds the header CRC}, beside the net
+          key: for the addressed types (DATA, and the C stack's
+          extended-data and statistics frames) the seed is
+          $\mathrm{0xFF} \oplus \mathit{key} \oplus h(d)$ with
+          $h(d) = 0\mathrm{x}9\mathrm{D}\,d \bmod 256$. The multiplier
+          is odd, so $h$ is a bijection with $h(0)=0$, and it keeps
+          small ids from aliasing small keys. The CRC is linear in its
+          seed and its polynomial has a constant term, so on a fixed
+          header two seeds never produce the same CRC: an error-free
+          frame for another station fails at the header \emph{always},
+          not 255 times in 256 as a stranger's frame under the net key
+          does. It fails 0.27\,s in at NORMAL, before a data block, a
+          burst walk, the ladder or the receive-mode selection sees
+          it. The receiver picks the seed from the type bits it reads,
+          so it makes no more CRC attempts per header than before.
+          Beacons and broadcasts stay public.
+    \item \textbf{The source is a one-byte payload prefix} on every
+          link frame. It takes the place of a no-data frame's dummy
+          byte, so an acknowledgment costs nothing; chat fragments
+          shrink from 27 to 26 bytes and burst blocks lose one byte.
+\end{itemize}
+
+\noindent An addressed and an unaddressed station ignore each other's
+link frames. One alias is inherent: key $K$ with id $d$ is, on the air,
+key $K \oplus h(d)$ with id~0.
+
+\paragraph{One conversation at a time, with remembered peers.} The
+station talks to one \emph{active} peer, whose link lives in the same
+fields as before; every other peer it has met keeps its link memory in
+a table of eight. That memory is the ladder, the sequence numbers, the
+capability record and its bookkeeping, the burst ids and the inbound
+burst's \emph{done} flag (without which a re-sent block of a finished
+transfer is delivered twice), the reply timer's estimates, the
+retransmission-limit state and the last frequency offset. Coming back
+to a peer therefore resumes at its rung instead of re-bootstrapping at
+EXTREME. Fully concurrent sessions were rejected on memory: each would
+need its own reassembly buffer, $\sim$8\,kB at the boards' message
+size, and the table alone brought the station struct to 62.9\,kB of
+SRAM4's 64 (\S\ref{sec:cport_levers}). The C station saves and restores
+the active peer's fields at a switch rather than reaching them through
+a pointer, which kept every existing line of the station unchanged.
+
+A switch happens only when the station is \emph{quiet}: nothing
+pending or in flight, no burst engaged in either direction, no
+acknowledgment, bitmap, capability leg or probe owed, no reply
+awaited, both reassembly buffers empty. In the C station that is
+thirteen terms, and a regression removes each one alone and checks
+that the switch is then refused --- a switch with any of them set
+carries it to the wrong peer. On transmit, the head of a queue goes
+only to the active peer; when nothing is owed to or queued for it, the
+station switches to the destination of the highest-priority queue
+head. On receive, a frame from the active peer proceeds; a frame from
+anyone else proceeds only if the station is quiet, after a switch, and
+is otherwise dropped before it touches any state. Its sender's own ARQ
+tries again. Figure~\ref{fig:addressingseq} traces the case.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.80\textwidth]{images/addressing_seq.png}
+    \caption{A third station calls in mid-message: dropped while the
+             station is busy, taken after it is quiet, and the first
+             peer's link kept for later.}
+    \label{fig:addressingseq}
+\end{figure}
+
+Every queue test in the transmit decision had to change with it. The
+transmit gate and the paths behind it must agree
+(\S\ref{sec:cport_review}), and a gate that counted the queues while
+the paths served only the active peer would key no-data frames forever
+for a message waiting for someone else --- the failure that gate rule
+was written after.
+
+\paragraph{The rules that keep it safe.} A shared channel breaks
+assumptions the two-station link could make silently;
+Table~\ref{tab:addrrules} lists what replaced them.
+
+\begin{table}[htbp]
+    \centering
+    \small
+    \caption{Addressing rules beyond the switch itself.}
+    \label{tab:addrrules}
+    \begin{tabular}{@{}p{3.1cm}p{1.9cm}p{8.6cm}@{}}
+    \toprule
+    \textbf{Rule} & \textbf{Constant} & \textbf{Why} \\
+    \midrule
+    Stale partial & 300\,s & An active peer that goes silent mid-message
+        would hold the station forever. Its partial is expired only when
+        \emph{another} station wants the channel. A burst partial is
+        dropped; a stop-and-wait partial \emph{poisons} the peer, whose
+        next fragment carries last\,+\,1 and would otherwise be delivered
+        headless, until its sequence jumps. \\
+    Forget, evict & 1800\,s & A peer unheard that long may have
+        restarted its sequence; a stale \texttt{last\_rx\_seq} would take
+        its first frame for a duplicate. An entry is evicted (least
+        recently used) only after that long both ways; a table full of
+        fresher peers refuses a new one. \\
+    Retry floor & 8 tries & \texttt{max\_tries 0} (unlimited) would let
+        one dead peer hold the station, and so every other peer, for
+        ever. \\
+    Busy is not a loss & air + 2\,s & A reply window spent behind other
+        stations' carriers says nothing about the link; charging it
+        walks the ladder to EXTREME, whose retries then hold the channel
+        for everyone. \\
+    AFC & anchor only & Two non-anchors netting against each other walk
+        off together (\S\ref{sec:afc}). \\
+    Broadcast stats & one named & The broadcast's unused 20-bit field
+        carries the sender and the \emph{one} station named to answer
+        the block statistics; otherwise every receiver answers into the
+        same window (\S\ref{sec:bcstats}). The reply is addressed to the
+        broadcaster. \\
+    \bottomrule
+    \end{tabular}
+\end{table}
+
+\paragraph{Two twins, and id~0 pinned.} The rules exist in the C
+station and in the Python model (\texttt{station.py}), whose station
+has no bursts or capability handshake and so carries the seven quiet
+terms that apply to it. The Python twin threads the receive address
+through both PHYs: the float and fixed receivers decode the header
+under the station's own id, and a frame for station~3 decodes there
+and fails at ids 2 and~0 in both. \texttt{experiments/station\_addressing.py}
+runs its cases over a pass-through PHY that still encodes the real
+header with the destination's seed and decodes it under the receiver's,
+so a frame for another station fails exactly where the CRC makes it
+fail; each of nine rules removed alone fails at least one check. Its
+last case runs three stations over the float PHY at $+2$\,dB, every
+frame demodulated by both other stations: a bulk message from A to B
+while C chats to both and B answers C arrives whole, every message
+with its sender, nothing dropped.
+Id~0 is held byte-identical twice over: \texttt{test\_link} prints an
+FNV hash over every frame its unaddressed suites build (839 frames,
+unchanged through the change), and the Python station's three existing
+system tests print the same output, line for line, as before it.
+
+\paragraph{Measured.} Three stations on one simulated channel
+(\texttt{demoapp/driver.py -{}-stations 3}, the full C stack): a
+3000-byte file from station~2 to station~1 arrived byte-identical
+while station~3 chatted to station~1 and then to station~2, both chats
+named their sender, and nothing was dropped. On the two FM radios
+(\S\ref{sec:fmradio}), with ids 1 and~2: a message each way named its
+sender; a 3000-byte message crossed byte-identical; each table listed
+the other at rung~12 and $+22.5$/$+22.9$\,dB; and after a call to a
+station~3 that does not exist, the first board still held rung~11 for
+station~2. One rung had gone to the staleness decay of 105\,s of
+silence (one rung per 90\,s), not to a re-bootstrap, and the next
+message reached station~2 at once. The two frames addressed to
+station~3 decoded nowhere and the caller gave up as configured. The
+first attempt at that last check failed on the bench rather than the
+link: its baseline counter had been read while the receiving board was
+still counting the 3000-byte message's blocks, and with the baseline
+taken after the counters settled it passed. Back at id~0 both boards
+were unaddressed again.
+
+\paragraph{Limits.} A station busy in a file transfer cannot be
+reached until it finishes, and a caller's message may reach its retry
+limit meanwhile. ``Dropped'' then also counts a message that arrived
+but whose acknowledgment was lost. Other stations' frames in the same
+net still cost a header attempt each. Nothing handles hidden
+terminals: the stations must hear each other. An unaddressed receiver
+in a mixed net still answers every end-of-block marker. And with two
+boards, real three-way contention has been run only in simulation.

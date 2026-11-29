@@ -9,7 +9,7 @@ fixed-point RTL reference.
 |---|---|
 | [architecture.md](architecture.md) | System layers, module map, design principles |
 | [phy.md](phy.md) | PHY: frame structure, TX/RX chains, synchronization, modes |
-| [link.md](link.md) | Link layer: rate ladder, ARQ/HARQ, QoS, simplex access, AFC |
+| [link.md](link.md) | Link layer: rate ladder, ARQ/HARQ, QoS, simplex access, AFC, station addressing |
 | [rf.md](rf.md) | RF layer: SSB chain, LO model, channel impairments |
 | [drivers.md](drivers.md) | Channel drivers: virtual channel, SDR, USB host transports |
 | [console.md](console.md) | `ofdm_console` and `board_console.py`: modes, commands, behaviors |

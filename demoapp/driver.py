@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Virtual channel driver: exposes two station "devices" and a control
-device as Unix sockets, and moves 12 kHz int16 audio between the stations
-through a simulated HF channel in (scaled) real time.
+"""Virtual channel driver: exposes the station "devices" (two by default,
+--stations N for more) and a control device as Unix sockets, and moves
+12 kHz int16 audio between the stations through a simulated HF channel in
+(scaled) real time.
 
 Devices (created under --dir, default /tmp/ofdmchan):
   s1.sock, s2.sock  full-duplex audio streams (raw int16 LE both ways),
-                    one per station -- connect one app instance to each
+  (... sN.sock)     one per station -- connect one app instance to each
   ctl.sock          channel configuration: newline-delimited JSON, e.g.
                     {"snr_db": 0, "fading_hz": 0.2, "delay_ms": 15}
                     {"get": true} returns the current config
@@ -15,6 +16,11 @@ Channel model per direction (independent fading realizations):
   complex gain, fading_hz; 0 disables) -> AWGN at snr_db relative to the
   running RMS of active signal -> half-duplex mute (a transmitting station
   hears only its own noise floor).
+
+With more than two stations (station addressing, ofdm_console --id) one
+shared channel: every receiver hears the SUM of the other stations'
+outputs, so two keying at once collide. Fading and delay are per
+TRANSMITTER (one realization heard by every receiver), not per pair.
 
 Pacing: TICK samples every TICK/fs/time_scale wall seconds. time_scale > 1
 accelerates the world uniformly; apps that clock the protocol from received
@@ -67,15 +73,17 @@ class Station:
 
 
 class Driver:
-    def __init__(self, ddir, time_scale, audio=False, volume=0.3):
+    def __init__(self, ddir, time_scale, audio=False, volume=0.3,
+                 stations=2):
         self.dir = Path(ddir)
         self.scale = time_scale
         self.cfg = {"snr_db": 20.0, "fading_hz": 0.0, "delay_ms": 5.0,
                     "time_scale": time_scale}
         self.rng = np.random.default_rng(1234)
-        self.st = [Station("s1"), Station("s2")]
-        self.faders = [Fader(np.random.default_rng(77)),
-                       Fader(np.random.default_rng(99))]
+        self.st = [Station(f"s{i + 1}") for i in range(stations)]
+        # the first two seeds are the two-station driver's, unchanged
+        seeds = [77, 99] + [100 + i for i in range(2, stations)]
+        self.faders = [Fader(np.random.default_rng(s)) for s in seeds]
         self.volume = volume
         self.audio = None
         self.audio_up = 1
@@ -157,9 +165,12 @@ class Driver:
 
         deliver = []
         for i, s in enumerate(self.st):
-            peer = self.st[1 - i]
-            sig = np.zeros(TICK) if txing[i] else outs[1 - i]  # half-duplex
-            noise_rms = peer.sig_rms * (10.0 ** (-snr / 20.0))
+            others = [j for j in range(len(self.st)) if j != i]
+            # half-duplex: a transmitting station hears only noise; else
+            # the sum of everyone else (two stations: just the peer)
+            sig = np.zeros(TICK) if txing[i] else sum(outs[j] for j in others)
+            peer_rms = max(self.st[j].sig_rms for j in others)
+            noise_rms = peer_rms * (10.0 ** (-snr / 20.0))
             noise_rms = max(noise_rms, 20.0)
             rx = sig + noise_rms * self.rng.standard_normal(TICK)
             deliver.append(np.clip(rx, -32768, 32767).astype(np.int16))
@@ -231,7 +242,7 @@ class Driver:
     async def run(self):
         self.dir.mkdir(parents=True, exist_ok=True)
         self.servers = []  # keep references: unreferenced asyncio Servers
-        for i in (0, 1):   # get garbage-collected and stop listening
+        for i in range(len(self.st)):   # get GC'd and stop listening
             path = self.dir / f"s{i + 1}.sock"
             path.unlink(missing_ok=True)
             self.servers.append(await asyncio.start_unix_server(
@@ -240,8 +251,9 @@ class Driver:
         ctl.unlink(missing_ok=True)
         self.servers.append(
             await asyncio.start_unix_server(self.ctl_conn, path=str(ctl)))
+        socks = ", ".join(f"{s.name}.sock" for s in self.st)
         print(f"[driver] devices ready in {self.dir} "
-              f"(s1.sock, s2.sock, ctl.sock), time_scale={self.scale}")
+              f"({socks}, ctl.sock), time_scale={self.scale}")
         await self.pump()
 
 
@@ -255,12 +267,19 @@ def main():
                          "(L = station 1 RX, R = station 2 RX); forces "
                          "real time -- the sound card paces the channel")
     ap.add_argument("--volume", type=float, default=0.3)
+    ap.add_argument("--stations", type=int, default=2,
+                    help="station devices on the one channel (s1..sN); "
+                         "more than 2 needs ofdm_console --id N")
     args = ap.parse_args()
+    if args.stations < 2:
+        ap.error("--stations: at least 2")
+    if args.audio and args.stations != 2:
+        ap.error("--audio plays two receivers (L/R): --stations 2 only")
     if args.audio and args.time_scale != 1.0:
         print("[driver] --audio forces real time; ignoring --time-scale")
         args.time_scale = 1.0
     asyncio.run(Driver(args.dir, args.time_scale, audio=args.audio,
-                       volume=args.volume).run())
+                       volume=args.volume, stations=args.stations).run())
 
 
 if __name__ == "__main__":

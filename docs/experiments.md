@@ -43,6 +43,7 @@ flowchart TD
 | `afc_netting.py` | AFC convergence + trim-budget/anchor scenarios | ~3 min |
 | `interleaver_ab.py [--trials N] [--workers W]` | spreading interleaver (header ver 3) vs the article's transpose, paired per trial, on the article channel and a dead-carrier arm (an FM radio's sub-audio high-pass) | ~1 min at 400 |
 | `retry_limit.py` | the Python station's retransmission limit, hold-off, sequence jump and ack rung cap over a pass-through PHY (twin of the C `test_link.c` cases) | ~1 s |
+| `station_addressing.py [--quick]` | the Python station's addressing: switching, busy drops, stale partials, the peer table, the header seed on both PHYs (19 checks over a pass-through PHY that keeps the real header CRC, the last one three stations over the float PHY; twin of the C `test_link.c` "addressing" cases) | ~20 s |
 | `link_adaptation.py` | controller-level two-station sim over a fading timeline | ~2 min |
 | `simplex_session.py` | whole-system simplex test, bit-exact delivery assert | ~5 min |
 | `demo_wav.py [--snr X] [--phy fixed]` | records the system demo WAV over the RF chain + blind transcript + timeline plot; `--phy fixed` runs stations and monitor on the full fixed-point pipeline | ~3–8 min |

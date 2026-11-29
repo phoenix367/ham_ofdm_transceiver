@@ -32,7 +32,8 @@ $(BUILD)/test_tx: tests/test_tx.c $(SRC) $(GEN) | $(BUILD)
 $(BUILD)/test_link: tests/test_link.c $(SRC) $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_link.c src/arena.c src/link.c src/station.c \
 	    src/rx_demod.c src/rx_detect.c src/ldpc.c src/tx.c src/packets.c \
-	    src/bits.c src/conv.c src/fft.c src/dsp.c -lm
+	    src/bits.c src/conv.c src/fft.c src/dsp.c src/usb_proto.c \
+	    src/usb_modem.c src/chanimp.c -lm
 
 $(BUILD)/test_stream: tests/test_stream.c $(SRC) $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_stream.c src/arena.c src/rx_stream.c src/rx_demod.c \
@@ -438,7 +439,7 @@ SAN_CFLAGS = -std=c99 -g -O1 -fsanitize=address,undefined \
 SAN_ALL = src/arena.c src/fft.c src/dsp.c src/bits.c src/conv.c \
           src/packets.c src/tx.c src/broadcast.c src/rx_demod.c \
           src/rx_detect.c src/rx_stream.c src/ldpc.c src/link.c \
-          src/station.c src/chanimp.c
+          src/station.c src/chanimp.c src/usb_proto.c src/usb_modem.c
 SAN_SUITES = test_primitives test_bits test_tx test_rx test_stream \
              test_link test_broadcast test_usb test_chan test_ptt test_tap
 

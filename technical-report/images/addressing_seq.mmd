@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant A as A (id 1)
+    participant B as B (id 2)
+    participant C as C (id 3)
+    Note over A,C: one channel, everyone hears every frame. The destination<br/>seeds the header CRC, so only the addressee's check passes
+    A->>B: fragment 1 to 2 (source byte 1)
+    Note over C: header fails, 0.27 s in<br/>at NORMAL — nothing<br/>else is touched
+    C->>B: chat to 2 (source byte 3), keyed in the gap
+    Note over B: NOT QUIET — A's message is<br/>half reassembled. Dropped before<br/>any state is touched (rx_busy_drops)
+    B->>A: ack (its source byte replaces the dummy byte)
+    Note over A: reply window ran out<br/>behind C's carrier —<br/>forgiven, not charged<br/>to the ladder
+    A->>B: last fragment
+    B->>A: ack — delivered "from 1"
+    Note over B: QUIET — nothing in flight,<br/>owed or half received
+    C->>B: chat to 2, resent by C's own ARQ
+    Note over B: switch — A's link saved<br/>to the table, C's loaded
+    B->>C: ack — delivered "from 3"
+    Note over A,B: back to A later — its rung, sequence numbers and<br/>capability record come back from the table,<br/>with no EXTREME bootstrap

@@ -835,30 +835,21 @@ static rxs_t *g_rxs[3];   /* declared here: burst_advance() needs it */
  * covers the case where that last block is itself the one that did not
  * decode. */
 static int g_burst_left[3], g_burst_miss[3];
+/* the last broadcast heard: its sender and the station it named to
+ * answer the block statistics (0 = none named / unaddressed) */
+static int g_bc_rx_src, g_bc_rx_named;
 /* A walk in progress HOLDS this station's transmitter (below), so
  * it must not be able to last forever: if the peer dies mid-
  * stream no further events fire, burst_left never reaches 0, and
  * without a deadline the hold would mute us for good. */
 static uint32_t g_burst_deadline[3];
 
+/* the station's own reading of the streamed marker: with addressing on
+ * a source byte precedes the sub-header, and a source id >= 128 read at
+ * the old offset would look like the marker */
 static int frame_is_streamed(const uint8_t *bits, int nbits, int *ack_req)
 {
-    lc_word_t lc;
-    uint32_t reserved = 0;
-    int i, v = 0;
-
-    if ((nbits - 36) / 8 < BURST_SUBHDR)
-        return 0;
-    for (i = 0; i < 20; i++)
-        reserved = (reserved << 1) | (bits[i] & 1);
-    lc_unpack(reserved, &lc);
-    if (lc.flags != FLAG_BURST_DATA)
-        return 0;
-    for (i = 0; i < 8; i++)
-        v = (v << 1) | (bits[20 + i] & 1);
-    if (ack_req)                      /* sub-header byte 1, bit 7 */
-        *ack_req = bits[20 + 8] & 1;
-    return (v & BURST_SUB_STREAMED) != 0;
+    return station_frame_streamed(&g_st, bits, nbits, ack_req);
 }
 
 /* One decoded block (or one that failed) on receiver m. Returns with
@@ -1146,9 +1137,29 @@ static void bc_cmd(void *ctx, int ptype, int rung, const uint8_t *data,
      * QAM16 broadcast train it could not decode -- with every counter
      * healthy on both boards, which is the failure this whole subsystem
      * was built to avoid. */
-    g_bc_rung = (rung >= 0 && rung <= ladder_n() - 1)
-                    ? rung
-                    : station_tx_rung(&g_st, g_modem.now);
+    /* addressed: the link questions below are about the default
+     * destination, so make it the active peer while the station is
+     * free. Busy, or none set: no remembered rung to trust -- a rung
+     * given explicitly still goes as given; otherwise none set means
+     * EXTREME (the one mode every idle station keeps listening on),
+     * and busy means hold and probe until it is free. */
+    {
+        int sel = !g_st.my_id
+                  || (g_st.default_dst
+                      && station_select(&g_st, g_st.default_dst,
+                                        g_modem.now));
+        g_bc_rung = (rung >= 0 && rung <= ladder_n() - 1)
+                        ? rung
+                        : sel ? station_tx_rung(&g_st, g_modem.now)
+                              : 0;
+        if (g_st.my_id && !g_st.default_dst && rung > 12) {
+            rung = 0;           /* nobody to negotiate with: EXTREME */
+            g_bc_rung = 0;
+            usb_modem_emit(&g_modem, UP_EVT_LOG,
+                           "broadcast: no peer set -- going at EXTREME "
+                           "(give a rung with -r to choose)", 72);
+        }
+    }
     if (rung > 12) {
         /* the default is only trustworthy while the peer's request is
          * FRESH: the staleness decay walks a remembered rung 12 down
@@ -1167,7 +1178,8 @@ static void bc_cmd(void *ctx, int ptype, int rung, const uint8_t *data,
         g_bc_waiting = 1;
         g_bc_wait_deadline = g_ms + BC_LINK_TIMEOUT_MS;
         g_bc_next_probe = g_ms + BC_PROBE_EVERY_MS;
-        if (!g_st.peer.valid && !g_st.peer.legacy) {
+        if (!g_st.peer.valid && !g_st.peer.legacy
+            && (!g_st.my_id || g_st.peer_id == g_st.default_dst)) {
             g_st.caps_kick = 1;
         } else {
             static const uint8_t probe[] = "LINK";
@@ -1241,7 +1253,9 @@ static void bc_poll_link(void)
 {
     if (!g_bc_waiting)
         return;
-    {
+    /* addressed: read the DESTINATION's link, which needs it active */
+    if (!g_st.my_id
+        || station_select(&g_st, g_st.default_dst, g_modem.now)) {
         link_diag_t d;
         int rung = ctl_tx_rung(&g_st.ctl, g_modem.now);
         ctl_diag(&g_st.ctl, g_modem.now, &d);
@@ -1263,7 +1277,8 @@ static void bc_poll_link(void)
     }
     if ((int32_t)(g_ms - g_bc_next_probe) >= 0) {
         g_bc_next_probe = g_ms + BC_PROBE_EVERY_MS;
-        if (!g_st.peer.valid && !g_st.peer.legacy) {
+        if (!g_st.peer.valid && !g_st.peer.legacy
+            && (!g_st.my_id || g_st.peer_id == g_st.default_dst)) {
             /* probe WITH the capability record: the exchange moves the
              * ladder exactly as a LINK frame would, and fills the peer
              * record -- so status can answer "who is out there" before
@@ -1292,6 +1307,42 @@ static uint8_t g_bc_blocks[BC_GROUP * (36 + 8 * BC_FRAME)];
  * descriptor carries log2(group), so the size must be a power of two.
  * Never returns 0 -- one frame must always be sendable. */
 #define BC_GROUP_MAX_AIR_S 30.0
+
+/* STATION ADDRESSING on broadcast (docs/link.md "Addressing"). A
+ * broadcast stays public -- unaddressed header, everyone decodes it --
+ * but its reserved field, unused before, now names the SENDER (bits
+ * 19..12) and the one station asked to answer the block statistics
+ * (bits 11..4): with several receivers, every one holding CAP_BC_STATS
+ * used to reply into the same window and they collided. The named
+ * responder is the default destination, if its record declares the
+ * capability; 0 = nobody named (unaddressed, or no such record), which
+ * is also what every older sender sends -- a receiver then answers as
+ * before. */
+static int bc_stats_dst(void)
+{
+    st_link_t l;
+    int dst = g_st.default_dst;
+    if (!g_st.my_id || !dst)
+        return 0;
+    if (!station_peer_link(&g_st, dst, &l) || !l.peer.valid
+        || !(l.peer.flags & CAP_BC_STATS))
+        return 0;
+    return dst;
+}
+
+static uint32_t bc_reserved(void)
+{
+    return ((uint32_t)(g_st.my_id & 0xFF) << 12)
+           | ((uint32_t)(bc_stats_dst() & 0xFF) << 4);
+}
+
+/* does the station we broadcast to answer block statistics? */
+static int bc_peer_stats(void)
+{
+    if (g_st.my_id)
+        return bc_stats_dst() != 0;
+    return g_st.peer.valid && (g_st.peer.flags & CAP_BC_STATS);
+}
 
 static int bc_group_frames(void)
 {
@@ -1339,7 +1390,7 @@ static int bc_open_group(void)
         } else {
             g_bc_close_due = 0;
         }
-        pkt_n = data_encode(0, payload, BC_FRAME, blocks);
+        pkt_n = data_encode(bc_reserved(), payload, BC_FRAME, blocks);
         return phy_build_stream(blocks, pkt_n, 1, PKT_TYP_BCAST, g_bc_rung,
                                 BURST_STREAM_RESYNC, TX_FEC_CC);   /* public */
     }
@@ -1368,7 +1419,7 @@ static int bc_open_group(void)
         }
         memcpy(payload + (first ? 3 : 2), g_bc_src + g_bc_src_off,
                (size_t)take);
-        pkt_n = data_encode(0, payload, BC_FRAME,
+        pkt_n = data_encode(bc_reserved(), payload, BC_FRAME,
                             blocks + (size_t)nf * (36 + 8 * BC_FRAME));
         g_bc_src_off += take;
         g_bc_seq++;
@@ -1406,7 +1457,7 @@ static int bc_open_group(void)
              * 250 bit/s and the rung is settled by the warm-up before the
              * operator speaks, not renegotiated mid-utterance. */
             if (g_bc_block_air >= g_bc_block_len && !g_bc_realtime
-                && g_st.peer.valid && (g_st.peer.flags & CAP_BC_STATS)
+                && bc_peer_stats()
                 && !(g_bc_complete && g_bc_src_off >= g_bc_src_len))
                 g_bc_eob_due = 1;   /* cut here; EOS ends the last block */
         }
@@ -1458,6 +1509,13 @@ static int bc_advance(int m, const rxs_event_t *ev)
         uint8_t out[1 + BC_FRAME];
         int nb = 0;
 
+        {   /* reserved: the sender and the named stats responder */
+            uint32_t r = 0;
+            for (j = 0; j < 20; j++)
+                r = (r << 1) | (b[j] & 1);
+            g_bc_rx_src = (int)((r >> 12) & 0xFF);
+            g_bc_rx_named = (int)((r >> 4) & 0xFF);
+        }
         for (j = 0, v = 0; j < 8; j++)
             v = (v << 1) | (b[20 + j] & 1);
         flags = v & ~BC_SEQ_MASK;
@@ -1479,11 +1537,14 @@ static int bc_advance(int m, const rxs_event_t *ev)
             if (dlen == 0 && !(flags & BC_EOS)) {
                 /* the EOB marker: a dataless SYNC group. Answer with a
                  * stats frame in the window the sender is now holding
-                 * open -- we declared CAP_BC_STATS, that is the deal */
-                g_bc_stat_due = 1;
+                 * open -- we declared CAP_BC_STATS, that is the deal --
+                 * unless the sender named another station to answer */
+                if (g_bc_rx_named == 0 || g_bc_rx_named == g_st.my_id)
+                    g_bc_stat_due = 1;
             } else if (!g_bc_evt_open) {
                 g_bc_evt_open = 1;
                 out[nb++] = (uint8_t)(BC_SYNC | g_bc_ptype);
+                out[nb++] = (uint8_t)g_bc_rx_src;   /* appended: sender */
                 usb_modem_emit(&g_modem, UP_EVT_BCAST, out, nb);
             }
             nb = 0;
@@ -1823,6 +1884,26 @@ static void follow_rung(double now)
     want |= 1 << (int)ladder_mode(req);
     if (g_last_rx_mode >= 0 && now - g_last_rx_t < RX_MODE_STALE_S)
         want |= 1 << g_last_rx_mode;
+    /* Addressed: a peer we are NOT talking to calls at the rung it holds
+     * for us, which is our stored request for it. Listen there too --
+     * but only within the part's budget of two detectors outside a walk
+     * (three cost the receiver its real-time margin). Reads the stored
+     * request: ctl_rx_request mutates and is never called on an
+     * inactive entry. */
+    if (g_st.my_id)
+        for (i = 0; i < ST_PEERS; i++) {
+            const st_link_t *pl = &g_st.peers[i];
+            int bit, nb2, w;
+            if (!pl->id || i == g_st.ai || pl->heard_t < 0.0
+                || now - pl->heard_t >= RX_MODE_STALE_S)
+                continue;
+            bit = 1 << (int)ladder_mode(pl->ctl.my_req < 0 ? 0
+                                                           : pl->ctl.my_req);
+            for (nb2 = 0, w = want | bit; w; w &= w - 1)
+                nb2++;
+            if (nb2 <= 2)
+                want |= bit;
+        }
     /* A receiver walking a burst is not running the preamble detector,
      * and muting rearms the search -- so muting one mid-burst would
      * throw away the rest of the transfer. Hold it until the walk
@@ -1864,6 +1945,7 @@ static void follow_rung(double now)
  * the ring until the ISR laps them. */
 #define TAP_FRAME (UP_HDR_LEN + AUDTAP_HDR + 2 * AUDTAP_MAX)
 #define TAP_ROOM (UM_TXQ - (UP_HDR_LEN + 1 + ST_MSG_MAX) \
+                  - (UP_HDR_LEN + 1)   /* its UP_EVT_MSG_FROM */ \
                   - (UP_HDR_LEN + UP_STATUS_LEN))
 typedef char tap_room_fits_a_frame[(TAP_ROOM >= TAP_FRAME) ? 1 : -1];
 static volatile int g_audio_tap;
@@ -2264,6 +2346,13 @@ int main(void)
                     if (ev.type == 1 && ev.hdr.typ == PKT_TYP_BCSTAT) {
                         const uint8_t *b2 = ev.bits;
                         int j2, v2, k2, by[8];
+                        if (g_st.my_id && bc_stats_dst()) {
+                            uint32_t r2 = 0;
+                            for (j2 = 0; j2 < 20; j2++)
+                                r2 = (r2 << 1) | (b2[j2] & 1);
+                            if ((int)((r2 >> 12) & 0xFF) != bc_stats_dst())
+                                continue;   /* not the responder we named */
+                        }
                         for (k2 = 0; k2 < 8; k2++) {
                             for (j2 = 0, v2 = 0; j2 < 8; j2++)
                                 v2 = (v2 << 1)
@@ -2541,7 +2630,12 @@ int main(void)
                         g_bc_stat_due = 0;
                         goto station_done;
                     }
-                    pn = data_encode(0, pl, 8, bits);
+                    pn = data_encode(((uint32_t)(g_st.my_id & 0xFF) << 12)
+                                         | ((uint32_t)(g_bc_rx_src & 0xFF)
+                                            << 4), pl, 8, bits);
+                    /* BCSTAT is an addressed type: its header seed names
+                     * the broadcaster, so no other station decodes it */
+                    packets_set_tx_addr(g_st.my_id ? g_bc_rx_src : 0);
                     {
                         /* transport at the NORMAL floor, always: BPSK
                          * 1/2 decodes at any SNR the stream itself

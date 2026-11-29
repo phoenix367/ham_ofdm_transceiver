@@ -33,6 +33,29 @@
 void packets_set_net_key(uint8_t key);
 uint8_t packets_net_key(void);
 
+/* STATION ADDRESSING (docs/link.md "Addressing"). The DESTINATION of a
+ * link or stats frame rides in the header CRC-8 seed beside the net key:
+ * seed = 0xFF ^ key ^ packets_addr_hash(dst) for the ADDRESSED types
+ * (DATA, EXT_DATA, BCSTAT). The CRC is linear in its seed and its
+ * polynomial has a constant term, so on a fixed header two seeds never
+ * give the same CRC: an error-free frame addressed to another station
+ * ALWAYS fails at the header -- before its data block, a burst walk, the
+ * ladder or the rung tracking see it -- at zero air cost. Id 0 means
+ * "unaddressed" and hashes to 0, so a station with addressing off builds
+ * and accepts exactly the frames it always did; an addressed station and
+ * an unaddressed one ignore each other's link frames. BEACON and BCAST
+ * are not addressed (public, unchanged). The tx address is set by the
+ * station immediately before each build (the header is encoded inside
+ * the build call); the rx address is this station's own id. Known alias:
+ * (key K, id d) is (key K ^ hash(d), id 0) on the air. */
+#define PKT_TYP_ADDRESSED(t) \
+    ((t) == PKT_TYP_DATA || (t) == PKT_TYP_EXT_DATA || (t) == PKT_TYP_BCSTAT)
+uint8_t packets_addr_hash(int id);   /* (id * 0x9D) & 0xFF: a bijection */
+void packets_set_tx_addr(int id);    /* destination of the next build */
+int packets_tx_addr(void);
+void packets_set_rx_addr(int id);    /* this station's own id; 0 = off */
+int packets_rx_addr(void);
+
 void header_encode(int ver, int typ, int mod, int spd, int len,
                    uint8_t out[HEADER_BITS]);
 

@@ -44,7 +44,7 @@ class FakeModem:
         self.written = []
         self.t = self
 
-    def submit(self, data, qos=2):
+    def submit(self, data, qos=2, dst=None):   # dst: station addressing
         self.submitted.append((bytes(data), qos))
 
     def write(self, data):          # self.t.write, the raw frame path

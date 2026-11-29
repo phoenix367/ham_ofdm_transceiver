@@ -102,7 +102,12 @@ unmeasured).  The LDPC matrix is a from-scratch IRA construction, not a
 standards matrix.  Streamed bursts, broadcast and the C stack are
 conv-FEC only.  The Python station does not mirror the C stack's
 capability handshake, pooled storage or block statistics --- it is the
-reference for the ladder and ARQ, not for the extensions.
+reference for the ladder and ARQ, not for the extensions.  It does
+mirror station addressing, the one extension that changes what a
+stop-and-wait station must do.  Addressing holds one conversation at
+a time: a station busy in a file transfer cannot be reached until it
+finishes, nothing handles hidden terminals, and with two boards the
+three-way case has been run in simulation only.
 
 The voice evaluation is bounded the same way as everything else: the
 codec's catastrophic-failure rate was measured on read speech one
@@ -132,7 +137,8 @@ fine-tuned vocoder, whose language-identification confidence gives the
 fine-tune a ready objective (\S\ref{sec:voice_status}); a second
 board-side channel that can fade --- an attenuator and a fading
 simulator in the wire --- so the block-statistics laws proven on the
-harness are proven on converters too; per-carrier bit-loading on the
+harness are proven on converters too; a third board, for three-way
+contention and the named statistics responder on the air; per-carrier bit-loading on the
 measured channel estimate; a 46.875\,Hz-spacing variant for very
 stable channels; and shrinking EXTREME's frequency-search range once
 AFC netting has converged, which is compute on the part.

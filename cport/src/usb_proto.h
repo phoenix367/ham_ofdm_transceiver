@@ -64,10 +64,16 @@ enum {
                             * data[] -- start a NON-ARQ broadcast. One
                             * command is one broadcast; nothing is ever
                             * retransmitted. */
-    UP_CMD_DISCONNECT = 0x07 /* -- : the host program is closing. Drops
+    UP_CMD_DISCONNECT = 0x07, /* -- : the host program is closing. Drops
                             * the "host attached" indication at once
                             * instead of after HOST_ALIVE_MS of missed
                             * pings; changes no station state. */
+    /* STATION ADDRESSING (UP_CAP_ADDR; docs/link.md "Addressing") */
+    UP_CMD_SUBMIT_TO = 0x08, /* dst:u8, qos:u8, data[] -- SUBMIT to a
+                            * named station (1..254). Refused (a log
+                            * line) when addressing is off or dst is
+                            * not another station. */
+    UP_CMD_PEERS   = 0x09  /* -- : answered by UP_EVT_PEERS */
 };
 
 /* device -> host */
@@ -79,14 +85,29 @@ enum {
     UP_RSP_PONG    = 0x85, /* token:u32le, echoed */
     UP_EVT_LOG     = 0x86, /* utf-8 text, no terminator */
     UP_EVT_AUDIO   = 0x87, /* int16le samples, debug tap, off by default */
-    UP_EVT_BCAST   = 0x88  /* received broadcast. flags:u8 (bit7 = start,
+    UP_EVT_BCAST   = 0x88, /* received broadcast. flags:u8 (bit7 = start,
                             * low nibble then carries the ptype; bit6 =
                             * EOS, payload is stats: frames_ok:u16le,
                             * frames_lost:u16le, snr_q8:i16le), else
                             * payload = reassembled data bytes as they
                             * decode -- STREAMED, the host stores or
                             * prints them; gaps are never repaired. */
+    UP_EVT_MSG_FROM = 0x89, /* src:u8 -- the station the NEXT
+                            * UP_EVT_MESSAGE came from (addressing on).
+                            * Always pushed together with that message,
+                            * never alone; a host that ignores it still
+                            * gets every message. */
+    UP_EVT_PEERS   = 0x8A  /* n:u8, then n x UP_PEER_ENTRY_LEN entries:
+                            * id:u8, flags:u8 (bit0 active, bit1 its
+                            * capability record held), req_rung:u8 (the
+                            * rung we ask it to send at), tx_rung:i8 (the
+                            * rung we would send at, -1 none), snr_q8:i16
+                            * (last frame heard), heard_age_s:u16 (0xFFFF
+                            * never), n_rx:u16, n_tx:u16 */
 };
+
+#define UP_PEER_ENTRY_LEN 12
+#define UP_PEERS_MAX 16        /* bound for decoders; a station has fewer */
 
 /* UP_CMD_CONFIG keys */
 enum {
@@ -180,7 +201,15 @@ enum {
      * `chirp` starts: default 280 -> 2700 (the modem band); widen it to
      * find a radio path's edges. Clamped to 50..5800, lo < hi */
     UP_CFG_CHIRP_LO     = 24,
-    UP_CFG_CHIRP_HI     = 25
+    UP_CFG_CHIRP_HI     = 25,
+    /* STATION ADDRESSING: this station's id, 0 = off (every frame as
+     * before), 1..254. Changing it starts the link over: queued and
+     * in-flight messages are dropped and every peer is forgotten. */
+    UP_CFG_STATION_ID   = 26,
+    /* where a plain SUBMIT goes (and whose record the status frame's
+     * peer_* fields describe): 1..254, 0 = none -- SUBMIT is then
+     * refused while addressing is on */
+    UP_CFG_PEER         = 27
 };
 
 /* --- payload layouts, all little-endian, all fixed size ------------- */
@@ -202,6 +231,9 @@ typedef struct {
 #define UP_CAP_BURST      (1u << 2)
 #define UP_CAP_AUDIO_TAP  (1u << 3)
 #define UP_CAP_BCAST      (1u << 4)
+#define UP_CAP_ADDR       (1u << 5)  /* station addressing: SUBMIT_TO,
+                                      * PEERS, MSG_FROM, config keys
+                                      * station_id / peer */
 
 typedef struct {
     int32_t  rung;           /* current tx rung, -1 = none yet */
@@ -246,6 +278,11 @@ typedef struct {
                               * limit (UP_CFG_MAX_TRIES), saturating.
                               * Absent from an older firmware's frame --
                               * which never dropped one: decode as 0. */
+    /* station addressing; 0 when off, and from an older firmware */
+    uint8_t  station_id;     /* this station's id */
+    uint8_t  dst;            /* default destination (UP_CFG_PEER); the
+                              * peer_* fields above describe ITS record */
+    uint8_t  active;         /* the peer the station is talking to now */
 } up_status_t;
 
 /* "no reading" -- must equal TEMP_Q8_NONE in src/temp.h */
@@ -258,7 +295,7 @@ typedef struct {
  * refused the frame, and the board simply stopped pushing status --
  * enumeration and commands all still worked, which is what made it
  * look like a firmware hang rather than an arithmetic slip. */
-#define UP_STATUS_LEN 46
+#define UP_STATUS_LEN 49
 
 /* the status frame carried no rung_now (firmware older than this field) */
 #define UP_RUNG_ABSENT ((int8_t)-128)

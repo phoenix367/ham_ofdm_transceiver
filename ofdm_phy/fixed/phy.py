@@ -2,8 +2,10 @@
 TX/RX, so the link layer (LinkStation) can run the full fixed pipeline.
 
 Interface parity with the float chain:
-  build_frame(pkt, mode, mod, spd) -> float audio in [-1, 1)
-  demod_frame_auto(samples, prev_data_llrs) -> (packet, stats, mode)
+  build_frame(pkt, mode, mod, spd, addr=0) -> float audio in [-1, 1)
+  demod_frame_auto(samples, prev_data_llrs, addr=0) -> (packet, stats, mode)
+addr is the destination (build) or the receiving station's own id (demod),
+per call because one adapter may serve several stations (demo_wav.py).
 where stats is the FixedRxStats the receiver filled in (header, snr_db,
 cfo_hz, harq_combined, start_sample) and mode auto-detection works exactly
 like the float demod_frame_auto: try each link mode's receiver in turn --
@@ -36,11 +38,14 @@ class FixedPHY:
             self._rx[mode] = FixedReceiver(mode, calibrate=self.calibrate)
         return self._rx[mode]
 
-    def build_frame(self, pkt, mode: LinkMode, mod, spd) -> np.ndarray:
-        sig16 = self._get_tx(mode).build_frame(pkt, mod=mod, spd=spd)
+    def build_frame(self, pkt, mode: LinkMode, mod, spd,
+                    addr: int = 0) -> np.ndarray:
+        sig16 = self._get_tx(mode).build_frame(pkt, mod=mod, spd=spd,
+                                               addr=addr)
         return sig16.astype(np.float64) / 32768.0
 
-    def demod_frame_auto(self, real_signal: np.ndarray, prev_data_llrs=None):
+    def demod_frame_auto(self, real_signal: np.ndarray, prev_data_llrs=None,
+                         addr: int = 0):
         x = np.asarray(real_signal, dtype=np.float64)
         peak = float(np.max(np.abs(x))) if len(x) else 0.0
         if peak <= 0.0:
@@ -50,6 +55,7 @@ class FixedPHY:
         last_exc = None
         for mode in LinkMode:
             rx = self._get_rx(mode)
+            rx.addr = addr
             try:
                 pkt, *_ = rx.receive(x16, prev_data_llrs=prev_data_llrs)
                 return pkt, rx.last_stats, mode

@@ -245,6 +245,53 @@ int main(void)
         check("net key: keyed header round-trips, foreign/other-net fail, beacon public", ok);
     }
 
+    /* STATION ADDRESSING (packets.c): the destination rides in the header
+     * seed of the addressed types. Golden against the Python twin; every
+     * other id fails EXACTLY (not 1 in 256: the CRC is linear in its seed);
+     * BEACON/BCAST are untouched by either address; id 0 is today's CRC. */
+    {
+        uint8_t hb[HEADER_BITS], h0[HEADER_BITS], hp[HEADER_BITS];
+        int ver, typ, mod, spd, len, ok = 1, id, typs[3], k, leaks = 0;
+        typs[0] = PKT_TYP_DATA; typs[1] = PKT_TYP_EXT_DATA;
+        typs[2] = PKT_TYP_BCSTAT;
+        packets_set_net_key(0x5A);
+        packets_set_tx_addr(3);
+        header_encode(1, PKT_TYP_DATA, 1, 2, 180, hb);
+        ok &= memcmp(hb, HDR_ADDR_WANT, HEADER_BITS) == 0;
+        check("addressing: header golden matches the Python twin", ok);
+        ok = 1;
+        for (k = 0; k < 3; k++) {
+            packets_set_tx_addr(3);
+            header_encode(1, typs[k], 0, 0, 100, hb);
+            for (id = 0; id < 256; id++) {
+                int r;
+                packets_set_rx_addr(id);
+                r = header_decode(hb, &ver, &typ, &mod, &spd, &len);
+                if ((r == 0) != (id == 3))
+                    leaks++;
+            }
+        }
+        ok &= leaks == 0;
+        /* id 0 on both ends: identical to the unaddressed header */
+        packets_set_tx_addr(0);
+        header_encode(1, PKT_TYP_DATA, 1, 2, 180, h0);
+        packets_set_tx_addr(9);
+        header_encode(1, PKT_TYP_BCAST, 1, 2, 180, hp);  /* not addressed */
+        packets_set_rx_addr(0);
+        ok &= header_decode(h0, &ver, &typ, &mod, &spd, &len) == 0;
+        packets_set_rx_addr(17);
+        ok &= header_decode(h0, &ver, &typ, &mod, &spd, &len) != 0;
+        ok &= header_decode(hp, &ver, &typ, &mod, &spd, &len) == 0
+              && typ == PKT_TYP_BCAST;
+        packets_set_tx_addr(0);
+        packets_set_rx_addr(0);
+        packets_set_net_key(0);
+        header_encode(1, PKT_TYP_DATA, 1, 2, 180, h0);
+        ok &= memcmp(h0, HDR_BITS_WANT, HEADER_BITS) == 0;
+        check("addressing: only the addressed id passes (3 types x 256 ids), "
+              "broadcast and id 0 unchanged", ok);
+    }
+
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

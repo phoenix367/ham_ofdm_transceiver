@@ -33,11 +33,11 @@ class LoopPHY:
     def __init__(self, n=1200):
         self.n, self.last, self.src = n, None, None
 
-    def build_frame(self, pkt, mode, mod, spd):
+    def build_frame(self, pkt, mode, mod, spd, addr=0):
         self.last = pkt
         return np.zeros(self.n)
 
-    def demod_frame_auto(self, samples, prev_data_llrs=None):
+    def demod_frame_auto(self, samples, prev_data_llrs=None, addr=0):
         return self.src.last, _Stats(), None
 
 

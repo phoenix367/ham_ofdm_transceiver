@@ -221,6 +221,9 @@ int main(void)
         in.temp_q8 = (int16_t)(37 * 256);
         in.rung_now = 9;
         in.dropped = 1234;
+        in.station_id = 5;
+        in.dst = 7;
+        in.active = 9;
         n = up_encode_status(&in, exact, (int)sizeof(exact));
         memset(&out3, 0, sizeof(out3));
         check("status encodes into UP_HDR_LEN + UP_STATUS_LEN exactly",
@@ -251,6 +254,16 @@ int main(void)
             check("the dropped-message count survives the round trip",
                   up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
                                    &o43) == 0 && o43.dropped == 1234);
+            /* station addressing: three bytes at 46..48, and a 46-byte
+             * frame (a firmware without addressing) reads them as 0 */
+            check("station id, destination and active peer round-trip",
+                  up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
+                                   &o43) == 0 && o43.station_id == 5
+                  && o43.dst == 7 && o43.active == 9);
+            check("a 46-byte status decodes, addressing absent = 0",
+                  up_decode_status(exact + UP_HDR_LEN, 46, &o43) == 0
+                  && o43.station_id == 0 && o43.dst == 0 && o43.active == 0
+                  && o43.dropped == 1234);
             check("a 44-byte status decodes, dropped absent = 0",
                   up_decode_status(exact + UP_HDR_LEN, 44, &o43) == 0
                   && o43.dropped == 0 && o43.rung_now == 9);

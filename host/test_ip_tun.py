@@ -37,7 +37,7 @@ class FakeModem:
     def __init__(self):
         self.submitted = []
 
-    def submit(self, data, qos=2):
+    def submit(self, data, qos=2, dst=None):   # dst: station addressing
         self.submitted.append((bytes(data), qos))
 
 

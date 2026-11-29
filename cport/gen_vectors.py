@@ -474,6 +474,9 @@ def gen_vectors():
     hdr = Header(ver=1, typ=PacketType.DATA, mod=ModType.QPSK,
                  spd=CCSpeed.R23, len=180)
     out.append(carr("HDR_BITS_WANT", hdr.encode(), "uint8_t"))
+    # station addressing: the destination in the header seed (twin check)
+    out.append(carr("HDR_ADDR_WANT", hdr.encode(net_key=0x5A, addr=3),
+                    "uint8_t"))
     dpkt = Data(reserved=0x5A5A5, payload=bytes(range(17)))
     out.append(carr("DATA_BITS_WANT", dpkt.encode(), "uint8_t"))
     out.append(carr("DATA_PAYLOAD", np.frombuffer(dpkt.payload, np.uint8),

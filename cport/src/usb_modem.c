@@ -23,9 +23,9 @@ static int txq_push(usb_modem_t *m, const uint8_t *f, int n)
 
 static void emit(usb_modem_t *m, uint8_t type, const void *p, int len)
 {
-    /* holds the config query's worst case (384, see there): at 256 the
+    /* holds the config query's worst case (448, see there): at 256 the
      * longest line was silently truncated by the clamp below */
-    uint8_t f[UP_HDR_LEN + 384];
+    uint8_t f[UP_HDR_LEN + 448];
     int n;
     if (len > (int)sizeof(f) - UP_HDR_LEN)
         len = (int)sizeof(f) - UP_HDR_LEN;
@@ -99,9 +99,67 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
             int qos = p[0];
             if (qos < 0 || qos > 2)
                 qos = 2;
-            if (station_submit(m->st, p + 1, len - 1, qos) != 0)
+            if (m->st->my_id && !m->st->default_dst)
+                emit(m, UP_EVT_LOG, "submit refused: addressing is on and "
+                     "no destination is set (config peer N)", 75);
+            else if (station_submit(m->st, p + 1, len - 1, qos) != 0)
                 emit(m, UP_EVT_LOG, "submit refused: queue or store full",
                      36);
+        }
+        break;
+
+    case UP_CMD_SUBMIT_TO:
+        /* dst, qos, then the message */
+        if (len >= 3) {
+            int qos = p[1];
+            if (qos < 0 || qos > 2)
+                qos = 2;
+            if (!m->st->my_id)
+                emit(m, UP_EVT_LOG, "submit refused: addressing is off "
+                     "(config station_id N)", 56);
+            else if (station_submit_to(m->st, p[0], p + 2, len - 2, qos)
+                     != 0)
+                emit(m, UP_EVT_LOG, "submit refused: bad destination, "
+                     "queue or store full", 52);
+        }
+        break;
+
+    case UP_CMD_PEERS:
+        {   /* the peer table, one fixed-size entry each */
+            uint8_t e[1 + UP_PEERS_MAX * UP_PEER_ENTRY_LEN];
+            int k, cnt = 0, id;
+            for (k = 0; k < UP_PEERS_MAX
+                        && (id = station_peer_at(m->st, k)) != 0; k++) {
+                st_link_t l;
+                uint8_t *q = e + 1 + cnt * UP_PEER_ENTRY_LEN;
+                int age = 0xFFFF, snr;
+                if (!station_peer_link(m->st, id, &l))
+                    continue;
+                if (l.heard_t >= 0.0) {
+                    double a = m->now - l.heard_t;
+                    age = a < 0.0 ? 0 : a > 65534.0 ? 65534 : (int)a;
+                }
+                snr = (int)(l.last_snr * 256.0);
+                if (snr > 32767) snr = 32767;
+                if (snr < -32768) snr = -32768;
+                q[0] = (uint8_t)id;
+                q[1] = (uint8_t)((id == m->st->peer_id ? 1 : 0)
+                                 | (l.peer.valid ? 2 : 0));
+                q[2] = (uint8_t)l.ctl.my_req;
+                q[3] = (uint8_t)(int8_t)station_peer_tx_rung(m->st, id,
+                                                             m->now);
+                q[4] = (uint8_t)(snr & 0xFF);
+                q[5] = (uint8_t)((snr >> 8) & 0xFF);
+                q[6] = (uint8_t)(age & 0xFF);
+                q[7] = (uint8_t)(age >> 8);
+                q[8] = (uint8_t)(l.n_rx & 0xFF);
+                q[9] = (uint8_t)((l.n_rx >> 8) & 0xFF);
+                q[10] = (uint8_t)(l.n_tx & 0xFF);
+                q[11] = (uint8_t)((l.n_tx >> 8) & 0xFF);
+                cnt++;
+            }
+            e[0] = (uint8_t)cnt;
+            emit(m, UP_EVT_PEERS, e, 1 + cnt * UP_PEER_ENTRY_LEN);
         }
         break;
 
@@ -115,13 +173,14 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
              * newlib's syscall stubs behind it (the link broke on
              * _isatty; station_diag_format's snprintf never linked
              * because only consoles call it). */
-            /* sized by the WORST case, not the typical one: 203 bytes of
-             * labels + 16 ints of up to 11 chars ("-2147483648") = 379.
+            /* sized by the WORST case, not the typical one: 223 bytes of
+             * labels + 18 ints of up to 11 chars ("-2147483648") = 421.
+             * (379 before station_id/peer.)
              * It was 224 against a 245-byte worst case before the PTT
              * fields -- unreachable only because nobody had yet set
              * burst_window (unclamped) to an 11-char value. Add a field,
              * grow this AND emit()'s frame buffer. */
-            char msg[384], *q = msg;
+            char msg[448], *q = msg;
             q = um_str(q, "config: rung_ceiling ");
             q = um_num(q, m->st->my_max_rung);
             q = um_str(q, "  win_max ");
@@ -138,6 +197,10 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
             q = um_num(q, (int)station_freq_trim_total(m->st));
             q = um_str(q, "  max_tries ");
             q = um_num(q, m->st->max_tries);
+            q = um_str(q, "  station_id ");
+            q = um_num(q, m->st->my_id);
+            q = um_str(q, "  peer ");
+            q = um_num(q, m->st->default_dst);
             if (m->chan) {
                 q = um_str(q, "  chan_snr ");
                 q = um_num(q, m->chan->snr_db);
@@ -259,6 +322,15 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
                 if (m->chirp_hi)
                     *m->chirp_hi = v < 50 ? 50 : v > 5800 ? 5800 : (int)v;
                 break;
+            case UP_CFG_STATION_ID:
+                if (station_set_id(m->st, (int)v) != 0)
+                    emit(m, UP_EVT_LOG, "station_id: 0 (off) or 1..254",
+                         30);
+                break;
+            case UP_CFG_PEER:
+                if (station_set_dst(m->st, (int)v) != 0)
+                    emit(m, UP_EVT_LOG, "peer: 0 (none) or 1..254", 24);
+                break;
             default: break;
             }
         }
@@ -300,6 +372,7 @@ void usb_modem_init(usb_modem_t *m, station_t *st, const uint8_t uid[12],
     m->info.caps = caps;
     m->info.sample_rate = 12000;
     m->info.msg_max = ST_MSG_MAX;
+    m->info.caps |= UP_CAP_ADDR;   /* the station always can */
     /* what the station declares to its PEER over the air: the link
      * layer's own abilities plus broadcast if this build has it */
     st->fw_ver = fw_ver;
@@ -320,18 +393,30 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
     while (m->delivered_seen < m->st->delivered_n) {
         const uint8_t *msg = station_delivered(m->st, m->delivered_seen);
         int len = m->st->delivered_len[m->delivered_seen];
+        int src = station_delivered_src(m->st, m->delivered_seen);
         m->delivered_seen++;
         if (msg && len > 0 && len <= ST_MSG_MAX) {
             /* static: a 2 kB message twice over is not for the stack */
             static uint8_t body[1 + ST_MSG_MAX];
             static uint8_t out[UP_HDR_LEN + 1 + ST_MSG_MAX];
-            int n;
+            uint8_t from[UP_HDR_LEN + 1], s8 = (uint8_t)src;
+            int n, nf = 0;
             body[0] = 2;                    /* qos: bulk */
             memcpy(body + 1, msg, (size_t)len);
             n = up_encode(UP_EVT_MESSAGE, body, len + 1, out,
                           (int)sizeof(out));
-            if (n > 0)
+            if (src)    /* the sender rides immediately before it */
+                nf = up_encode(UP_EVT_MSG_FROM, &s8, 1, from,
+                               (int)sizeof(from));
+            /* both or neither: a source event without its message would
+             * be attributed to the next one */
+            if (n > 0 && nf >= 0 && n + nf <= UM_TXQ - m->txq_len) {
+                if (nf > 0)
+                    txq_push(m, from, nf);
                 txq_push(m, out, n);
+            } else if (n > 0) {
+                m->dropped++;
+            }
         }
     }
     /* the log is drained once its contents are on the wire; leaving it
@@ -372,6 +457,30 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
         s.peer_codecs = (uint8_t)(m->st->peer.valid ? m->st->peer.codecs : 0);
         s.dropped = (uint16_t)(m->st->stats.dropped > 0xFFFF
                                    ? 0xFFFF : m->st->stats.dropped);
+        s.station_id = (uint8_t)m->st->my_id;
+        s.dst = (uint8_t)m->st->default_dst;
+        s.active = (uint8_t)m->st->peer_id;
+        if (m->st->my_id && m->st->default_dst
+            && m->st->default_dst != m->st->peer_id) {
+            /* the peer_* fields describe the default destination -- the
+             * record file splitting sizes against -- not whichever
+             * station the link happens to be talking to */
+            st_link_t l;
+            memset(&l, 0, sizeof(l));
+            station_peer_link(m->st, m->st->default_dst, &l);
+            s.peer_state = (uint8_t)(l.peer.valid
+                                         ? (l.caps_confirmed ? 3 : 2)
+                                         : (l.peer.legacy ? 1 : 0));
+            s.peer_caps = (uint8_t)l.peer.flags;
+            s.peer_msg_max = (uint16_t)l.peer.msg_max;
+            s.peer_win_max = (uint8_t)l.peer.win_max;
+            s.peer_max_rung1 = (uint8_t)(l.peer.valid && l.peer.max_rung >= 0
+                                             ? l.peer.max_rung + 1 : 0);
+            s.peer_codecs = (uint8_t)(l.peer.valid ? l.peer.codecs : 0);
+            s.rung_now = (int8_t)station_peer_tx_rung(m->st,
+                                                      m->st->default_dst,
+                                                      now);
+        }
         n = up_encode_status(&s, out, (int)sizeof(out));
         if (n > 0)
             txq_push(m, out, n);

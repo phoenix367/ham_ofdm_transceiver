@@ -107,6 +107,20 @@ received or delivered.  The one tool that went quiet while its own
 broadcast was still on the air, the voice broadcaster, now runs a
 keepalive thread.
 
+\paragraph{Who sent it.}  Station addressing (\S\ref{sec:addressing})
+reaches the host as additions only: a submit command that names its
+destination, a peer-table query and its event, the station id and
+default destination as configuration keys 26 and 27, three bytes
+appended to the status frame (now 49), and a capability bit in INFO
+that tells a console the commands exist.  The sender of a delivered
+message travels in a \emph{separate} event pushed immediately before
+the unchanged message event, and the two go into the USB queue
+together or not at all.  Folding the source into the message event
+would have been tidier and wrong: an older console would have
+discarded the new event type while the board had already acknowledged
+the message on the air, and the message would have been lost without
+a trace on either side.
+
 \begin{figure}[htbp]
     \centering
     \includegraphics[width=0.92\textwidth]{images/usb_session_seq.png}

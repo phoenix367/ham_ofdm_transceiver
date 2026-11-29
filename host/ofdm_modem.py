@@ -55,8 +55,15 @@ MAX_PAYLOAD = 3336
 
 CMD_INFO, CMD_SUBMIT, CMD_CONFIG, CMD_PING, CMD_RESET = 1, 2, 3, 4, 5
 CMD_DISCONNECT = 7     # the host program is closing; no payload
+# station addressing (UP_CAP_ADDR): submit to a named station, list peers
+CMD_SUBMIT_TO, CMD_PEERS = 8, 9
 RSP_INFO, EVT_MESSAGE, EVT_STATUS, EVT_DIAG, RSP_PONG, EVT_LOG, EVT_AUDIO = (
     0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87)
+# EVT_MSG_FROM (src:u8) rides immediately before the EVT_MESSAGE it names;
+# events() folds it into that message as "src"
+EVT_MSG_FROM, EVT_PEERS = 0x89, 0x8A
+UP_CAP_ADDR = 1 << 5
+PEER_ENTRY_LEN = 12
 
 CFG = {"rung_ceiling": 1, "burst_window": 2, "burst_stream": 3,
        "freq_trim_mhz": 4, "audio_tap": 5, "anchor": 6,
@@ -91,7 +98,11 @@ CFG = {"rung_ceiling": 1, "burst_window": 2, "burst_stream": 3,
        "bc_hold": 23,
        # the test chirp's sweep range, Hz (default 280 -> 2700), read
        # when a `chirp` starts
-       "chirp_lo": 24, "chirp_hi": 25}
+       "chirp_lo": 24, "chirp_hi": 25,
+       # STATION ADDRESSING: this board's id (0 = off, 1..254; changing
+       # it starts the link over) and the default destination of a
+       # plain submit (0 = none: refused while addressing is on)
+       "station_id": 26, "peer": 27}
 
 # Voice codecs, as declared in the capability record (station.h CODEC_*).
 # The board has no codec of its own -- it moves bytes -- so the program
@@ -104,7 +115,27 @@ CODEC_CODEC2_450 = 1 << 2
 
 TYPE_NAME = {RSP_INFO: "info", EVT_MESSAGE: "message", EVT_STATUS: "status",
              EVT_DIAG: "diag", RSP_PONG: "pong", EVT_LOG: "log",
-             EVT_AUDIO: "audio"}
+             EVT_AUDIO: "audio", EVT_PEERS: "peers"}
+
+
+def decode_peers(p):
+    """EVT_PEERS: the station's peer table (cport/src/usb_proto.h)."""
+    if not p:
+        return []
+    n = p[0]
+    out = []
+    for k in range(n):
+        o = 1 + k * PEER_ENTRY_LEN
+        if o + PEER_ENTRY_LEN > len(p):
+            break
+        pid, flags, req, tx = p[o], p[o + 1], p[o + 2], struct.unpack_from("<b", p, o + 3)[0]
+        snr_q8, age, n_rx, n_tx = struct.unpack_from("<hHHH", p, o + 4)
+        out.append({"id": pid, "active": bool(flags & 1),
+                    "record": bool(flags & 2), "req_rung": req,
+                    "tx_rung": tx, "snr_db": snr_q8 / 256.0,
+                    "heard_age_s": None if age == 0xFFFF else age,
+                    "n_rx": n_rx, "n_tx": n_tx})
+    return out
 
 
 def encode(type_, payload=b""):
@@ -211,6 +242,12 @@ def decode_status(p):
         d["peer_codecs"] = p[43]
     if len(p) >= 46:
         d["dropped"] = struct.unpack_from("<H", p, 44)[0]
+    # station addressing: this board's id, its default destination (whose
+    # record the peer_* fields describe) and the station it is talking to
+    # now; 0 when off or from an older firmware
+    d["station_id"] = p[46] if len(p) >= 49 else 0
+    d["dst"] = p[47] if len(p) >= 49 else 0
+    d["active"] = p[48] if len(p) >= 49 else 0
     if len(p) >= 43:
         # the rung the NEXT frame would use, as opposed to "rung" above
         # which is the last one transmitted. -1 = none yet; None here
@@ -522,8 +559,19 @@ class OfdmModem:
         p = self._await(RSP_PONG, timeout)
         return p is not None and struct.unpack("<I", p)[0] == token
 
-    def submit(self, data, qos=2):
-        self.t.write(encode(CMD_SUBMIT, bytes([qos]) + data))
+    def submit(self, data, qos=2, dst=None):
+        """Queue a message. With dst (1..254, addressing on) it goes to
+        that station; without, to the board's default destination."""
+        if dst:
+            self.t.write(encode(CMD_SUBMIT_TO, bytes([dst, qos]) + data))
+        else:
+            self.t.write(encode(CMD_SUBMIT, bytes([qos]) + data))
+
+    def peers(self, timeout=2.0):
+        """The board's peer table (addressing), or None on no answer."""
+        self.t.write(encode(CMD_PEERS))
+        p = self._await(EVT_PEERS, timeout)
+        return decode_peers(p) if p is not None else None
 
     def config(self, key, value):
         self.t.write(encode(CMD_CONFIG,
@@ -546,10 +594,18 @@ class OfdmModem:
         while self.q:
             t, p = self.q.popleft()
             name = TYPE_NAME.get(t, f"0x{t:02x}")
+            if t == EVT_MSG_FROM:
+                # the board pushes it together with the message it names
+                self._next_src = p[0] if p else 0
+                continue
             if t == EVT_STATUS:
                 yield name, decode_status(p)
             elif t == EVT_MESSAGE:
-                yield name, {"qos": p[0], "data": p[1:]}
+                yield name, {"qos": p[0], "data": p[1:],
+                             "src": getattr(self, "_next_src", 0)}
+                self._next_src = 0
+            elif t == EVT_PEERS:
+                yield name, decode_peers(p)
             elif t == EVT_DIAG:
                 ev = p[0]
                 a, b, c, d, ms = struct.unpack_from("<iiiiI", p, 1)

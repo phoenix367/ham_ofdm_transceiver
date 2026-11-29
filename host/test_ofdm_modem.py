@@ -15,7 +15,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ofdm_modem import (OfdmModem, Parser, encode, decode_status,  # noqa
-                        CMD_PING, EVT_STATUS, EVT_DIAG, RSP_PONG)
+                        CMD_PING, EVT_STATUS, EVT_DIAG, RSP_PONG,
+                        UP_CAP_ADDR)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EMU = os.path.join(ROOT, "cport", "build", "usb_modem_emu")
@@ -70,6 +71,28 @@ def main():
             check("submitted message shows in a queue depth",
                   sum(st["queues"]) >= 1 or st["pending"],
                   f"queues={st['queues']} pending={st['pending']}")
+
+        # station addressing: the board takes an id and a destination,
+        # reports both in its status, accepts SUBMIT_TO and lists peers
+        if info:
+            check("INFO advertises station addressing",
+                  bool(info["caps"] & UP_CAP_ADDR))
+        m.config("station_id", 5)
+        m.config("peer", 7)
+        m.submit(b"TO NINE", qos=1, dst=9)
+        st = None
+        for _ in range(8):
+            for name, payload in m.events(timeout=0.3):
+                if name == "status":
+                    st = payload
+        check("status reports the station id and its destination",
+              st is not None and st["station_id"] == 5 and st["dst"] == 7,
+              f"{st and (st['station_id'], st['dst'], st['active'])}")
+        check("SUBMIT_TO is queued", st is not None
+              and (sum(st["queues"]) >= 1 or st["pending"]))
+        peers = m.peers()
+        check("PEERS answers with the table", isinstance(peers, list)
+              and all(0 < e["id"] < 255 for e in peers), f"{peers}")
 
         check("no resyncs on a clean link", m.parser.resyncs == 0,
               f"{m.parser.resyncs}")

@@ -32,6 +32,14 @@ Channel model per direction, independently realized: propagation delay
 active signal → half-duplex mute (a transmitting station hears only its
 own noise floor).
 
+`--stations N` (default 2) exposes `s1.sock` … `sN.sock` on ONE shared
+channel for station addressing (`ofdm_console ... --id K`,
+[link.md](link.md#addressing-several-stations-on-one-channel)): every
+receiver hears the sum of the other stations, so two keying at once
+collide. Fading and delay are then per transmitter (one realization
+heard by every receiver) rather than per pair; with two stations the
+model above is unchanged. `--audio` stays two-station (L/R).
+
 Configuration at runtime through `chanctl.py`:
 
 ```bash

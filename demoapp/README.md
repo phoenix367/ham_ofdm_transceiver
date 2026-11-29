@@ -42,6 +42,22 @@ python3 chanctl.py snr_db=-5 fading_hz=0.2 delay_ms=25
 python3 chanctl.py                    # show current config
 ```
 
+**Several stations on one channel** (station addressing,
+`docs/link.md` "Addressing"): start the driver with `--stations N` and
+give each console an id. Every receiver hears the sum of the others, so
+two stations keying at once collide.
+
+```bash
+python3 driver.py --stations 3 --time-scale 8
+./build/ofdm_console /tmp/ofdmchan/s1.sock S1 --id 1
+./build/ofdm_console /tmp/ofdmchan/s2.sock S2 --id 2
+./build/ofdm_console /tmp/ofdmchan/s3.sock S3 --id 3
+# in S3:  to 1  /  send hello  /  to 2  /  send hello  /  peers
+```
+
+A station talks to one peer at a time; a call that arrives
+mid-conversation is dropped and retried by its sender's ARQ.
+
 App commands: `send <text>` (interactive class), `sendfile <path>`
 (file transfer over the bulk class; files are split into 3 KB parts,
 each one burst-ARQ transfer — up to ~24 KB per file with the default

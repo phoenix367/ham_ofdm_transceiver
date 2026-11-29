@@ -244,22 +244,10 @@ static int phy_receive_unused(void *ctx, const int16_t *s, int n,
  * itself never looks inside a payload. */
 static int frame_is_streamed(const uint8_t *bits, int nbits, int *ack_req)
 {
-    lc_word_t lc;
-    uint32_t reserved = 0;
-    int i, v = 0;
-
-    if ((nbits - 36) / 8 < BURST_SUBHDR)
-        return 0;
-    for (i = 0; i < 20; i++)
-        reserved = (reserved << 1) | (bits[i] & 1);
-    lc_unpack(reserved, &lc);
-    if (lc.flags != FLAG_BURST_DATA)
-        return 0;
-    for (i = 0; i < 8; i++)
-        v = (v << 1) | (bits[20 + i] & 1);
-    if (ack_req) /* sub-header byte 1, bit 7 */
-        *ack_req = bits[20 + 8] & 1;
-    return (v & BURST_SUB_STREAMED) != 0;
+    /* the station's reading: with addressing a source byte precedes the
+     * sub-header, and a source id >= 128 at the old offset would look
+     * like the marker */
+    return station_frame_streamed(&g_st, bits, nbits, ack_req);
 }
 
 /* ---------------- helpers ---------------- */
@@ -570,6 +558,9 @@ static int inflate_part(const uint8_t *in, int n)
     return rc == Z_STREAM_END ? 1 : 0;
 }
 
+/* station addressing: who sent what is being delivered (0 = none) */
+static int g_rx_from;
+
 static void store_file(const uint8_t *msg, int len, int zipped)
 {
     const char *name = (const char *)msg + 1 + strlen(FILE_TAG);
@@ -675,6 +666,9 @@ static void store_file(const uint8_t *msg, int len, int zipped)
             printf("\n%s [%s] << file '%s' (%d bytes, %d parts) stored as "
                    "%s\n> ", tstamp(), g_name, name, g_rxfile.out_total,
                    n_parts, g_rxfile.path);
+        if (g_rx_from)
+            printf("%s [%s]    (from station %d)\n> ", tstamp(), g_name,
+                   g_rx_from);
     } else {
         printf("\n%s [%s] << file '%s': part %d/%d (%d bytes so far)\n> ",
                tstamp(), g_name, name, part + 1, n_parts,
@@ -688,13 +682,18 @@ static void handle_delivered(int before)
     for (i = before; i < g_st.delivered_n; i++) {
         const uint8_t *m = station_delivered(&g_st, i);
         int len = g_st.delivered_len[i];
+        g_rx_from = station_delivered_src(&g_st, i);
         if (len > 1 + (int)strlen(FILE_TAG)
             && FILE_IS_MAGIC(m[0])
             && !memcmp(m + 1, FILE_TAG, strlen(FILE_TAG))) {
             store_file(m, len, FILE_IS_ZIPPED(m[0]));
         } else {
-            printf("\n%s [%s] << message (%d bytes): ", tstamp(), g_name,
-                   len);
+            if (g_rx_from)
+                printf("\n%s [%s] << message from %d (%d bytes): ",
+                       tstamp(), g_name, g_rx_from, len);
+            else
+                printf("\n%s [%s] << message (%d bytes): ", tstamp(),
+                       g_name, len);
             fwrite(m, 1, (size_t)(len < 120 ? len : 120), stdout);
             printf("\n> ");
         }
@@ -837,12 +836,20 @@ static void usb_send_frame(uint8_t type, const void *payload, int len)
         printf("%s [%s] usb write failed\n", tstamp(), g_name);
 }
 
-static void usb_submit(const uint8_t *data, int len, int qos)
+/* to a named station (SUBMIT_TO) when dst > 0, else the board's peer */
+static void usb_submit_to(int dst, const uint8_t *data, int len, int qos)
 {
-    static uint8_t body[1 + USB_MSG_CAP];
+    static uint8_t body[2 + USB_MSG_CAP];
     if (len > usb_msg_max()) {
         printf("%s [%s] message exceeds the board's %d-byte limit\n",
                tstamp(), g_name, usb_msg_max());
+        return;
+    }
+    if (dst > 0) {
+        body[0] = (uint8_t)dst;
+        body[1] = (uint8_t)qos;
+        memcpy(body + 2, data, (size_t)len);
+        usb_send_frame(UP_CMD_SUBMIT_TO, body, len + 2);
         return;
     }
     body[0] = (uint8_t)qos;
@@ -850,13 +857,24 @@ static void usb_submit(const uint8_t *data, int len, int qos)
     usb_send_frame(UP_CMD_SUBMIT, body, len + 1);
 }
 
+static void usb_submit(const uint8_t *data, int len, int qos)
+{
+    usb_submit_to(0, data, len, qos);
+}
+
+/* the destination a file in flight was started for: a `to` typed during
+ * the transfer must not split one file across two stations */
+static int g_upart_dst;
+/* the sender of the next UP_EVT_MESSAGE (UP_EVT_MSG_FROM) */
+static int g_umsg_from;
+
 static void usb_pump_file(void)
 {
     if (!g_upart_n || !g_ust_valid)
         return;
     while (g_upart_sent < g_upart_n && g_ust.q_bulk < USB_INFLIGHT) {
-        usb_submit(g_uparts[g_upart_sent], g_upart_len[g_upart_sent],
-                   QOS_BULK);
+        usb_submit_to(g_upart_dst, g_uparts[g_upart_sent],
+                      g_upart_len[g_upart_sent], QOS_BULK);
         g_ust.q_bulk++;          /* provisional; the next status corrects */
         g_upart_sent++;
     }
@@ -958,6 +976,8 @@ static void usb_sendfile(const char *path)
         g_upart_len[i] = head + dlen;
     }
     g_upart_n = n_parts;
+    /* addressed: pin the destination now (see g_upart_dst) */
+    g_upart_dst = g_ust_valid && g_ust.station_id ? g_ust.dst : 0;
     g_upart_sent = 0;
     snprintf(g_upfile, sizeof(g_upfile), "%s", base);
     if (magic == FILE_MAGIC_WZ)
@@ -994,9 +1014,40 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             usb_pump_bcfile();
         }
         break;
+    case UP_EVT_MSG_FROM:
+        /* pushed together with the message it names */
+        g_umsg_from = len >= 1 ? pl[0] : 0;
+        break;
+    case UP_EVT_PEERS:
+        if (len >= 1) {
+            int k, n = pl[0];
+            printf("\n%s [%s] peers (%d):\n", tstamp(), g_name, n);
+            for (k = 0; k < n && 1 + (k + 1) * UP_PEER_ENTRY_LEN <= len;
+                 k++) {
+                const uint8_t *e = pl + 1 + k * UP_PEER_ENTRY_LEN;
+                int snr = (int16_t)(e[4] | (e[5] << 8));
+                int age = e[6] | (e[7] << 8);
+                char ab[16];
+                if (age == 0xFFFF)
+                    snprintf(ab, sizeof(ab), "never");
+                else
+                    snprintf(ab, sizeof(ab), "%d s ago", age);
+                printf("  station %3d%s  heard %-10s SNR %+5.1f dB  "
+                       "ask rung %2d, send at %2d  rx %u tx %u%s\n", e[0],
+                       (e[1] & 1) ? " *" : "  ", ab, snr / 256.0, e[2],
+                       (int8_t)e[3], e[8] | (e[9] << 8),
+                       e[10] | (e[11] << 8),
+                       (e[1] & 2) ? "  (record held)" : "");
+            }
+            printf("> ");
+            fflush(stdout);
+        }
+        break;
     case UP_EVT_MESSAGE:
         if (len < 2)
             break;
+        g_rx_from = g_umsg_from;
+        g_umsg_from = 0;
         /* pl[0] = qos, then the message: classify exactly as the socket
          * path's handle_delivered does, sharing store_file() */
         if (len - 1 > 1 + (int)strlen(FILE_TAG)
@@ -1004,8 +1055,12 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             && !memcmp(pl + 2, FILE_TAG, strlen(FILE_TAG))) {
             store_file(pl + 1, len - 1, FILE_IS_ZIPPED(pl[1]));
         } else {
-            printf("\n%s [%s] << message (%d bytes): ", tstamp(), g_name,
-                   len - 1);
+            if (g_rx_from)
+                printf("\n%s [%s] << message from %d (%d bytes): ",
+                       tstamp(), g_name, g_rx_from, len - 1);
+            else
+                printf("\n%s [%s] << message (%d bytes): ", tstamp(),
+                       g_name, len - 1);
             fwrite(pl + 1, 1, (size_t)(len - 1 < 120 ? len - 1 : 120),
                    stdout);
             printf("\n> ");
@@ -1113,6 +1168,10 @@ static const struct { const char *name; int key; } USB_CFG[] = {
     /* the test chirp's sweep range, Hz (radio firmware; 280/2700) */
     { "chirp_lo", 24 },
     { "chirp_hi", 25 },
+    /* station addressing: this board's id (0 = off, 1..254) and where a
+     * plain send goes; `to N` is the short form of `config peer N` */
+    { "station_id", 26 },
+    { "peer", 27 },
 };
 
 /* ---------------- console config file (--config, load) ----------------
@@ -1366,6 +1425,16 @@ static int usb_command(char *line)
         if (!g_ust_valid) {
             printf("no status yet -- the board pushes one every 0.5 s\n");
         } else {
+            if (g_ust.station_id) {
+                if (g_ust.active)
+                    printf("%s [%s] station %d, sending to %d, talking to "
+                           "%d\n", tstamp(), g_name, g_ust.station_id,
+                           g_ust.dst, g_ust.active);
+                else
+                    printf("%s [%s] station %d, sending to %d, talking to "
+                           "nobody yet\n", tstamp(), g_name,
+                           g_ust.station_id, g_ust.dst);
+            }
             {
                 char sb[32], tb[16], rgb[48];
                 printf("%s [%s] %s  SNR %s  die %s  %s%s\n", tstamp(),
@@ -1469,12 +1538,24 @@ static int usb_command(char *line)
                g_debug ? "on" : "off");
     } else if (!strcmp(cmd, "load") && rest) {
         usb_load_cfgf(rest);
+    } else if (!strcmp(cmd, "to") && rest) {
+        /* station addressing: the destination of send/bulk/sendfile */
+        int id = atoi(rest);
+        uint8_t p[5];
+        p[0] = 27;                       /* UP_CFG_PEER */
+        p[1] = (uint8_t)id; p[2] = p[3] = p[4] = 0;
+        usb_send_frame(UP_CMD_CONFIG, p, 5);
+        printf("%s [%s] sending to station %d\n", tstamp(), g_name, id);
+    } else if (!strcmp(cmd, "peers")) {
+        usb_send_frame(UP_CMD_PEERS, 0, 0);
     } else if (!strcmp(cmd, "help")) {
         printf("  send <text> | sendfile <path> | bulk <n> | "
                "bcast [-r <rung>] <text> | bcastfile [-r <rung>] "
                "<path>\n  status | stats | "
                "config [<key> <val>] | load <config file> | "
-               "debug [on|off] | quit\n");
+               "debug [on|off] | quit\n"
+               "  addressing: config station_id <1..254> | to <id> | "
+               "peers\n");
     } else {
         printf("unknown command '%s' -- try help\n", cmd);
     }
@@ -1911,6 +1992,7 @@ static int g_compress = 1; /* deflate files before transmitting */
 
 static void cmd_sendfile(const char *path)
 {
+    const int dst = g_st.default_dst;   /* fixed for the whole file */
     static uint8_t env[ST_MSG_MAX];
     static uint8_t src[FILE_MAX_SRC], zbuf[FILE_MAX_SRC];
     const uint8_t *body;
@@ -2005,6 +2087,11 @@ static void cmd_sendfile(const char *path)
         return;
     }
 
+    if (g_st.my_id && !dst) {
+        printf("%s [%s] sendfile: no destination -- 'to N' first\n",
+               tstamp(), g_name);
+        return;
+    }
     env[0] = (uint8_t)magic;
     memcpy(env + 1, FILE_TAG, strlen(FILE_TAG));
     memcpy(env + 1 + strlen(FILE_TAG), base, strlen(base) + 1);
@@ -2019,7 +2106,9 @@ static void cmd_sendfile(const char *path)
         env[head - 2] = (uint8_t)n_parts;
         env[head - 1] = (uint8_t)(n_parts >> 8);
         memcpy(env + head, body + (size_t)p * FILE_PART_DATA, (size_t)dlen);
-        if (station_submit(&g_st, env, head + dlen, QOS_BULK) != 0) {
+        /* every part to the destination the file started with */
+        if (station_submit_to(&g_st, dst, env, head + dlen, QOS_BULK)
+            != 0) {
             printf("%s [%s] sendfile: queue full at part %d\n", tstamp(),
                    g_name, p + 1);
             return;
@@ -2046,9 +2135,36 @@ static void lo_trim(void *ctx, double hz)
            g_name, hz, station_freq_trim_total(&g_st) + hz);
 }
 
+/* station addressing in local mode: --id N (0 = off) */
+static int g_local_id;
+
 static void handle_command(char *line)
 {
-    if (!strncmp(line, "send ", 5)) {
+    if (!strncmp(line, "to ", 3)) {
+        int id = atoi(line + 3);
+        if (!g_st.my_id)
+            printf("%s [%s] addressing is off -- start with --id N\n",
+                   tstamp(), g_name);
+        else if (station_set_dst(&g_st, id) != 0)
+            printf("%s [%s] to: 1..254\n", tstamp(), g_name);
+        else
+            printf("%s [%s] sending to station %d\n", tstamp(), g_name,
+                   id);
+    } else if (!strcmp(line, "peers")) {
+        int k, id;
+        printf("%s [%s] station %d, sending to %d, talking to %d\n",
+               tstamp(), g_name, g_st.my_id, g_st.default_dst,
+               g_st.peer_id);
+        for (k = 0; (id = station_peer_at(&g_st, k)) != 0; k++) {
+            st_link_t l;
+            if (!station_peer_link(&g_st, id, &l))
+                continue;
+            printf("  station %3d%s  heard %s  SNR %+5.1f dB  send at %2d"
+                   "  rx %d tx %d\n", id, id == g_st.peer_id ? " *" : "  ",
+                   l.heard_t < 0 ? "never" : "yes", l.last_snr,
+                   station_peer_tx_rung(&g_st, id, now_t()), l.n_rx, l.n_tx);
+        }
+    } else if (!strncmp(line, "send ", 5)) {
         const char *msg = line + 5;
         if (station_submit(&g_st, (const uint8_t *)msg, (int)strlen(msg),
                            QOS_INTERACTIVE) == 0)
@@ -2179,7 +2295,9 @@ int main(int argc, char **argv)
     }
     if (argc < 2) {
         fprintf(stderr,
-                "usage: %s <device.sock> [name]     virtual channel mode\n"
+                "usage: %s <device.sock> [name] [--id N]\n"
+                "                                   virtual channel mode; --id turns"
+                " on addressing\n"
                 "       %s --usb [serial] [name] [--config FILE]\n"
                 "                                   USB modem mode; FILE is applied"
                 " at attach\n"
@@ -2207,6 +2325,17 @@ int main(int argc, char **argv)
             g_name = strndup(serial, 4);
         return usb_console(serial);
     }
+    {   /* --id N (station addressing), anywhere after the socket */
+        int i;
+        for (i = 2; i < argc; i++)
+            if (!strcmp(argv[i], "--id") && i + 1 < argc) {
+                g_local_id = atoi(argv[i + 1]);
+                memmove(argv + i, argv + i + 2,
+                        (size_t)(argc - i - 1) * sizeof(*argv));
+                argc -= 2;
+                i--;
+            }
+    }
     if (argc >= 3)
         g_name = argv[2];
 
@@ -2229,6 +2358,10 @@ int main(int argc, char **argv)
     station_set_freq_trim(&g_st, lo_trim, 0, 150.0,
                           strstr(argv[1], "s1") != 0);
     station_set_diag(&g_st, diag_print, 0); /* prints only with g_debug */
+    if (g_local_id && station_set_id(&g_st, g_local_id) != 0) {
+        fprintf(stderr, "--id: 1..254\n");
+        return 2;
+    }
     /* modes are self-labeling by ZC preamble root: one streaming receiver
      * per mode, all fed the same audio -- only the sender's mode locks */
     g_rxs[0] = rxs_open(MODE_NORMAL, 0);

@@ -354,3 +354,134 @@ frequency would otherwise random-walk): `afc_max_trim_hz` (±150 Hz default)
 hard-clamps each station's cumulative trim — un-correctable residue is left
 to the modem's ±300 Hz tolerance; `afc_anchor=True` designates a station
 that never trims, pinning the absolute frequency.
+
+## Addressing: several stations on one channel
+
+The link layer was built for exactly two stations: the LC word carries
+no identity, and the station holds one peer's ladder, sequence numbers,
+capability record and burst state. A third station on the channel
+would feed its acks and rung requests into that state. The net key keeps
+out other *nets*, not other stations of the same one.
+
+Station addressing (`config station_id N`, 1..254) gives every station
+an id. The C station and its Python twin (`ofdm_phy/station.py`,
+`LinkStation(station_id=, peer=)`, tested by
+`experiments/station_addressing.py`) both implement it; the Python
+station has no bursts or capability handshake, so it carries the
+stop-and-wait half of the rules below. **Id 0 is
+off**: every frame is byte-identical to an unaddressed station's, and
+`test_link` prints a hash of every frame its unaddressed suites build to
+keep it so.
+
+### On the air: no new bits
+
+```mermaid
+flowchart LR
+    H["header<br/>CRC-8 seed = 0xFF ^ net_key ^ h(dst)"] --- L["LC word<br/>20 bits, unchanged"] --- S["src<br/>1 byte"] --- P["payload"] --- C["CRC-16"]
+```
+
+- **The destination rides in the header CRC seed**, beside the net key,
+  for the addressed types (DATA, EXT_DATA, BCSTAT):
+  `h(d) = (d * 0x9D) & 0xFF`, a bijection with `h(0) = 0`. The CRC is
+  linear in its seed and its polynomial has a constant term, so on a
+  fixed header two seeds never give the same CRC. An error-free frame
+  for another station therefore **always** fails at the header, 0.27 s
+  in at NORMAL. It never reaches a data block, a burst walk, the ladder
+  or rung following. `test_tx` checks all 256 ids for each type. The
+  same number of CRC tries is made per header as before.
+- **The source is a 1-byte prefix** of every station link frame's
+  payload. It goes in the place of a no-data frame's dummy byte, so an
+  ack costs nothing. Chat fragments shrink from 27 to 26 bytes, and
+  burst blocks lose 1 of up to 203.
+- An addressed station and an unaddressed one ignore each other's link
+  frames. Beacons and broadcasts stay public.
+- Known alias: (key K, id d) is (key K ^ h(d), id 0) on the air.
+
+### One conversation at a time, with remembered peers
+
+The station talks to one **active** peer, whose link state is in the
+same fields as before. Every other peer it knows keeps its link memory
+in a table of 8 (`st_link_t`). That memory is the ladder, sequence
+numbers, capability record and its bookkeeping, the burst ids (and the
+inbound burst's `done`, which prevents a duplicate delivery), the reply
+timer's estimates, and `peer_lost`/`streak`. So going back to a peer
+resumes at its rung instead of re-bootstrapping at EXTREME.
+
+Concurrent sessions would need a reassembly buffer per peer (8 kB each);
+the board's station RAM (SRAM4) has 2.5 kB left as it is.
+
+The station switches only when **quiet**: nothing pending, no message
+in flight, no burst engaged, no unfinished inbound burst, no owed
+ack/bitmap/capability leg or kick, no reply awaited, empty reassembly
+buffers. `test_link` checks that each term alone blocks a switch.
+
+- **Transmit**: queues are FIFO per QoS class. The head of a queue goes
+  only to the active peer. When nothing is owed to or queued for the
+  active peer, the station switches to the destination of the
+  highest-QoS queue head (or to a peer whose capability probe was
+  kicked).
+- **Receive**: a frame from the active peer proceeds. A frame from
+  another station proceeds only if the station is quiet, after a
+  switch; otherwise it is dropped before it touches anything
+  (`rx_busy_drops`), and its sender's ARQ tries again.
+
+The rules that keep this safe:
+
+- **Stale partial** (`ST_PARTIAL_STALE_S`, 300 s, above the worst
+  EXTREME retry gap). The active peer may go silent with a message half
+  received. That partial is expired only when *another* station wants
+  the channel, never otherwise.
+  - A burst partial is dropped. The sender can never complete it, so it
+    gives up: the message is lost, never corrupted.
+  - A stop-and-wait partial **poisons** that peer. Its next fragment
+    carries last + 1 and would otherwise be delivered headless. Its +1
+    frames go unanswered until it gives up and its sequence jumps, or
+    until a CAPS frame.
+- **Forget** (`ST_PEER_FORGET_S`, 1800 s). A peer not heard from that
+  long may have forgotten us. Its `last_rx_seq` is reset on its next
+  frame, so a restarted sequence is never taken for a duplicate.
+  - Table entries are evicted only after that long with neither a frame
+    heard nor one sent, so the other side has forgotten too.
+  - A full table of fresher peers refuses a new one.
+- **Retry limit**: with addressing on, `max_tries 0` (unlimited) is
+  treated as 8, because one dead peer would otherwise hold the station,
+  and so every other peer, forever.
+- **Busy channel is not a loss**: a reply timeout during which the
+  channel was busy for longer than the reply's air time + 2 s is not
+  charged to the ladder (`ST_BUSY_FORGIVE_S`). Without this, other
+  stations' traffic walks the ladder to EXTREME, and EXTREME retries
+  then hold the channel for everyone.
+- **AFC**: only the anchor asks for frequency corrections. Two
+  non-anchors netting against each other would walk off together.
+
+### Broadcast and the board
+
+- A broadcast stays public. Its reserved field (unused before) carries
+  the sender's id and the one station named to answer the block
+  statistics: the default destination, if it declared `CAP_BC_STATS`.
+  Without the naming, several receivers answer into one window and
+  collide.
+- The stats reply is addressed to the broadcaster, which accepts it only
+  from the station it named.
+- A broadcast with no explicit rung negotiates with the default
+  destination. If none is set, it goes at EXTREME.
+- The firmware also listens on the modes of other recently heard peers,
+  as long as no more than two detectors run outside a walk (three cost
+  the part its real-time margin).
+
+### Limits
+
+- A station busy in a file transfer cannot be reached until it finishes.
+  A caller's message may hit its retry limit meanwhile, and "dropped"
+  then includes some messages that arrived but whose ack was lost.
+- Other stations' frames in the same net still cost the header attempts
+  a stranger's do.
+- No hidden-terminal handling: the stations must hear each other.
+- In a mixed net, unaddressed receivers still answer every
+  end-of-block marker.
+
+Host side: `CMD_SUBMIT_TO`, `CMD_PEERS` / `EVT_PEERS` and `EVT_MSG_FROM`
+(`docs/modem-protocol.md` §6.8–6.9, §7.9–7.10). In the consoles, `to N`
+sets where `send`/`sendfile` go and `peers` lists the table. In the demo,
+`demoapp/driver.py --stations N` puts N stations on one simulated
+channel (`ofdm_console sK.sock name --id K`).

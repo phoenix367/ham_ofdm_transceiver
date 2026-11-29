@@ -203,6 +203,8 @@ class Console:
         self.refused = 0
         self.rx_msgs = 0
         self.rx_files = 0
+        self.pending_dst = None    # addressing: where the file is going
+        self.rx_src = 0            # addressing: who sent the last message
 
     # --- output ---------------------------------------------------
     def say(self, text):
@@ -212,14 +214,16 @@ class Console:
         print(f"{ts()} [{self.name}] {text}", flush=True)
 
     # --- receive --------------------------------------------------
-    def on_message(self, qos, data):
+    def on_message(self, qos, data, src=0):
         self.rx_msgs += 1
+        self.rx_src = src
         if len(data) > 6 and data[0] in FILE_MAGICS \
                 and data[1:6] == FILE_TAG:
             self.on_file_part(data)
             return
         text = data.decode("utf-8", "replace")
-        self.say(f"<< [{QOS_NAME.get(qos, qos)}] {text}")
+        frm = f" from {src}" if src else ""
+        self.say(f"<< [{QOS_NAME.get(qos, qos)}]{frm} {text}")
 
     def on_file_part(self, msg):
         nul = msg.find(b"\0", 6)
@@ -316,7 +320,9 @@ class Console:
             return
         room = INFLIGHT - st["queues"][QOS_BULK]
         while room > 0 and self.sent_parts < len(self.pending):
-            self.m.submit(self.pending[self.sent_parts], QOS_BULK)
+            # every part to the station the file was started for
+            self.m.submit(self.pending[self.sent_parts], QOS_BULK,
+                          dst=self.pending_dst)
             self.sent_parts += 1
             room -= 1
         if self.sent_parts >= len(self.pending):
@@ -384,6 +390,10 @@ class Console:
         ]
         self.pending_name = base
         self.sent_parts = 0
+        # addressing: pin the destination now -- a `to` typed during the
+        # transfer must not split one file across two stations
+        st = self.status or {}
+        self.pending_dst = st.get("dst") if st.get("station_id") else None
         ratio = f" -> {len(body)} on air, {len(src) / len(body):.2f}x" \
             if magic == FILE_MAGIC_WZ else ""
         self.plain(f">> file '{base}' ({len(src)} bytes{ratio}),"
@@ -530,6 +540,10 @@ class Console:
             self.plain(f"broadcastfile: {self._ubcf_off} of "
                        f"{self._ubcf_len} bytes fed to the board "
                        f"(board buffer {st.get('bc_free', 0)} B free)")
+        if st.get("station_id"):
+            self.plain(f"station {st['station_id']}, sending to "
+                       f"{st.get('dst') or 'nobody (to N)'}, talking to "
+                       f"{st.get('active') or 'nobody yet'}")
         ps = st.get("peer_state", 0)
         if ps >= 2:
             mr = st.get("peer_max_rung1", 0)
@@ -598,6 +612,26 @@ class Console:
             self.m.config("diag_stream", on)
             self.plain(f"diag {'ON' if on else 'OFF'}: the board's event "
                        f"stream is {'on' if on else 'off'}")
+        elif cmd == "to" and rest.isdigit():
+            # station addressing: the destination of send/bulk/sendfile
+            self.m.config("peer", int(rest))
+            self.plain(f">> sending to station {int(rest)}")
+        elif cmd == "peers":
+            peers = self.m.peers()
+            if peers is None:
+                self.plain("peers: no answer (firmware without addressing?)")
+            else:
+                self.plain(f"peers ({len(peers)}):")
+                for e in peers:
+                    age = "never" if e["heard_age_s"] is None \
+                        else f"{e['heard_age_s']} s ago"
+                    self.plain(f"  station {e['id']:3d}"
+                               f"{' *' if e['active'] else '  '}  heard "
+                               f"{age:<10} SNR {e['snr_db']:+5.1f} dB  ask "
+                               f"rung {e['req_rung']:2d}, send at "
+                               f"{e['tx_rung']:2d}  rx {e['n_rx']} tx "
+                               f"{e['n_tx']}"
+                               + ("  (record held)" if e["record"] else ""))
         elif cmd == "status":
             self.cmd_status()
         elif cmd == "stats":
@@ -607,7 +641,8 @@ class Console:
                        "bcast [-r <rung>] <text> | "
                        "bcastfile [-r <rung>] <path> | "
                        "config [<key> <val>] | debug [on|off] | status | "
-                       "stats | quit")
+                       "stats | quit\n  addressing: config station_id "
+                       "<1..254> | to <id> | peers")
         else:
             self.plain(f"unknown command '{line}' -- try help")
         return True
@@ -700,7 +735,8 @@ def main():
                 # 60329 of them in 8 s, which buries everything else.
                 for kind, payload in modem.events(timeout=0.2, poke=False):
                     if kind == "message":
-                        con.on_message(payload["qos"], payload["data"])
+                        con.on_message(payload["qos"], payload["data"],
+                                       payload.get("src", 0))
                     elif kind == "status" and payload:
                         con.on_status(payload)
                     elif kind == "log":

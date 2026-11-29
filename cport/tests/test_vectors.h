@@ -3816,6 +3816,13 @@ static const uint8_t HDR_BITS_WANT[25] = {
     1
 };
 
+static const uint8_t HDR_ADDR_WANT[25] = {
+    0, 1, 1, 0, 0, 0, 1, 1,
+    0, 1, 0, 1, 1, 0, 1, 0,
+    0, 1, 0, 0, 0, 0, 0, 0,
+    1
+};
+
 static const uint8_t DATA_BITS_WANT[172] = {
     0, 1, 0, 1, 1, 0, 1, 0,
     0, 1, 0, 1, 1, 0, 1, 0,

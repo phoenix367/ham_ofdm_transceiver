@@ -332,9 +332,11 @@ below it.
                  <sync0> = 0xA5, <sync1> = 0x5A, 0 <= len <= 3336
 
 <payload>     := <cmd-info> | <cmd-submit> | <cmd-config> | <cmd-ping>
-               | <cmd-reset> | <cmd-bcast>
+               | <cmd-reset> | <cmd-bcast> | <cmd-disconnect>
+               | <cmd-submit-to> | <cmd-peers>
                | <rsp-info> | <evt-message> | <evt-status> | <evt-diag>
                | <rsp-pong> | <evt-log> | <evt-audio> | <evt-bcast>
+               | <evt-msg-from> | <evt-peers>
                  (selected by <type>; an unknown <type> is <opaque>)
 
 <opaque>      := <octet>*
@@ -346,19 +348,26 @@ below it.
 <cmd-ping>    := <token>[4] <octet>*                    (len >= 4)
 <cmd-reset>   :=                                        (len = 0)
 <cmd-bcast>   := <ptype>[1] <rung>[1] <data>[len-2]     (2 < len <= 8194)
+<cmd-disconnect> :=                                     (len = 0)
+<cmd-submit-to> := <dst>[1] <qos>[1] <data>[len-2]      (len >= 3)
+<cmd-peers>   :=                                        (len = 0)
 
 <rsp-info>    := <info-struct>[26]
 <evt-message> := <qos>[1] <data>[len-1]
-<evt-status>  := <status-struct>[44]
+<evt-status>  := <status-struct>[49]
 <evt-diag>    := <ev>[1] <a>[4] <b>[4] <c>[4] <d>[4] <t_ms>[4]
 <rsp-pong>    := <token>[4]
 <evt-log>     := <utf8-octet>*                          (len <= 256)
 <evt-audio>   := <opaque>                               (reserved)
 <evt-bcast>   := <bc-start> | <bc-data> | <bc-eos>
-<bc-start>    := <bflags>[1]                            (bflags & 0x80)
+<bc-start>    := <bflags>[1] <src>[1]?                  (bflags & 0x80)
 <bc-data>     := <bflags>[1] <data>[len-1]              (bflags = 0)
 <bc-eos>      := <bflags>[1] <frames_ok>[2] <frames_lost>[2] <snr_q8>[2]
                                                         (bflags & 0x40)
+<evt-msg-from> := <src>[1]          (immediately precedes an <evt-message>)
+<evt-peers>   := <n>[1] <peer-entry>[12]*n
+<peer-entry>  := <id>[1] <pflags>[1] <req_rung>[1] <tx_rung>[1]
+                 <snr_q8>[2] <heard_age_s>[2] <n_rx>[2] <n_tx>[2]
 ```
 
 Structure layouts (`<info-struct>`, `<status-struct>`) are in §8; a
@@ -378,7 +387,7 @@ requires. Disposition is by level:
 | stream | byte at frame start is not `0xA5 0x5A` | drop one byte, count `resyncs`, re-examine (§4.2) |
 | frame header | `len` > 3336 | header is false: drop one byte, count `resyncs` |
 | frame | `type` unknown | consume whole, ignore (§4.3) |
-| command | payload shorter than its minimum (`<cmd-submit>` < 2, `<cmd-config>` 1..4, `<cmd-ping>` < 4, `<cmd-bcast>` < 3) | consume whole, ignore silently -- no error frame exists |
+| command | payload shorter than its minimum (`<cmd-submit>` < 2, `<cmd-submit-to>` < 3, `<cmd-config>` 1..4, `<cmd-ping>` < 4, `<cmd-bcast>` < 3) | consume whole, ignore silently -- no error frame exists |
 | command | `<cmd-bcast>` data > 8192 | ignore silently |
 | structure | payload shorter than its minimum decodable length (§8) | decoder rejects it; the host treats the frame as absent |
 | structure | payload longer than the decoder knows | decode the known prefix, ignore the rest (§14.2) |
@@ -386,8 +395,9 @@ requires. Disposition is by level:
 There is no negative-acknowledgement frame: a malformed command
 produces **no** response, and a host that needs to know whether a
 command was taken uses the state it changes (`EVT_STATUS`, the config
-query, `EVT_LOG`). The one exception is a refused `CMD_SUBMIT` (§6.2),
-which is well-formed but declined, and is logged.
+query, `EVT_LOG`). The exceptions are a refused `CMD_SUBMIT` (§6.2) or
+`CMD_SUBMIT_TO` (§6.8), and a bad `station_id`/`peer` value (§9), which
+are well-formed but declined, and are logged.
 
 ## 5. Message type registry
 
@@ -400,6 +410,8 @@ which is well-formed but declined, and is logged.
 | `0x05` | H→D | `CMD_RESET` | none |
 | `0x06` | H→D | `CMD_BCAST` | `ptype:u8, rung:u8, data[]` |
 | `0x07` | H→D | `CMD_DISCONNECT` | none |
+| `0x08` | H→D | `CMD_SUBMIT_TO` | `dst:u8, qos:u8, data[]` (station addressing, §6.8) |
+| `0x09` | H→D | `CMD_PEERS` | none (§6.9) |
 | `0x81` | D→H | `RSP_INFO` | `up_info_t` (§8.1) |
 | `0x82` | D→H | `EVT_MESSAGE` | `qos:u8, data[]` |
 | `0x83` | D→H | `EVT_STATUS` | `up_status_t` (§8.2) |
@@ -408,8 +420,10 @@ which is well-formed but declined, and is logged.
 | `0x86` | D→H | `EVT_LOG` | UTF-8 text, no terminator |
 | `0x87` | D→H | `EVT_AUDIO` | receive audio tap: tick, N, lost, `int16le` samples (§7.7) |
 | `0x88` | D→H | `EVT_BCAST` | `flags:u8, ...` (§10.4) |
+| `0x89` | D→H | `EVT_MSG_FROM` | `src:u8` -- the sender of the `EVT_MESSAGE` that follows (§7.9) |
+| `0x8A` | D→H | `EVT_PEERS` | the peer table (§7.10) |
 
-Types `0x07`–`0x80` and `0x89`–`0xFF` are unassigned. Host→device types
+Types `0x0A`–`0x80` and `0x8B`–`0xFF` are unassigned. Host→device types
 occupy the low half; device→host types set bit 7.
 
 ## 6. Host-to-device commands
@@ -453,6 +467,11 @@ A submitted message may also be refused by the station when its pooled
 store is full even though queue positions remain (§12 of
 `cport/src/station.h`); the same log text is used.
 
+With station addressing on (`station_id` ≠ 0, §9) a `CMD_SUBMIT` goes to
+the default destination (`peer`, key 27). While none is set it MUST be
+refused with the `EVT_LOG` text `submit refused: addressing is on and no
+destination is set (config peer N)`.
+
 ### 6.3 `CMD_CONFIG` (0x03)
 
 Two forms.
@@ -461,7 +480,7 @@ Two forms.
 `EVT_LOG` line of the form
 
 ```
-config: rung_ceiling N  win_max N  burst_window N  burst_stream N  anchor N  diag_stream N  freq_trim_hz N  max_tries N  chan_snr N  chan_fade N  chan_delay N  ptt_lead N  ptt_tail N  rx_input N  mic_boost N  mic_gain N  rx_gate N  bc_hold N  chirp_lo N  chirp_hi N
+config: rung_ceiling N  win_max N  burst_window N  burst_stream N  anchor N  diag_stream N  freq_trim_hz N  max_tries N  station_id N  peer N  chan_snr N  chan_fade N  chan_delay N  ptt_lead N  ptt_tail N  rx_input N  mic_boost N  mic_gain N  rx_gate N  bc_hold N  chirp_lo N  chirp_hi N
 ```
 
 The settings live on the board and survive a host reattach, so a host
@@ -519,6 +538,29 @@ in-flight messages and owed replies are dropped (§3.7). Everything else
 record -- is untouched. A device that does not know the command (an older firmware)
 ignores it, as it ignores every unknown type.
 
+### 6.8 `CMD_SUBMIT_TO` (0x08)
+
+```
+  0        1        2
+  +--------+--------+-------------------------------+
+  | dst:u8 | qos:u8 | data[len-2]                    |
+  +--------+--------+-------------------------------+
+```
+
+Station addressing (`UP_CAP_ADDR`; `docs/link.md` "Addressing"). As
+`CMD_SUBMIT`, to station `dst` (1..254). Refused with an `EVT_LOG` line
+while addressing is off (`submit refused: addressing is off (config
+station_id N)`), and when `dst` is not another station's id or the
+queue/store is full (`submit refused: bad destination, queue or store
+full`). A host sending a multi-part file SHOULD use this command for
+every part, with the destination fixed when the file started -- the
+default destination may be changed mid-transfer.
+
+### 6.9 `CMD_PEERS` (0x09)
+
+Payload: none. Answered by `EVT_PEERS` (§7.10): the stations this one
+has talked to or heard. A device without addressing ignores it.
+
 ## 7. Device-to-host responses and events
 
 All device→host frames are staged in a 4096-byte ring (`UM_TXQ`) and
@@ -546,6 +588,10 @@ delivery (the station reports delivered messages as bulk). `data` is at
 most `msg_max` bytes. The device drains its delivered-message log once
 every entry has been staged, so delivery cannot stall at the log's
 capacity.
+
+With station addressing on, every `EVT_MESSAGE` is immediately preceded
+by an `EVT_MSG_FROM` naming its sender (§7.9). The two are staged
+together or not at all.
 
 ### 7.3 `EVT_STATUS` (0x83)
 
@@ -611,6 +657,39 @@ without the bit never sends this frame.
 
 A received broadcast, streamed. Layout and semantics §10.4.
 
+### 7.9 `EVT_MSG_FROM` (0x89)
+
+```
+  0
+  +--------+
+  | src:u8 |
+  +--------+
+```
+
+The station id of the sender of the `EVT_MESSAGE` that immediately
+follows. Emitted only with addressing on. The device MUST stage the pair
+as a unit -- both or neither, a lone source event would be attributed to
+the next message -- and a ring without room for both drops the message
+and counts it (`dropped`, §7). A host that ignores the type (§4.3) still
+receives every message; it only loses who sent it.
+
+### 7.10 `EVT_PEERS` (0x8A)
+
+Answer to `CMD_PEERS`. `n:u8`, then `n` entries of 12 octets:
+
+| offset | field | type | meaning |
+|---|---|---|---|
+| 0 | `id` | u8 | the station's id |
+| 1 | `pflags` | u8 | bit 0: the station is talking to it now (the active peer); bit 1: its capability record is held |
+| 2 | `req_rung` | u8 | the rung we ask it to send us at |
+| 3 | `tx_rung` | i8 | the rung we would send it at now (our ceiling and its declared one applied); −1 = none |
+| 4 | `snr_q8` | i16le | SNR of the last frame heard from it, dB × 256 |
+| 6 | `heard_age_s` | u16le | seconds since that frame; `0xFFFF` = never heard (a station we only sent to) |
+| 8 | `n_rx` | u16le | frames heard from it (wraps) |
+| 10 | `n_tx` | u16le | frames sent to it (wraps) |
+
+A station holds at most 8 entries (`ST_PEERS`); decoders accept up to 16.
+
 ## 8. Fixed-layout structures
 
 All structures are little-endian and fixed-size. Each has a **minimum
@@ -635,7 +714,7 @@ Minimum decodable length: **24**. `msg_max` absent (older firmware)
 1024 while boards grew to 3328, and its parser then resynchronised past
 every delivered file part as garbage.
 
-### 8.2 `up_status_t` -- 46 bytes
+### 8.2 `up_status_t` -- 49 bytes
 
 | offset | field | type | meaning |
 |---|---|---|---|
@@ -660,6 +739,9 @@ every delivered file part as garbage.
 | 42 | `rung_now` | i8 | rung the **next** frame would go out at; −1 = none yet; `UP_RUNG_ABSENT` = −128 when the field is absent |
 | 43 | `peer_codecs` | u8 | `CODEC_*` bits the peer declared it can decode; 0 = never said |
 | 44 | `dropped` | u16le | messages abandoned at the retransmission limit (key 21, `max_tries`) since boot, saturating at 65535 |
+| 46 | `station_id` | u8 | station addressing: this station's id; 0 = off |
+| 47 | `dst` | u8 | the default destination (key 27); with addressing on, the `peer_*` fields and `rung_now` above describe **its** link -- the record a file is split against -- rather than the station currently being talked to |
+| 48 | `active` | u8 | the station the link is talking to now; 0 = none yet |
 
 Minimum decodable length: **32**. Decoding rules for shorter frames
 (older firmware):
@@ -673,6 +755,7 @@ Minimum decodable length: **32**. Decoding rules for shorter frames
 - `len` < 46: `dropped` = 0. Correct, not a default: a firmware that
   predates the field had no retransmission limit and never dropped a
   message.
+- `len` < 49: `station_id`, `dst`, `active` = 0 (no addressing).
 
 A message can leave the queues WITHOUT arriving. When `dropped`
 rises, the station gave up on one, and the same moment produces an
@@ -738,8 +821,10 @@ The meaning of `a..d` depends on `ev` (Appendix B).
 | 23 | `bc_hold` | **broadcast PTT hold** (radio firmware): a broadcast stream keeps the transmitter keyed between its groups, on mid-rail silence, so the stream pays one PTT lead and one squelch opening at the far radio instead of one per group | 1 = on (default); 0 = one keying per group. Released at the stream's end, for a block-stats reply window, after 4 s with nothing to send, after 40 s of continuous carrier (the peer's carrier-sense time constants must outlast a transmission; the next group then keys afresh), and when the host goes. Beacon: `bc_held` (groups keyed inside a hold: `ptt_keyups` + `bc_held` = `tx_frames`). |
 | 24, 25 | `chirp_lo`, `chirp_hi` | the **test chirp's sweep range**, Hz (radio firmware), read when a `chirp` (key 20) starts | default 280 and 2700 (the modem band of the original measurement); clamped to 50..5800; `lo >= hi` falls back to the default. Used to measure a radio path's edges end to end (`tools/baofeng/band_response.py`). |
 | 9 | `codecs` | `CODEC_*` bitmap the **host** can decode | low 8 bits; declared to the peer (§12); default 0 = never said |
+| 26 | `station_id` | **station addressing**: this station's id (`docs/link.md` "Addressing") | 0 = off (default: every frame byte-identical to an unaddressed station's); 1..254. A value outside that range is refused with an `EVT_LOG` line. Changing it starts the link over: queued and in-flight messages are dropped and every peer is forgotten. All stations of a net MUST have addressing on (an addressed and an unaddressed station ignore each other's link frames). |
+| 27 | `peer` | the **default destination** of `CMD_SUBMIT`, and the station whose record the status `peer_*` fields describe; also the station a broadcast negotiates its rung with and names to answer its block statistics | 0 = none (default); 1..254 |
 
-Keys 0, 11 and 26–255 are unassigned and MUST be ignored by the device.
+Keys 0, 11 and 28–255 are unassigned and MUST be ignored by the device.
 
 `codecs` exists because the board has no codec of its own -- it moves
 bytes -- so the only party that can answer "what voice can you play?" is
@@ -863,6 +948,15 @@ stats from peer: N ok, M lost, asks rung R [-- re-rung]` or `broadcast:
 no stats reply -- stepping down to rung R` on the sender). An older
 receiver walks past the marker and appends zero bytes.
 
+With station addressing on, the broadcast's reserved field (unused
+before) carries the sender's id (bits 19..12) and the ONE station named
+to answer the statistics (bits 11..4): the default destination, if its
+record declares `CAP_BC_STATS`. A receiver answers a marker only if it
+is named or nobody is (0, also what every unaddressed sender sends), so
+several receivers no longer reply into one window. The reply's header is
+addressed to the broadcaster, and the broadcaster accepts it only from
+the station it named.
+
 ### 10.4 `EVT_BCAST` -- streamed reception
 
 ```
@@ -874,16 +968,17 @@ receiver walks past the marker and appends zero bytes.
 
 | START | EOS | payload after `bflags` | ptype nibble |
 |---|---|---|---|
-| 1 | 0 | none | the stream's payload type |
+| 1 | 0 | the sender's id (1 octet; 0 = unaddressed) | the stream's payload type |
 | 0 | 0 | reassembled data bytes | 0 |
 | 0 | 1 | the 6-byte stats record | the stream's payload type |
 | 1 | 1 | -- | MUST NOT be emitted; a receiver MUST ignore the frame |
 
 Bits 5 and 4 are reserved (§2.3).
 
-**Start** (`flags & 0x80`): payload is the single flags byte; the stream
-sink SHOULD be reset. Exactly **one** start event per stream, not per
-group.
+**Start** (`flags & 0x80`): payload is the flags byte, followed by the
+sender's station id (0 when unaddressed; absent from older firmware --
+a host reads only the octets it knows); the stream sink SHOULD be reset.
+Exactly **one** start event per stream, not per group.
 
 **Data** (`flags` = 0): bytes 1.. are payload bytes in decoded order.
 Gaps are never repaired; a lost group is simply absent.
@@ -1096,10 +1191,10 @@ never breaks an older implementation on the other side.
 
 | registry | owner | assigned | unassigned | experimental use |
 |---|---|---|---|---|
-| message types, host→device | `usb_proto.h` | `0x01`–`0x06` | `0x07`–`0x6F` | `0x70`–`0x7F` |
-| message types, device→host | `usb_proto.h` | `0x81`–`0x88` | `0x89`–`0xEF` | `0xF0`–`0xFF` |
-| configuration keys | `usb_proto.h` | 1–9 | 10–239, 0 | 240–255 |
-| `UP_CAP_*` bits | `usb_proto.h` | 0–4 | 5–31 | -- |
+| message types, host→device | `usb_proto.h` | `0x01`–`0x09` | `0x0A`–`0x6F` | `0x70`–`0x7F` |
+| message types, device→host | `usb_proto.h` | `0x81`–`0x8A` | `0x8B`–`0xEF` | `0xF0`–`0xFF` |
+| configuration keys | `usb_proto.h` | 1–10, 12–27 | 0, 11, 28–239 | 240–255 |
+| `UP_CAP_*` bits | `usb_proto.h` | 0–5 | 6–31 | -- |
 | `CAP_*` bits (air record) | `station.h` | 0–7 (all) | -- | -- |
 | `CODEC_*` bits | `station.h` | 0 (1–2 reserved) | 3–7 | -- |
 | broadcast payload types | `broadcast.h` | 0, 3, 15 (1–2 reserved) | 4–14 | -- |
@@ -1235,7 +1330,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | structure | full length | minimum accepted |
 |---|---|---|
 | `up_info_t` | 26 | 24 |
-| `up_status_t` | 44 | 32 |
+| `up_status_t` | 49 | 32 |
 | `EVT_DIAG` | 21 | 21 |
 | capability record (air) | 11 | 10 |
 
@@ -1250,6 +1345,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | 2 | `BURST` -- selective-repeat bursts |
 | 3 | `AUDIO_TAP` -- streams `EVT_AUDIO` on key 5 (§7.7) |
 | 4 | `BCAST` |
+| 5 | `ADDR` -- station addressing: `CMD_SUBMIT_TO`, `CMD_PEERS`, `EVT_MSG_FROM`, keys 26/27 |
 
 ### B.2 `CAP_*` (capability record `flags`, `peer_caps`)
 

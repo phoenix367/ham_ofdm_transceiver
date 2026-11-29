@@ -328,11 +328,16 @@ typedef struct {
     /* inbound partial messages discarded because the sender's sequence
      * jumped: it gave up on the message they belonged to */
     int rx_discards;
+    /* station addressing: frames dropped because another conversation
+     * was in progress (the sender retries), frames refused (bad source,
+     * peer table full), and switches of the active peer */
+    int rx_busy_drops, rx_refused, peer_switches;
 } station_stats_t;
 
 typedef struct {
     int slot;  /* index into station_t.pool, -1 = holds nothing */
     int len, off, qos, active;
+    int dst;   /* station addressing: its destination (0 = unaddressed) */
 } st_msg_t;
 
 typedef struct {
@@ -340,6 +345,107 @@ typedef struct {
     int chunk_len, last, qos, seq, stream, first_try, active;
     int tries;   /* transmissions so far (see ST_MAX_TRIES) */
 } st_frag_t;
+
+/* outbound burst transfer (selective repeat) */
+typedef struct {
+    int active, id, n, last_len, window_left, cursor;
+    int frag_size; /* uniform per transfer */
+    int miss; /* consecutive ack-window misses (1st is forgiven) */
+    uint8_t acked[16];
+    uint8_t sent[16]; /* sent in the current window (no re-send
+                         within a window before the ack arrives) */
+    /* streaming state: stream_ok goes to 0 for the rest of the
+     * transfer once the evidence says the peer is not following the
+     * stream, and every later window is sent as separate frames */
+    int stream_ok, streamed_n, stream_strikes;
+    /* fragments behind one acknowledgment for this transfer, fixed
+     * at engage: min(operator ceiling, buffer cap, fragment count),
+     * then clipped by the air-time cap. Sizing it to the transfer is
+     * what makes a short transfer cost exactly one acknowledgment
+     * (measured: 9 transmissions -> 6 on a 14 KB file). Resizing it
+     * DURING a transfer was tried and reverted -- see the timeout
+     * path in station.c. */
+    int win;
+    /* ack-requesting transmissions (window or probe) since the last
+     * bitmap; the burst's retransmission count (ST_MAX_TRIES) */
+    int tries;
+} st_btx_t;
+/* inbound burst transfer */
+typedef struct {
+    int active, id, n, last_len, ack_due, done;
+    int frag_size; /* learned from the sub-header */
+    uint8_t have[16];
+} st_brx_t;
+
+/* STATION ADDRESSING (docs/link.md "Addressing"). With my_id 0 -- the
+ * default -- nothing below is used and every frame is byte-identical to
+ * an unaddressed station's. With an id, link frames carry the source as
+ * a 1-byte payload prefix and the destination in the header CRC seed
+ * (packets.h), several stations share the channel, and the station talks
+ * to ONE of them at a time: the ACTIVE peer, whose link state is the
+ * per-peer fields of station_t as before. Every other peer the station
+ * knows keeps its link memory -- ladder, sequence numbers, capability
+ * record, timer estimates, burst ids -- in this table, so going back to
+ * it resumes where it stopped instead of re-bootstrapping at EXTREME.
+ * The station switches only when QUIET (nothing in flight, owed or half
+ * reassembled with the active peer); a frame from another station
+ * meanwhile is dropped before it touches anything, and its sender's ARQ
+ * tries again. Fully concurrent sessions would need per-peer reassembly
+ * buffers (8 kB each), which the board does not have. */
+#ifndef ST_PEERS
+#define ST_PEERS 8
+#endif
+#define ST_ADDR_NONE 0       /* unaddressed / no peer */
+#define ST_ADDR_MAX 254      /* ids 1..254; 255 is reserved */
+/* An inbound partial held for a peer silent this long is expired when
+ * ANOTHER station wants the channel (never otherwise): a burst partial
+ * is dropped (the sender cannot complete it and gives up -- lost, never
+ * corrupted), a stop-and-wait partial POISONS that peer's stream until
+ * its sequence jumps, because its next fragment carries last + 1 and
+ * would otherwise be appended to nothing and delivered headless. Above
+ * the worst EXTREME retry gap (~260 s). */
+#define ST_PARTIAL_STALE_S 300.0
+/* A peer not heard from for this long may have forgotten us (evicted
+ * from its own table): its receive memory -- last_rx_seq -- is reset on
+ * its next frame, so a reset sequence number is never mistaken for a
+ * duplicate. Table entries are evicted only after this long with neither
+ * a frame heard nor one sent, so the other side has forgotten too. */
+#define ST_PEER_FORGET_S 1800.0
+/* A reply timeout during which the channel was busy for longer than the
+ * reply's air time plus this is not charged to the ladder: with other
+ * stations on the channel, the peer could not have answered. */
+#define ST_BUSY_FORGIVE_S 2.0
+
+/* The link memory of one peer: the per-peer fields of station_t, saved
+ * verbatim when the station switches away and restored when it comes
+ * back (link_save/link_load in station.c -- keep the three in step), plus
+ * bookkeeping that is always live here. */
+typedef struct {
+    int id;                 /* 1..254; 0 = free entry */
+    double heard_t;         /* last frame decoded from it; <0 = never */
+    double sent_t;          /* last frame sent to it; <0 = never */
+    double touch_t;         /* last activity of any kind (eviction) */
+    double last_snr;
+    int n_rx, n_tx;
+    int rx_poison;          /* expired stop-and-wait partial: drop its
+                             * +1 frames until the sequence jumps */
+    /* --- saved per-peer station fields --- */
+    link_ctl_t ctl;
+    int seq, last_rx_seq, last_tx_rung;
+    st_caps_t peer;
+    int peer_stream_ok, peer_stream_retry;
+    int caps_reply_due, caps_sent, caps_confirmed, caps_inflight;
+    int caps_tries, caps_seq, caps_kick;
+    double caps_next_t;
+    st_btx_t btx;
+    int btx_poison;
+    st_brx_t brx;
+    double rto_srtt, rto_rttvar, rto_backoff;
+    int rto_have, rto_ambiguous;
+    int peer_lost, streak;
+    double last_cfo_hz;
+    int has_cfo;
+} st_link_t;
 
 typedef struct {
     link_ctl_t ctl;
@@ -395,29 +501,7 @@ typedef struct {
                             * the handshake (ignore CAPS, never send) */
     int building_caps;     /* a CAPS frame is being built: ver 1 */
     double caps_next_t;    /* not before: retry pacing, legacy re-probe */
-    struct {
-        int active, id, n, last_len, window_left, cursor;
-        int frag_size; /* uniform per transfer */
-        int miss; /* consecutive ack-window misses (1st is forgiven) */
-        uint8_t acked[16];
-        uint8_t sent[16]; /* sent in the current window (no re-send
-                             within a window before the ack arrives) */
-        /* streaming state: stream_ok goes to 0 for the rest of the
-         * transfer once the evidence says the peer is not following the
-         * stream, and every later window is sent as separate frames */
-        int stream_ok, streamed_n, stream_strikes;
-        /* fragments behind one acknowledgment for this transfer, fixed
-         * at engage: min(operator ceiling, buffer cap, fragment count),
-         * then clipped by the air-time cap. Sizing it to the transfer is
-         * what makes a short transfer cost exactly one acknowledgment
-         * (measured: 9 transmissions -> 6 on a 14 KB file). Resizing it
-         * DURING a transfer was tried and reverted -- see the timeout
-         * path in station.c. */
-        int win;
-        /* ack-requesting transmissions (window or probe) since the last
-         * bitmap; the burst's retransmission count (ST_MAX_TRIES) */
-        int tries;
-    } btx;
+    st_btx_t btx;
     /* transfer ids the peer may still hold a PARTIAL reassembly for:
      * set when a transfer is abandoned, never reused while set, cleared
      * by any bitmap (proof the peer's brx moved on). Without it the
@@ -425,11 +509,7 @@ typedef struct {
      * same id, count and fragment size -- equal-size file parts -- is
      * merged into the new transfer. */
     int btx_poison;
-    struct {
-        int active, id, n, last_len, ack_due, done;
-        int frag_size; /* learned from the sub-header */
-        uint8_t have[16];
-    } brx;
+    st_brx_t brx;
 
     double await_until; /* <0 = none */
     double not_before;
@@ -481,10 +561,66 @@ typedef struct {
                     double t);
     void *diag_ctx;
     int diag_last_rung; /* last rung reported via ST_EV_RUNG */
+
+    /* station addressing (see ST_PEERS above); my_id 0 = off */
+    int my_id;
+    int default_dst;          /* where station_submit() sends */
+    int peer_id;              /* the ACTIVE peer, 0 = none yet */
+    int ai;                   /* its table index, -1 = none */
+    st_link_t peers[ST_PEERS];
+    int qdst[3][ST_MAX_MSGS]; /* destination of each queued message */
+    int delivered_src[ST_DELIVERED_MAX];
+    double busy_wait_s;       /* channel busy while awaiting a reply */
+    double last_poll_t;
+    int polled;
 } station_t;
 
 void station_init(station_t *st, const station_phy_t *phy, uint64_t seed);
+/* Queue a message. With addressing on it goes to default_dst, and is
+ * refused (-1) while that is unset. */
 int station_submit(station_t *st, const uint8_t *data, int len, int qos);
+
+/* --- station addressing (ST_PEERS) -------------------------------------
+ * station_set_id: 0 = off (the default); 1..ST_ADDR_MAX = this station's
+ * id. Changing it starts the link over -- every queued and in-flight
+ * message is dropped and every peer forgotten -- and sets the receive
+ * address in packets.c, a process-wide global: a program running more
+ * than one station over one PHY must set packets_set_rx_addr() to the
+ * receiving station's id before each receive. Returns -1 on a bad id. */
+int station_set_id(station_t *st, int id);
+/* default destination of station_submit(); 0 = none. -1 on a bad id. */
+int station_set_dst(station_t *st, int id);
+/* queue a message to station `dst` (with addressing off, dst is ignored) */
+int station_submit_to(station_t *st, int dst, const uint8_t *data, int len,
+                      int qos);
+/* the station delivered message i came from (0 when unaddressed) */
+int station_delivered_src(const station_t *st, int i);
+/* Make `id` the active peer now if the station is quiet (creating its
+ * entry if needed). 1 = it is active, 0 = busy or no room. Lets a caller
+ * read st->ctl / st->peer as THAT peer's (the broadcast negotiation). */
+int station_select(station_t *st, int id, double t);
+/* The link memory of peer `id` as of now (the live fields if it is the
+ * active one); 0 if unknown. For status displays: read-only. */
+int station_peer_link(const station_t *st, int id, st_link_t *out);
+/* n-th used table entry's id (for listing), 0 past the end */
+int station_peer_at(const station_t *st, int n);
+/* station_tx_rung for peer `id` (the active one or a remembered one),
+ * clamped by our ceiling and the ceiling it declared; -1 if unknown.
+ * Read-only: no controller getter that mutates is called. */
+int station_peer_tx_rung(const station_t *st, int id, double t);
+/* Does a decoded packet say "more blocks follow me in this recording"
+ * (the streamed marker on a burst fragment)? Knows where the sub-header
+ * sits when a source byte precedes it; ack_req (may be NULL) gets the
+ * sub-header's ack-request bit. The firmware and the demo app walk
+ * streams with this, so there is one reading of the format. */
+int station_frame_streamed(const station_t *st, const uint8_t *bits,
+                           int nbits, int *ack_req);
+/* The source id of a decoded link frame (its first payload byte), or 0
+ * when unaddressed / too short. */
+int station_frame_src(const station_t *st, const uint8_t *bits, int nbits);
+/* Anything to transmit for ANY peer, or a capability exchange owed or
+ * kicked: the condition under which station_poll_tx can produce a frame. */
+int station_wants_tx(const station_t *st);
 
 /* --- delivered messages -----------------------------------------------
  * Completed inbound messages accumulate in a bounded log; the caller
@@ -591,7 +727,8 @@ double station_freq_trim_total(const station_t *st);
 enum {
     ST_EV_TX = 0,       /* a=rung b=typ c=lc.flags d=payload bytes */
     ST_EV_RX,           /* a=lc.flags b=lc.seq c=lc.ack d=snr_db*10 */
-    ST_EV_TIMEOUT,      /* a=losses (after) b=rung c=1 forgiven 1st miss */
+    ST_EV_TIMEOUT,      /* a=losses (after) b=rung c=1 forgiven 1st miss,
+                         * 2 forgiven: channel busy (addressing) */
     ST_EV_RUNG,         /* a=old b=new c=losses d=cap (change on tx path) */
     ST_EV_BURST_ENGAGE, /* a=nfrags b=frag_size c=transfer id */
     ST_EV_BURST_FRAG,   /* a=frag idx b=ack_req c=window_left (before) */
@@ -614,7 +751,9 @@ enum {
                          * d=win_max */
     ST_EV_GIVEUP,       /* message dropped at the retransmission limit:
                          * a=qos b=length c=tries d=bytes acked */
-    ST_EV_RX_DISCARD,   /* inbound partial message(s) discarded on a
+    ST_EV_RX_DISCARD,   /* (b = -2: a silent peer's partial expired for
+                         * another station -- addressing) inbound
+                         * partial message(s) discarded on a
                          * sequence jump: a=last seq b=new seq
                          * c=bytes discarded */
 };
