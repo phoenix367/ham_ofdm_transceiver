@@ -1,0 +1,1129 @@
+{
+ "date": "2026-11-29 12:07",
+ "boards": {
+  "A": "320047000851333438363436",
+  "B": "240041000551333438363436"
+ },
+ "quick": true,
+ "args": {
+  "a": "320047000851333438363436",
+  "b": "240041000551333438363436",
+  "scenarios": null,
+  "quick": true,
+  "file_bytes": 2000,
+  "bcast_bytes": 1024,
+  "bulk_bytes": 200,
+  "n_msgs": 2,
+  "n_bulk": 1,
+  "chat_gap": 8.0,
+  "stale_secs": 120.0,
+  "t_msg": 180.0,
+  "t_bcast": 240.0,
+  "t_file_base": 120.0,
+  "t_file_rate": 15.0,
+  "voice_url": "http://127.0.0.1:8080",
+  "voice_start": true,
+  "voice_python": "/mnt/data/lscodec/adapter/venv/bin/python",
+  "voice_src": "/home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/speech_src.wav",
+  "voice_secs": 12.0,
+  "workdir": "/home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work",
+  "out": "/home/ivan/projects/ofdm_transceiver_proto/results/board_bench_quick_ids12.json",
+  "merge": false,
+  "config": "rx_input=1,ptt_lead=400,ptt_tail=0,mic_boost=0,mic_gain=-6,rx_gate=1",
+  "ids": "1,2",
+  "verbose": false
+ },
+ "total_seconds": 2526.6,
+ "scenarios": {
+  "attach": {
+   "ok": true,
+   "seconds": 1.5,
+   "result": {
+    "A": {
+     "serial": "320047000851333438363436",
+     "fw": "2.0",
+     "msg_max": 3328,
+     "tx": 12,
+     "rx": 5,
+     "timeouts": 5,
+     "retransmissions": 3,
+     "rung": 0,
+     "rung_now": -1,
+     "snr_db": -99.0,
+     "peer_state": 0,
+     "peer_win_max": 0,
+     "temp_c": 41.8
+    },
+    "B": {
+     "serial": "240041000551333438363436",
+     "fw": "2.0",
+     "msg_max": 3328,
+     "tx": 5,
+     "rx": 21,
+     "timeouts": 0,
+     "retransmissions": 0,
+     "rung": 0,
+     "rung_now": -1,
+     "snr_db": -99.0,
+     "peer_state": 0,
+     "peer_win_max": 0,
+     "temp_c": 43.6
+    }
+   },
+   "error": null,
+   "summary": "A: rung -1 SNR -- (none in 60 s) peer_state 0 die 41.8 C; B: rung -1 SNR -- (none in 60 s) peer_state 0 die 43.6 C"
+  },
+  "warmup": {
+   "ok": true,
+   "seconds": 65.9,
+   "result": {
+    "A->B": {
+     "rung_before": -1,
+     "peer_state_before": 0,
+     "deliver_s": 58.9,
+     "handshake_s": 60.9,
+     "rung_after": 12,
+     "snr_db": 16.2,
+     "peer_win": 16,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 16.19921875,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.6
+      },
+      "B": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 16.19921875,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.8
+      }
+     }
+    },
+    "B->A": {
+     "rung_before": 12,
+     "peer_state_before": 3,
+     "deliver_s": 1.4,
+     "handshake_s": 3.5,
+     "rung_after": 12,
+     "snr_db": 22.5,
+     "peer_win": 16,
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.7
+      },
+      "B": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.5
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: 58.9 s, handshake 60.9 s, rung 12, SNR 16.2 dB; B->A: 1.4 s, handshake 3.5 s, rung 12, SNR 22.5 dB"
+  },
+  "message": {
+   "ok": true,
+   "seconds": 21.4,
+   "result": {
+    "A->B": {
+     "latency_s": [
+      1.5,
+      1.5
+     ],
+     "mean_s": 1.5,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.8
+      },
+      "B": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.7
+      }
+     }
+    },
+    "B->A": {
+     "latency_s": [
+      1.4,
+      1.5
+     ],
+     "mean_s": 1.4,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.8
+      },
+      "B": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.9
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: [1.5, 1.5] s; B->A: [1.4, 1.5] s"
+  },
+  "chat": {
+   "ok": true,
+   "seconds": 20.8,
+   "result": {
+    "all_delivered_s": 14.6,
+    "arrival_s": {
+     "A->B": [
+      6.5,
+      12.9
+     ],
+     "B->A": [
+      11.1,
+      14.7
+     ]
+    },
+    "counters": {
+     "A": {
+      "tx": 4,
+      "rx": 2,
+      "timeouts": 1,
+      "retransmissions": 1,
+      "rung": 7,
+      "rung_now": 12,
+      "snr_db": 22.5,
+      "peer_state": 3,
+      "peer_win_max": 16,
+      "temp_c": 41.5
+     },
+     "B": {
+      "tx": 3,
+      "rx": 3,
+      "timeouts": 1,
+      "retransmissions": 1,
+      "rung": 11,
+      "rung_now": 12,
+      "snr_db": 22.5,
+      "peer_state": 3,
+      "peer_win_max": 16,
+      "temp_c": 43.4
+     }
+    }
+   },
+   "error": null,
+   "summary": "all 14.6 s, arrivals {'A->B': [6.5, 12.9], 'B->A': [11.1, 14.7]}"
+  },
+  "bulk": {
+   "ok": true,
+   "seconds": 10.2,
+   "result": {
+    "A->B": {
+     "bytes": 200,
+     "latency_s": [
+      2.8
+     ],
+     "bytes_per_s": 71.4,
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.6
+      },
+      "B": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.3
+      }
+     }
+    },
+    "B->A": {
+     "bytes": 200,
+     "latency_s": [
+      2.9
+     ],
+     "bytes_per_s": 69.0,
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.7
+      },
+      "B": {
+       "tx": 1,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.8
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: [2.8] s; B->A: [2.9] s"
+  },
+  "file": {
+   "ok": false,
+   "seconds": 279.4,
+   "result": null,
+   "error": "RuntimeError: file fBA.bin B->A not complete in 253 s (0/0 parts handed)",
+   "summary": "RuntimeError: file fBA.bin B->A not complete in 253 s (0/0 parts handed)"
+  },
+  "file_bidir": {
+   "ok": false,
+   "seconds": 435.0,
+   "result": null,
+   "error": "RuntimeError: bidirectional files did not both complete: A got 0, B got 1",
+   "summary": "RuntimeError: bidirectional files did not both complete: A got 0, B got 1"
+  },
+  "file_chat": {
+   "ok": false,
+   "seconds": 481.6,
+   "result": null,
+   "error": "RuntimeError: file B->A with chat not complete",
+   "summary": "RuntimeError: file B->A with chat not complete"
+  },
+  "bcast": {
+   "ok": true,
+   "seconds": 313.0,
+   "result": {
+    "A->B": {
+     "seconds": 6.9,
+     "first_group_s": 6.1,
+     "frames_ok": 4,
+     "frames_lost": 0,
+     "ptype": 0,
+     "exact": true,
+     "rung_logged": [
+      "board: broadcast: 86 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~2 s total"
+     ],
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 11,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.5
+      },
+      "B": {
+       "tx": 1,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 6,
+       "rung_now": 10,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.1
+      }
+     }
+    },
+    "B->A": {
+     "seconds": 5.7,
+     "first_group_s": 4.9,
+     "frames_ok": 4,
+     "frames_lost": 0,
+     "ptype": 0,
+     "exact": true,
+     "rung_logged": [
+      "board: broadcast: 86 B at rung 11 (NORMAL), 4 frame(s) per group, 1.9 s each, ~2 s total"
+     ],
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 9,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.5
+      },
+      "B": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 9,
+       "rung_now": 10,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.1
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: 6.9 s, 4 ok / 0 lost, exact True; B->A: 5.7 s, 4 ok / 0 lost, exact True"
+  },
+  "bcastfile": {
+   "ok": true,
+   "seconds": 347.2,
+   "result": {
+    "A->B": {
+     "seconds": 23.8,
+     "first_group_s": 5.5,
+     "frames_ok": 44,
+     "frames_lost": 0,
+     "ptype": 15,
+     "bytes_sent": 1024,
+     "bytes_stored": 1024,
+     "exact": true,
+     "bytes_per_s": 43.0,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 11,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.4
+      },
+      "B": {
+       "tx": 1,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 8,
+       "rung_now": 10,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.6
+      }
+     }
+    },
+    "B->A": {
+     "seconds": 23.0,
+     "first_group_s": 4.9,
+     "frames_ok": 44,
+     "frames_lost": 0,
+     "ptype": 15,
+     "bytes_sent": 1024,
+     "bytes_stored": 1024,
+     "exact": true,
+     "bytes_per_s": 44.5,
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 9,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.0
+      },
+      "B": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 9,
+       "rung_now": 10,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.8
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: 1024/1024 B in 23.8 s, 44 ok / 0 lost; B->A: 1024/1024 B in 23.0 s, 44 ok / 0 lost"
+  },
+  "bcast_msg": {
+   "ok": true,
+   "seconds": 381.0,
+   "result": {
+    "bcast A->B, msg B->A": {
+     "bcast_s": 23.6,
+     "frames_ok": 44,
+     "frames_lost": 0,
+     "exact": true,
+     "msg_queued_at_s": 5.7,
+     "msg_latency_s": 154.9,
+     "msg_after_bcast_end_s": 137.0,
+     "counters": {
+      "A": {
+       "tx": 4,
+       "rx": 3,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 11,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.1
+      },
+      "B": {
+       "tx": 3,
+       "rx": 4,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 10,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.2
+      }
+     }
+    },
+    "bcast B->A, msg A->B": {
+     "bcast_s": 23.0,
+     "frames_ok": 44,
+     "frames_lost": 0,
+     "exact": true,
+     "msg_queued_at_s": 5.0,
+     "msg_latency_s": 155.4,
+     "msg_after_bcast_end_s": 137.4,
+     "counters": {
+      "A": {
+       "tx": 4,
+       "rx": 3,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 11,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 40.9
+      },
+      "B": {
+       "tx": 3,
+       "rx": 4,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 10,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.1
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "bcast A->B, msg B->A: bcast 23.6 s (0 lost), reply queued at 5.7 s arrived 137.0 s after the end; bcast B->A, msg A->B: bcast 23.0 s (0 lost), reply queued at 5.0 s arrived 137.4 s after the end"
+  },
+  "speech": {
+   "ok": true,
+   "seconds": 136.2,
+   "result": {
+    "source": "speech_src.wav",
+    "seconds": 12.0,
+    "A->B": {
+     "ok": true,
+     "warm_s": 5.26,
+     "rung": 12,
+     "talk_s": 17.4,
+     "t_first_tx": 0.77,
+     "t_first_rx": 2.25,
+     "t_first_out": 3.52,
+     "rx_seconds": 13.12,
+     "tx_bytes": 410,
+     "rx_bytes": 410,
+     "loss_pct": 0.0,
+     "frames_ok": 24,
+     "frames_lost": 0,
+     "groups": 1,
+     "file": "/home/ivan/voice_rx/rx_20261129_120638.wav",
+     "reason": null
+    },
+    "B->A": {
+     "ok": true,
+     "warm_s": 7.31,
+     "rung": 11,
+     "talk_s": 16.2,
+     "t_first_tx": 0.76,
+     "t_first_rx": 2.1,
+     "t_first_out": 3.37,
+     "rx_seconds": 13.12,
+     "tx_bytes": 410,
+     "rx_bytes": 410,
+     "loss_pct": 0.0,
+     "frames_ok": 23,
+     "frames_lost": 0,
+     "groups": 1,
+     "file": "/home/ivan/voice_rx/rx_20261129_120710.wav",
+     "reason": null
+    }
+   },
+   "error": null,
+   "summary": "A->B: warm 5.26 s, first audio out 3.52 s, 13.12 s received, 0.0 % lost, 24 ok / 0 lost; B->A: warm 7.31 s, first audio out 3.37 s, 13.12 s received, 0.0 % lost, 23 ok / 0 lost"
+  },
+  "speech_file": {
+   "ok": true,
+   "seconds": 32.0,
+   "result": {
+    "A->B": {
+     "seconds": 28.5,
+     "bytes": 2000,
+     "on_air": 2000,
+     "exact": true,
+     "bytes_per_s": 70.2,
+     "counters": {
+      "A": {
+       "tx": 3,
+       "rx": 3,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.8984375,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 40.9
+      },
+      "B": {
+       "tx": 3,
+       "rx": 12,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 11,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.9
+      }
+     },
+     "rung": 12
+    }
+   },
+   "error": null,
+   "summary": "A->B: 28.5 s (70.2 B/s)"
+  }
+ },
+ "console_logs": {
+  "A": [
+   [
+    3.0,
+    ">> queued 8-byte test pattern (bulk)"
+   ],
+   [
+    65.2,
+    "<< [bulk] from 2 \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007"
+   ],
+   [
+    69.0,
+    ">> queued 23 bytes (interactive)"
+   ],
+   [
+    74.0,
+    ">> queued 23 bytes (interactive)"
+   ],
+   [
+    80.2,
+    "<< [bulk] from 2 bench BA msg 0 0.470790"
+   ],
+   [
+    85.2,
+    "<< [bulk] from 2 bench BA msg 1 0.333914"
+   ],
+   [
+    90.4,
+    ">> queued 17 bytes (interactive)"
+   ],
+   [
+    90.5,
+    ">> queued 17 bytes (interactive)"
+   ],
+   [
+    101.4,
+    "<< [bulk] from 2 chat B 0 0.726283"
+   ],
+   [
+    105.0,
+    "<< [bulk] from 2 chat B 1 0.010372"
+   ],
+   [
+    111.1,
+    ">> queued 200-byte test pattern (bulk)"
+   ],
+   [
+    118.3,
+    "<< [bulk] from 2 \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u007f\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd"
+   ],
+   [
+    121.4,
+    ">> file 'fAB.bin' (2000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    121.4,
+    "file 'fAB.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    400.8,
+    ">> file 'xAB.bin' (1000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    400.8,
+    "file 'xAB.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    894.3,
+    ">> file 'cAB.bin' (1000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    894.3,
+    "file 'cAB.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    941.6,
+    "<< [bulk] from 2 during-file B->A 0 0.319986"
+   ],
+   [
+    948.9,
+    "<< [bulk] from 2 during-file B->A 1 0.803260"
+   ],
+   [
+    1072.1,
+    ">> queued 27 bytes (interactive)"
+   ],
+   [
+    1080.2,
+    ">> queued 27 bytes (interactive)"
+   ],
+   [
+    1375.9,
+    ">> broadcast queued, 86 bytes at the link's own rung (non-ARQ)"
+   ],
+   [
+    1375.9,
+    "board: broadcast: held -- link is idle, probing to bring it up (release at NORMAL, give up after 180 s)\u0000\u0000\u0000\u0000ch"
+   ],
+   [
+    1379.8,
+    "board: broadcast: 86 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~2 s total"
+   ],
+   [
+    1380.6,
+    "board: broadcast: last group keying now -- 4 frame(s) sent"
+   ],
+   [
+    1504.2,
+    "<< [bulk] from 2 LINK"
+   ],
+   [
+    1507.8,
+    "<< broadcast starting (ptype 0)"
+   ],
+   [
+    1508.7,
+    "<< broadcast ended: 4 frame(s), 0 lost, 86 bytes"
+   ],
+   [
+    1689.0,
+    ">> broadcasting /home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/bcAB.bin (1024 bytes, raw, no delivery guarantee)"
+   ],
+   [
+    1689.0,
+    "broadcastfile: all 1024 bytes handed to the board"
+   ],
+   [
+    1689.0,
+    "board: broadcast: held -- link is idle, probing to bring it up (release at NORMAL, give up after 180 s)\u0000\u0000\u0000\u0000ch"
+   ],
+   [
+    1692.5,
+    "board: broadcast: 1024 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~19 s total"
+   ],
+   [
+    1710.5,
+    "board: broadcast: last group keying now -- 44 frame(s) sent"
+   ],
+   [
+    1834.2,
+    "<< [bulk] from 2 LINK"
+   ],
+   [
+    1837.8,
+    "<< broadcast starting (ptype 15)"
+   ],
+   [
+    1855.8,
+    "<< broadcast ended: 44 frame(s), 0 lost, 1024 bytes"
+   ],
+   [
+    2036.1,
+    ">> broadcasting /home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/bmAB.bin (1024 bytes, raw, no delivery guarantee)"
+   ],
+   [
+    2036.1,
+    "broadcastfile: all 1024 bytes handed to the board"
+   ],
+   [
+    2036.1,
+    "board: broadcast: held -- link is idle, probing to bring it up (release at NORMAL, give up after 180 s)\u0000\u0000\u0000\u0000ch"
+   ],
+   [
+    2039.7,
+    "board: broadcast: 1024 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~19 s total"
+   ],
+   [
+    2057.7,
+    "board: broadcast: last group keying now -- 44 frame(s) sent"
+   ],
+   [
+    2076.5,
+    "<< [bulk] from 2 during-broadcast B->A 0.496069"
+   ],
+   [
+    2197.9,
+    "<< [bulk] from 2 LINK"
+   ],
+   [
+    2201.5,
+    "<< broadcast starting (ptype 15)"
+   ],
+   [
+    2201.7,
+    ">> queued 30 bytes (interactive)"
+   ],
+   [
+    2219.6,
+    "<< broadcast ended: 44 frame(s), 0 lost, 1024 bytes"
+   ],
+   [
+    2494.8,
+    ">> file 'sfAB.bin' (2000 bytes), 1 part(s) of <= 3181 B, pacing against the board's queue"
+   ],
+   [
+    2494.8,
+    "file 'sfAB.bin': all 1 part(s) handed to the board"
+   ]
+  ],
+  "B": [
+   [
+    61.7,
+    "<< [bulk] from 1 \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007"
+   ],
+   [
+    64.0,
+    ">> queued 8-byte test pattern (bulk)"
+   ],
+   [
+    70.3,
+    "<< [bulk] from 1 bench AB msg 0 0.392200"
+   ],
+   [
+    75.3,
+    "<< [bulk] from 1 bench AB msg 1 0.402902"
+   ],
+   [
+    78.9,
+    ">> queued 23 bytes (interactive)"
+   ],
+   [
+    83.9,
+    ">> queued 23 bytes (interactive)"
+   ],
+   [
+    90.4,
+    ">> queued 17 bytes (interactive)"
+   ],
+   [
+    90.5,
+    ">> queued 17 bytes (interactive)"
+   ],
+   [
+    96.8,
+    "<< [bulk] from 1 chat A 0 0.573078"
+   ],
+   [
+    103.2,
+    "<< [bulk] from 1 chat A 1 0.361777"
+   ],
+   [
+    113.8,
+    "<< [bulk] from 1 \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u007f\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd"
+   ],
+   [
+    115.5,
+    ">> queued 200-byte test pattern (bulk)"
+   ],
+   [
+    142.1,
+    "<< file 'fAB.bin' incoming, 1 part(s)"
+   ],
+   [
+    142.1,
+    "<< file complete: rx_fAB.bin (2000 bytes, 2000 on air, 1.00x)"
+   ],
+   [
+    144.2,
+    ">> file 'fBA.bin' (2000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    144.3,
+    "file 'fBA.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    400.8,
+    ">> file 'xBA.bin' (1000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    400.8,
+    "file 'xBA.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    429.8,
+    "<< file 'xAB.bin' incoming, 1 part(s)"
+   ],
+   [
+    429.8,
+    "<< file complete: rx_xAB.bin (1000 bytes, 1000 on air, 1.00x)"
+   ],
+   [
+    897.4,
+    ">> queued 27 bytes (interactive)"
+   ],
+   [
+    905.5,
+    ">> queued 27 bytes (interactive)"
+   ],
+   [
+    938.5,
+    "<< file 'cAB.bin' incoming, 1 part(s)"
+   ],
+   [
+    938.5,
+    "<< file complete: rx_cAB.bin (1000 bytes, 1000 on air, 1.00x)"
+   ],
+   [
+    1069.0,
+    ">> file 'cBA.bin' (1000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    1069.0,
+    "file 'cBA.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    1077.2,
+    "<< [bulk] from 1 during-file A->B 0 0.314840"
+   ],
+   [
+    1086.1,
+    "<< [bulk] from 1 during-file A->B 1 0.352046"
+   ],
+   [
+    1377.1,
+    "<< [bulk] from 1 LINK"
+   ],
+   [
+    1381.9,
+    "<< broadcast starting (ptype 0)"
+   ],
+   [
+    1382.7,
+    "<< broadcast ended: 4 frame(s), 0 lost, 86 bytes"
+   ],
+   [
+    1503.0,
+    ">> broadcast queued, 86 bytes at the link's own rung (non-ARQ)"
+   ],
+   [
+    1503.0,
+    "board: broadcast: held -- link is idle, probing to bring it up (release at NORMAL, give up after 180 s)\u0000\u0000\u0000\u0000ch"
+   ],
+   [
+    1506.0,
+    "board: broadcast: 86 B at rung 11 (NORMAL), 4 frame(s) per group, 1.9 s each, ~2 s total"
+   ],
+   [
+    1506.5,
+    "board: broadcast: last group keying now -- 4 frame(s) sent"
+   ],
+   [
+    1690.3,
+    "<< [bulk] from 1 LINK"
+   ],
+   [
+    1694.3,
+    "<< broadcast starting (ptype 15)"
+   ],
+   [
+    1712.6,
+    "<< broadcast ended: 44 frame(s), 0 lost, 1024 bytes"
+   ],
+   [
+    1832.9,
+    ">> broadcasting /home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/bcBA.bin (1024 bytes, raw, no delivery guarantee)"
+   ],
+   [
+    1832.9,
+    "broadcastfile: all 1024 bytes handed to the board"
+   ],
+   [
+    1832.9,
+    "board: broadcast: held -- link is idle, probing to bring it up (release at NORMAL, give up after 180 s)\u0000\u0000\u0000\u0000ch"
+   ],
+   [
+    1835.9,
+    "board: broadcast: 1024 B at rung 11 (NORMAL), 4 frame(s) per group, 1.9 s each, ~21 s total"
+   ],
+   [
+    1853.9,
+    "board: broadcast: last group keying now -- 44 frame(s) sent"
+   ],
+   [
+    2037.5,
+    "<< [bulk] from 1 LINK"
+   ],
+   [
+    2041.5,
+    "<< broadcast starting (ptype 15)"
+   ],
+   [
+    2041.8,
+    ">> queued 30 bytes (interactive)"
+   ],
+   [
+    2059.6,
+    "<< broadcast ended: 44 frame(s), 0 lost, 1024 bytes"
+   ],
+   [
+    2196.6,
+    ">> broadcasting /home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/bmBA.bin (1024 bytes, raw, no delivery guarantee)"
+   ],
+   [
+    2196.6,
+    "broadcastfile: all 1024 bytes handed to the board"
+   ],
+   [
+    2196.7,
+    "board: broadcast: held -- link is idle, probing to bring it up (release at NORMAL, give up after 180 s)\u0000\u0000\u0000\u0000ch"
+   ],
+   [
+    2199.7,
+    "board: broadcast: 1024 B at rung 11 (NORMAL), 4 frame(s) per group, 1.9 s each, ~21 s total"
+   ],
+   [
+    2217.7,
+    "board: broadcast: last group keying now -- 44 frame(s) sent"
+   ],
+   [
+    2236.8,
+    "<< [bulk] from 1 during-broadcast A->B 0.698034"
+   ],
+   [
+    2523.1,
+    "<< file 'sfAB.bin' incoming, 1 part(s)"
+   ],
+   [
+    2523.1,
+    "<< file complete: rx_sfAB.bin (2000 bytes, 2000 on air, 1.00x)"
+   ]
+  ]
+ },
+ "senders": {
+  "A": {
+   "2": 12
+  },
+  "B": {
+   "1": 16
+  }
+ }
+}

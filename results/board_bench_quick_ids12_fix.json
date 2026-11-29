@@ -1,0 +1,3529 @@
+{
+ "date": "2026-11-29 13:25",
+ "boards": {
+  "A": "320047000851333438363436",
+  "B": "240041000551333438363436"
+ },
+ "quick": true,
+ "args": {
+  "a": "320047000851333438363436",
+  "b": "240041000551333438363436",
+  "scenarios": null,
+  "quick": true,
+  "file_bytes": 2000,
+  "bcast_bytes": 1024,
+  "bulk_bytes": 200,
+  "n_msgs": 2,
+  "n_bulk": 1,
+  "chat_gap": 8.0,
+  "stale_secs": 120.0,
+  "t_msg": 180.0,
+  "t_bcast": 240.0,
+  "t_file_base": 120.0,
+  "t_file_rate": 15.0,
+  "voice_url": "http://127.0.0.1:8080",
+  "voice_start": true,
+  "voice_python": "/mnt/data/lscodec/adapter/venv/bin/python",
+  "voice_src": "/home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/speech_src.wav",
+  "voice_secs": 12.0,
+  "workdir": "/home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work",
+  "out": "/home/ivan/projects/ofdm_transceiver_proto/results/board_bench_quick_ids12_fix.json",
+  "merge": false,
+  "config": "rx_input=1,ptt_lead=400,ptt_tail=0,mic_boost=0,mic_gain=-6,rx_gate=1,diag_stream=1",
+  "ids": "1,2",
+  "verbose": false
+ },
+ "total_seconds": 655.1,
+ "scenarios": {
+  "attach": {
+   "ok": true,
+   "seconds": 1.5,
+   "result": {
+    "A": {
+     "serial": "320047000851333438363436",
+     "fw": "2.0",
+     "msg_max": 3328,
+     "tx": 0,
+     "rx": 0,
+     "timeouts": 0,
+     "retransmissions": 0,
+     "rung": 0,
+     "rung_now": -1,
+     "snr_db": -99.0,
+     "peer_state": 0,
+     "peer_win_max": 0,
+     "temp_c": 41.5
+    },
+    "B": {
+     "serial": "240041000551333438363436",
+     "fw": "2.0",
+     "msg_max": 3328,
+     "tx": 0,
+     "rx": 0,
+     "timeouts": 0,
+     "retransmissions": 0,
+     "rung": 0,
+     "rung_now": -1,
+     "snr_db": -99.0,
+     "peer_state": 0,
+     "peer_win_max": 0,
+     "temp_c": 43.5
+    }
+   },
+   "error": null,
+   "summary": "A: rung -1 SNR -- (none in 60 s) peer_state 0 die 41.5 C; B: rung -1 SNR -- (none in 60 s) peer_state 0 die 43.5 C"
+  },
+  "warmup": {
+   "ok": true,
+   "seconds": 70.9,
+   "result": {
+    "A->B": {
+     "rung_before": -1,
+     "peer_state_before": 0,
+     "deliver_s": 63.9,
+     "handshake_s": 65.9,
+     "rung_after": 12,
+     "snr_db": 16.2,
+     "peer_win": 16,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 16.19921875,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.8
+      },
+      "B": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 16.19921875,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.3
+      }
+     }
+    },
+    "B->A": {
+     "rung_before": 12,
+     "peer_state_before": 3,
+     "deliver_s": 1.4,
+     "handshake_s": 3.5,
+     "rung_after": 12,
+     "snr_db": 22.5,
+     "peer_win": 16,
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.8
+      },
+      "B": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.4
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: 63.9 s, handshake 65.9 s, rung 12, SNR 16.2 dB; B->A: 1.4 s, handshake 3.5 s, rung 12, SNR 22.5 dB"
+  },
+  "message": {
+   "ok": true,
+   "seconds": 21.9,
+   "result": {
+    "A->B": {
+     "latency_s": [
+      1.4,
+      1.5
+     ],
+     "mean_s": 1.4,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.0
+      },
+      "B": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.3
+      }
+     }
+    },
+    "B->A": {
+     "latency_s": [
+      1.5,
+      1.5
+     ],
+     "mean_s": 1.5,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.6
+      },
+      "B": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.2
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: [1.4, 1.5] s; B->A: [1.5, 1.5] s"
+  },
+  "chat": {
+   "ok": true,
+   "seconds": 49.5,
+   "result": {
+    "all_delivered_s": 43.2,
+    "arrival_s": {
+     "A->B": [
+      38.0,
+      41.6
+     ],
+     "B->A": [
+      39.8,
+      43.4
+     ]
+    },
+    "counters": {
+     "A": {
+      "tx": 6,
+      "rx": 2,
+      "timeouts": 3,
+      "retransmissions": 3,
+      "rung": 7,
+      "rung_now": 12,
+      "snr_db": 22.5,
+      "peer_state": 3,
+      "peer_win_max": 16,
+      "temp_c": 41.9
+     },
+     "B": {
+      "tx": 5,
+      "rx": 3,
+      "timeouts": 3,
+      "retransmissions": 3,
+      "rung": 11,
+      "rung_now": 12,
+      "snr_db": 22.8984375,
+      "peer_state": 3,
+      "peer_win_max": 16,
+      "temp_c": 43.1
+     }
+    }
+   },
+   "error": null,
+   "summary": "all 43.2 s, arrivals {'A->B': [38.0, 41.6], 'B->A': [39.8, 43.4]}"
+  },
+  "bulk": {
+   "ok": true,
+   "seconds": 10.5,
+   "result": {
+    "A->B": {
+     "bytes": 200,
+     "latency_s": [
+      2.9
+     ],
+     "bytes_per_s": 69.0,
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.4
+      },
+      "B": {
+       "tx": 1,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.5
+      }
+     }
+    },
+    "B->A": {
+     "bytes": 200,
+     "latency_s": [
+      3.1
+     ],
+     "bytes_per_s": 64.5,
+     "counters": {
+      "A": {
+       "tx": 1,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.9
+      },
+      "B": {
+       "tx": 1,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.5
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: [2.9] s; B->A: [3.1] s"
+  },
+  "file": {
+   "ok": true,
+   "seconds": 49.9,
+   "result": {
+    "A->B": {
+     "seconds": 20.8,
+     "bytes": 2000,
+     "on_air": 2000,
+     "exact": true,
+     "bytes_per_s": 95.9,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.1
+      },
+      "B": {
+       "tx": 2,
+       "rx": 11,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.2
+      }
+     },
+     "rung": 12
+    },
+    "B->A": {
+     "seconds": 23.5,
+     "bytes": 2000,
+     "on_air": 2000,
+     "exact": true,
+     "bytes_per_s": 85.1,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 11,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.0
+      },
+      "B": {
+       "tx": 2,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.1
+      }
+     },
+     "rung": 12
+    }
+   },
+   "error": null,
+   "summary": "A->B: 2000 B in 20.8 s (95.9 B/s), exact True, tx 2 to 0 retx 0; B->A: 2000 B in 23.5 s (85.1 B/s), exact True, tx 2 to 0 retx 0"
+  },
+  "file_bidir": {
+   "ok": true,
+   "seconds": 106.5,
+   "result": {
+    "bytes_each": 1000,
+    "both_done_s": 102.9,
+    "aggregate_bytes_per_s": 19.4,
+    "A->B": {
+     "seconds": 102.9,
+     "exact": true
+    },
+    "B->A": {
+     "seconds": 95.2,
+     "exact": true
+    },
+    "counters": {
+     "A": {
+      "tx": 18,
+      "rx": 10,
+      "timeouts": 3,
+      "retransmissions": 0,
+      "rung": 12,
+      "rung_now": 12,
+      "snr_db": 22.5,
+      "peer_state": 3,
+      "peer_win_max": 16,
+      "temp_c": 41.9
+     },
+     "B": {
+      "tx": 17,
+      "rx": 11,
+      "timeouts": 3,
+      "retransmissions": 0,
+      "rung": 7,
+      "rung_now": 12,
+      "snr_db": 22.5,
+      "peer_state": 3,
+      "peer_win_max": 16,
+      "temp_c": 43.3
+     }
+    }
+   },
+   "error": null,
+   "summary": "1000 B each way, both in 102.9 s (19.4 B/s aggregate)"
+  },
+  "file_chat": {
+   "ok": true,
+   "seconds": 58.7,
+   "result": {
+    "file A->B, chat B->A": {
+     "file_s": 14.2,
+     "bytes": 1000,
+     "exact": true,
+     "bytes_per_s": 70.3,
+     "chat_sent": 2,
+     "chat_latency_s": [
+      14.2,
+      13.2
+     ],
+     "chat_all_delivered": true,
+     "counters": {
+      "A": {
+       "tx": 5,
+       "rx": 6,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.0
+      },
+      "B": {
+       "tx": 6,
+       "rx": 9,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.3
+      }
+     }
+    },
+    "file B->A, chat A->B": {
+     "file_s": 14.5,
+     "bytes": 1000,
+     "exact": true,
+     "bytes_per_s": 69.0,
+     "chat_sent": 2,
+     "chat_latency_s": [
+      14.4,
+      13.4
+     ],
+     "chat_all_delivered": true,
+     "counters": {
+      "A": {
+       "tx": 6,
+       "rx": 9,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.8
+      },
+      "B": {
+       "tx": 5,
+       "rx": 6,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.5
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "file A->B, chat B->A: file 14.2 s (70.3 B/s), chat latency [14.2, 13.2]; file B->A, chat A->B: file 14.5 s (69.0 B/s), chat latency [14.4, 13.4]"
+  },
+  "bcast": {
+   "ok": true,
+   "seconds": 20.0,
+   "result": {
+    "A->B": {
+     "seconds": 2.2,
+     "first_group_s": 1.4,
+     "frames_ok": 4,
+     "frames_lost": 0,
+     "ptype": 0,
+     "exact": true,
+     "rung_logged": [
+      "board: broadcast: 86 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~2 s total"
+     ],
+     "counters": {
+      "A": {
+       "tx": 0,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.9
+      },
+      "B": {
+       "tx": 0,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.3
+      }
+     }
+    },
+    "B->A": {
+     "seconds": 12.1,
+     "first_group_s": 11.3,
+     "frames_ok": 4,
+     "frames_lost": 0,
+     "ptype": 0,
+     "exact": true,
+     "rung_logged": [
+      "board: broadcast: 86 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~2 s total"
+     ],
+     "counters": {
+      "A": {
+       "tx": 0,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.7
+      },
+      "B": {
+       "tx": 0,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.6
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: 2.2 s, 4 ok / 0 lost, exact True; B->A: 12.1 s, 4 ok / 0 lost, exact True"
+  },
+  "bcastfile": {
+   "ok": true,
+   "seconds": 63.9,
+   "result": {
+    "A->B": {
+     "seconds": 27.7,
+     "first_group_s": 9.7,
+     "frames_ok": 44,
+     "frames_lost": 0,
+     "ptype": 15,
+     "bytes_sent": 1024,
+     "bytes_stored": 1024,
+     "exact": true,
+     "bytes_per_s": 37.0,
+     "counters": {
+      "A": {
+       "tx": 0,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.8984375,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.6
+      },
+      "B": {
+       "tx": 0,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.3
+      }
+     }
+    },
+    "B->A": {
+     "seconds": 30.3,
+     "first_group_s": 11.2,
+     "frames_ok": 44,
+     "frames_lost": 0,
+     "ptype": 15,
+     "bytes_sent": 1024,
+     "bytes_stored": 1024,
+     "exact": true,
+     "bytes_per_s": 33.8,
+     "counters": {
+      "A": {
+       "tx": 0,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.1
+      },
+      "B": {
+       "tx": 0,
+       "rx": 0,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": -99.0,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.1
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "A->B: 1024/1024 B in 27.7 s, 44 ok / 0 lost; B->A: 1024/1024 B in 30.3 s, 44 ok / 0 lost"
+  },
+  "bcast_msg": {
+   "ok": true,
+   "seconds": 91.6,
+   "result": {
+    "bcast A->B, msg B->A": {
+     "bcast_s": 27.7,
+     "frames_ok": 44,
+     "frames_lost": 0,
+     "exact": true,
+     "msg_queued_at_s": 9.7,
+     "msg_latency_s": 39.6,
+     "msg_after_bcast_end_s": 21.6,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.9
+      },
+      "B": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.8984375,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.4
+      }
+     }
+    },
+    "bcast B->A, msg A->B": {
+     "bcast_s": 19.4,
+     "frames_ok": 44,
+     "frames_lost": 0,
+     "exact": true,
+     "msg_queued_at_s": 1.4,
+     "msg_latency_s": 39.4,
+     "msg_after_bcast_end_s": 21.4,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 11,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 41.8
+      },
+      "B": {
+       "tx": 2,
+       "rx": 2,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 43.0
+      }
+     }
+    }
+   },
+   "error": null,
+   "summary": "bcast A->B, msg B->A: bcast 27.7 s (0 lost), reply queued at 9.7 s arrived 21.6 s after the end; bcast B->A, msg A->B: bcast 19.4 s (0 lost), reply queued at 1.4 s arrived 21.4 s after the end"
+  },
+  "speech": {
+   "ok": true,
+   "seconds": 80.7,
+   "result": {
+    "source": "speech_src.wav",
+    "seconds": 12.0,
+    "A->B": {
+     "ok": true,
+     "warm_s": 8.04,
+     "rung": 12,
+     "talk_s": 17.9,
+     "t_first_tx": 0.77,
+     "t_first_rx": 2.1,
+     "t_first_out": 3.4,
+     "rx_seconds": 13.12,
+     "tx_bytes": 410,
+     "rx_bytes": 410,
+     "loss_pct": 0.0,
+     "frames_ok": 24,
+     "frames_lost": 0,
+     "groups": 1,
+     "file": "/home/ivan/voice_rx/rx_20261129_132407.wav",
+     "reason": null
+    },
+    "B->A": {
+     "ok": true,
+     "warm_s": 6.7,
+     "rung": 12,
+     "talk_s": 17.3,
+     "t_first_tx": 0.77,
+     "t_first_rx": 2.1,
+     "t_first_out": 3.42,
+     "rx_seconds": 13.12,
+     "tx_bytes": 410,
+     "rx_bytes": 410,
+     "loss_pct": 0.0,
+     "frames_ok": 23,
+     "frames_lost": 0,
+     "groups": 1,
+     "file": "/home/ivan/voice_rx/rx_20261129_132438.wav",
+     "reason": null
+    }
+   },
+   "error": null,
+   "summary": "A->B: warm 8.04 s, first audio out 3.4 s, 13.12 s received, 0.0 % lost, 24 ok / 0 lost; B->A: warm 6.7 s, first audio out 3.42 s, 13.12 s received, 0.0 % lost, 23 ok / 0 lost"
+  },
+  "speech_file": {
+   "ok": true,
+   "seconds": 28.4,
+   "result": {
+    "A->B": {
+     "seconds": 24.9,
+     "bytes": 2000,
+     "on_air": 2000,
+     "exact": true,
+     "bytes_per_s": 80.4,
+     "counters": {
+      "A": {
+       "tx": 2,
+       "rx": 1,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 12,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.1
+      },
+      "B": {
+       "tx": 2,
+       "rx": 11,
+       "timeouts": 0,
+       "retransmissions": 0,
+       "rung": 7,
+       "rung_now": 12,
+       "snr_db": 22.5,
+       "peer_state": 3,
+       "peer_win_max": 16,
+       "temp_c": 42.9
+      }
+     },
+     "rung": 12
+    }
+   },
+   "error": null,
+   "summary": "A->B: 24.9 s (80.4 B/s)"
+  }
+ },
+ "console_logs": {
+  "A": [
+   [
+    3.0,
+    ">> queued 8-byte test pattern (bulk)"
+   ],
+   [
+    8.2,
+    ". rung -1 -> 0 (losses 0, cap -1)"
+   ],
+   [
+    8.2,
+    ". caps sent: stream ext ldpc burst bcast bcstats  msg 3328 B, window 16"
+   ],
+   [
+    8.2,
+    ". tx: rung 0, data frame, flags burst+last, 11 B payload"
+   ],
+   [
+    36.3,
+    ". reply timer: srtt 0 ms, var 0 ms -> budget 30036 ms (air term 27736 ms)"
+   ],
+   [
+    65.1,
+    ". rx: flags burst+last, seq 1, ack 1, snr +16.2 dB"
+   ],
+   [
+    65.1,
+    ". caps received: stream ext ldpc burst bcast bcstats  msg 3328 B, window 16"
+   ],
+   [
+    65.6,
+    ". burst window 1 of 16 (ceiling), 1 frag(s), 2 s air"
+   ],
+   [
+    65.6,
+    ". burst engage: 1 frag(s) x 200 B, transfer 1"
+   ],
+   [
+    65.6,
+    ". rung 0 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    65.6,
+    ". burst frag 0 +ack-request, window left 1"
+   ],
+   [
+    65.6,
+    ". tx: rung 12, ext-data frame, flags burst-data, 11 B payload"
+   ],
+   [
+    66.8,
+    ". reply timer: srtt 994 ms, var 497 ms -> budget 3803 ms (air term 818 ms)"
+   ],
+   [
+    68.5,
+    ". rx: flags burst-ack, seq 1, ack 1, snr +22.9 dB"
+   ],
+   [
+    68.5,
+    ". bitmap ack: 1/1 frag(s) delivered"
+   ],
+   [
+    68.5,
+    ". burst transfer fully acked"
+   ],
+   [
+    70.3,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    70.3,
+    ". burst transfer received whole"
+   ],
+   [
+    70.3,
+    "<< [bulk] from 2 \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007"
+   ],
+   [
+    70.9,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    70.9,
+    ". bitmap ack sent (transfer 1, 1 B)"
+   ],
+   [
+    70.9,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    73.9,
+    ">> queued 23 bytes (interactive)"
+   ],
+   [
+    73.9,
+    ". rung 7 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    73.9,
+    ". tx: rung 11, data frame, flags stream+last, 23 B payload"
+   ],
+   [
+    75.2,
+    ". reply timer: srtt 989 ms, var 385 ms -> budget 3347 ms (air term 818 ms)"
+   ],
+   [
+    77.0,
+    ". rx: flags no-data, seq 1, ack 2, snr +22.9 dB"
+   ],
+   [
+    79.4,
+    ">> queued 23 bytes (interactive)"
+   ],
+   [
+    79.4,
+    ". tx: rung 11, data frame, flags stream+last, 23 B payload"
+   ],
+   [
+    80.7,
+    ". reply timer: srtt 987 ms, var 292 ms -> budget 2976 ms (air term 818 ms)"
+   ],
+   [
+    82.5,
+    ". rx: flags no-data, seq 1, ack 3, snr +22.9 dB"
+   ],
+   [
+    85.7,
+    ". rx: flags stream+last, seq 2, ack 3, snr +22.5 dB"
+   ],
+   [
+    85.7,
+    "<< [bulk] from 2 bench BA msg 0 0.387563"
+   ],
+   [
+    86.2,
+    ". rung 11 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    86.2,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    90.7,
+    ". rx: flags stream+last, seq 3, ack 3, snr +22.5 dB"
+   ],
+   [
+    90.7,
+    "<< [bulk] from 2 bench BA msg 1 0.121888"
+   ],
+   [
+    91.3,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    95.8,
+    ">> queued 17 bytes (interactive)"
+   ],
+   [
+    95.8,
+    ". rung 7 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    95.8,
+    ". tx: rung 11, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    95.9,
+    ">> queued 17 bytes (interactive)"
+   ],
+   [
+    97.1,
+    ". reply timer: srtt 981 ms, var 230 ms -> budget 2723 ms (air term 818 ms)"
+   ],
+   [
+    99.8,
+    ". TIMEOUT at rung 11 -> 1 consecutive loss(es)"
+   ],
+   [
+    105.5,
+    ". tx: rung 11, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    106.8,
+    ". reply timer: srtt 981 ms, var 230 ms -> budget 4629 ms (air term 818 ms)"
+   ],
+   [
+    111.4,
+    ". TIMEOUT at rung 11 -> 2 consecutive loss(es)"
+   ],
+   [
+    117.4,
+    ". rung 11 -> 9 (losses 2, cap 12)"
+   ],
+   [
+    117.4,
+    ". tx: rung 9, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    118.8,
+    ". reply timer: srtt 981 ms, var 230 ms -> budget 8439 ms (air term 818 ms)"
+   ],
+   [
+    127.2,
+    ". TIMEOUT at rung 9 -> 3 consecutive loss(es)"
+   ],
+   [
+    132.4,
+    ". tx: rung 9, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    133.8,
+    ". reply timer: srtt 981 ms, var 230 ms -> budget 16060 ms (air term 818 ms)"
+   ],
+   [
+    135.6,
+    ". rx: flags stream+last, seq 0, ack 0, snr +22.5 dB"
+   ],
+   [
+    135.6,
+    "<< [bulk] from 2 chat B 0 0.287180"
+   ],
+   [
+    136.1,
+    ". rung 9 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    136.1,
+    ". tx: rung 11, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    137.4,
+    ". reply timer: srtt 981 ms, var 230 ms -> budget 16060 ms (air term 818 ms)"
+   ],
+   [
+    139.2,
+    ". rx: flags stream+last, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    139.2,
+    "<< [bulk] from 2 chat B 1 0.764891"
+   ],
+   [
+    139.7,
+    ". rung 11 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    139.7,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    145.3,
+    ">> queued 200-byte test pattern (bulk)"
+   ],
+   [
+    145.4,
+    ". burst window 1 of 16 (ceiling), 1 frag(s), 2 s air"
+   ],
+   [
+    145.4,
+    ". burst engage: 1 frag(s) x 200 B, transfer 2"
+   ],
+   [
+    145.4,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    145.4,
+    ". burst frag 0 +ack-request, window left 1"
+   ],
+   [
+    145.4,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    148.0,
+    ". reply timer: srtt 981 ms, var 173 ms -> budget 2492 ms (air term 818 ms)"
+   ],
+   [
+    149.8,
+    ". rx: flags burst-ack, seq 1, ack 2, snr +22.9 dB"
+   ],
+   [
+    149.8,
+    ". bitmap ack: 1/1 frag(s) delivered"
+   ],
+   [
+    149.8,
+    ". burst transfer fully acked"
+   ],
+   [
+    152.6,
+    ". rx: flags burst-data, seq 2, ack 1, snr +22.5 dB"
+   ],
+   [
+    152.6,
+    ". burst transfer received whole"
+   ],
+   [
+    152.6,
+    "<< [bulk] from 2 \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u007f\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd"
+   ],
+   [
+    153.1,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    153.1,
+    ". bitmap ack sent (transfer 2, 1 B)"
+   ],
+   [
+    153.1,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    155.8,
+    ">> file 'fAB.bin' (2000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    155.8,
+    "file 'fAB.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    155.8,
+    ". burst window 11 of 16 (ceiling), 11 frag(s), 18 s air"
+   ],
+   [
+    155.8,
+    ". burst engage: 11 frag(s) x 200 B, transfer 3"
+   ],
+   [
+    155.8,
+    ". burst frag 0 +ack-request, window left 11"
+   ],
+   [
+    155.8,
+    ". burst frag 1, window left 11"
+   ],
+   [
+    155.8,
+    ". burst frag 2, window left 11"
+   ],
+   [
+    155.8,
+    ". burst frag 3, window left 11"
+   ],
+   [
+    155.8,
+    ". burst frag 4, window left 11"
+   ],
+   [
+    155.8,
+    ". burst frag 5, window left 11"
+   ],
+   [
+    155.8,
+    ". burst frag 6, window left 11"
+   ],
+   [
+    155.8,
+    ". burst frag 7, window left 11"
+   ],
+   [
+    155.8,
+    ". burst frag 8, window left 11"
+   ],
+   [
+    155.8,
+    ". burst frag 9 +ack-request, window left 11"
+   ],
+   [
+    155.8,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    155.8,
+    ". STREAMED 10 block(s) behind one preamble, 199136 samples (16.6 s air), resync 4"
+   ],
+   [
+    155.8,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    172.8,
+    ". reply timer: srtt 978 ms, var 134 ms -> budget 7382 ms (air term 864 ms)"
+   ],
+   [
+    174.7,
+    ". rx: flags burst-ack, seq 1, ack 3, snr +22.9 dB"
+   ],
+   [
+    174.7,
+    ". bitmap ack: 10/11 frag(s) delivered"
+   ],
+   [
+    175.2,
+    ". burst frag 10 +ack-request, window left 11"
+   ],
+   [
+    175.2,
+    ". tx: rung 12, ext-data frame, flags burst-data, 21 B payload"
+   ],
+   [
+    176.4,
+    ". reply timer: srtt 978 ms, var 134 ms -> budget 2382 ms (air term 864 ms)"
+   ],
+   [
+    178.3,
+    ". rx: flags burst-ack, seq 1, ack 3, snr +22.9 dB"
+   ],
+   [
+    178.3,
+    ". bitmap ack: 11/11 frag(s) delivered"
+   ],
+   [
+    178.3,
+    ". burst transfer fully acked"
+   ],
+   [
+    181.5,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    183.1,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    184.7,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    186.3,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    187.9,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    191.7,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    191.9,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    192.7,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    194.3,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    195.9,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    198.9,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    198.9,
+    ". bitmap ack sent (transfer 3, 2 B)"
+   ],
+   [
+    198.9,
+    ". tx: rung 7, data frame, flags burst-ack, 2 B payload"
+   ],
+   [
+    202.0,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    202.0,
+    ". burst transfer received whole"
+   ],
+   [
+    202.0,
+    "<< file 'fBA.bin' incoming, 1 part(s)"
+   ],
+   [
+    202.0,
+    "<< file complete: rx_fBA.bin (2000 bytes, 2000 on air, 1.00x)"
+   ],
+   [
+    202.6,
+    ". bitmap ack sent (transfer 3, 2 B)"
+   ],
+   [
+    202.6,
+    ". tx: rung 7, data frame, flags burst-ack, 2 B payload"
+   ],
+   [
+    205.7,
+    ">> file 'xAB.bin' (1000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    205.7,
+    "file 'xAB.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    205.7,
+    ". burst window 6 of 16 (ceiling), 6 frag(s), 10 s air"
+   ],
+   [
+    205.7,
+    ". burst engage: 6 frag(s) x 200 B, transfer 0"
+   ],
+   [
+    205.7,
+    ". burst frag 0 +ack-request, window left 6"
+   ],
+   [
+    205.7,
+    ". burst frag 1, window left 6"
+   ],
+   [
+    205.7,
+    ". burst frag 2, window left 6"
+   ],
+   [
+    205.7,
+    ". burst frag 3, window left 6"
+   ],
+   [
+    205.7,
+    ". burst frag 4 +ack-request, window left 6"
+   ],
+   [
+    205.7,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    205.7,
+    ". STREAMED 5 block(s) behind one preamble, 103392 samples (8.6 s air), resync 4"
+   ],
+   [
+    205.7,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    214.8,
+    ". reply timer: srtt 975 ms, var 107 ms -> budget 7224 ms (air term 818 ms)"
+   ],
+   [
+    222.0,
+    ". TIMEOUT at rung 12 -> 0 consecutive loss(es) (first burst-ack miss, forgiven)"
+   ],
+   [
+    222.0,
+    ". burst timeout -> 1-frame probe (transfer 0)"
+   ],
+   [
+    225.0,
+    ". burst frag 5 +ack-request, window left 1"
+   ],
+   [
+    225.0,
+    ". tx: rung 12, ext-data frame, flags burst-data, 21 B payload"
+   ],
+   [
+    226.3,
+    ". reply timer: srtt 975 ms, var 107 ms -> budget 3631 ms (air term 818 ms)"
+   ],
+   [
+    228.1,
+    ". rx: flags burst-ack, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    228.1,
+    ". bitmap ack: 1/6 frag(s) delivered"
+   ],
+   [
+    229.5,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    230.0,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    230.0,
+    ". bitmap ack sent (transfer 0, 1 B)"
+   ],
+   [
+    230.0,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    231.8,
+    ". burst frag 0 +ack-request, window left 6"
+   ],
+   [
+    231.8,
+    ". burst frag 1, window left 6"
+   ],
+   [
+    231.8,
+    ". burst frag 2, window left 6"
+   ],
+   [
+    231.8,
+    ". burst frag 3, window left 6"
+   ],
+   [
+    231.8,
+    ". burst frag 4 +ack-request, window left 6"
+   ],
+   [
+    231.8,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    231.8,
+    ". STREAMED 5 block(s) behind one preamble, 103392 samples (8.6 s air), resync 4"
+   ],
+   [
+    231.8,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    240.8,
+    ". reply timer: srtt 975 ms, var 107 ms -> budget 8631 ms (air term 818 ms)"
+   ],
+   [
+    249.4,
+    ". TIMEOUT at rung 12 -> 0 consecutive loss(es) (first burst-ack miss, forgiven)"
+   ],
+   [
+    249.4,
+    ". streaming OFF: windows kept timing out"
+   ],
+   [
+    249.4,
+    ". burst timeout -> 1-frame probe (transfer 0)"
+   ],
+   [
+    250.8,
+    ". burst frag 0 +ack-request, window left 1"
+   ],
+   [
+    250.8,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    253.4,
+    ". reply timer: srtt 975 ms, var 107 ms -> budget 6443 ms (air term 818 ms)"
+   ],
+   [
+    255.2,
+    ". rx: flags burst-ack, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    255.2,
+    ". bitmap ack: 2/6 frag(s) delivered"
+   ],
+   [
+    258.0,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    258.5,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    258.5,
+    ". bitmap ack sent (transfer 0, 1 B)"
+   ],
+   [
+    258.5,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    259.8,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    259.8,
+    ". burst frag 1, window left 6"
+   ],
+   [
+    259.8,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    263.0,
+    ". burst frag 2, window left 5"
+   ],
+   [
+    263.0,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    265.8,
+    ". burst frag 3, window left 4"
+   ],
+   [
+    265.8,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    268.9,
+    ". burst frag 4 +ack-request, window left 3"
+   ],
+   [
+    268.9,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    271.6,
+    ". reply timer: srtt 975 ms, var 107 ms -> budget 6443 ms (air term 818 ms)"
+   ],
+   [
+    274.4,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    275.0,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    275.0,
+    ". bitmap ack sent (transfer 0, 1 B)"
+   ],
+   [
+    275.0,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    276.7,
+    ". burst window unanswered -> 1-frame probe (transfer 0)"
+   ],
+   [
+    276.7,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    276.7,
+    ". burst frag 1 +ack-request, window left 1"
+   ],
+   [
+    276.7,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    279.3,
+    ". reply timer: srtt 1099 ms, var 328 ms -> budget 3234 ms (air term 818 ms)"
+   ],
+   [
+    282.2,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    282.7,
+    ". burst window unanswered -> 1-frame probe (transfer 0)"
+   ],
+   [
+    282.7,
+    ". burst frag 2 +ack-request, window left 1"
+   ],
+   [
+    282.7,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    285.3,
+    ". reply timer: srtt 1210 ms, var 468 ms -> budget 3903 ms (air term 818 ms)"
+   ],
+   [
+    289.2,
+    ". TIMEOUT at rung 12 -> 0 consecutive loss(es) (first burst-ack miss, forgiven)"
+   ],
+   [
+    289.2,
+    ". burst timeout -> 1-frame probe (transfer 0)"
+   ],
+   [
+    291.7,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    292.2,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    292.2,
+    ". bitmap ack sent (transfer 0, 1 B)"
+   ],
+   [
+    292.2,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    293.6,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    293.6,
+    ". burst frag 3 +ack-request, window left 1"
+   ],
+   [
+    293.6,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    296.2,
+    ". reply timer: srtt 1210 ms, var 468 ms -> budget 6988 ms (air term 818 ms)"
+   ],
+   [
+    298.0,
+    ". rx: flags burst-ack, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    298.0,
+    ". bitmap ack: 4/6 frag(s) delivered"
+   ],
+   [
+    300.8,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    300.8,
+    ". burst transfer received whole"
+   ],
+   [
+    300.8,
+    "<< file 'xBA.bin' incoming, 1 part(s)"
+   ],
+   [
+    300.8,
+    "<< file complete: rx_xBA.bin (1000 bytes, 1000 on air, 1.00x)"
+   ],
+   [
+    301.3,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    301.3,
+    ". bitmap ack sent (transfer 0, 1 B)"
+   ],
+   [
+    301.3,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    302.7,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    302.7,
+    ". burst frag 4, window left 6"
+   ],
+   [
+    302.7,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    305.9,
+    ". burst frag 2 +ack-request, window left 5"
+   ],
+   [
+    305.9,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    308.5,
+    ". reply timer: srtt 1210 ms, var 468 ms -> budget 6988 ms (air term 818 ms)"
+   ],
+   [
+    310.2,
+    ". rx: flags burst-ack, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    310.2,
+    ". bitmap ack: 6/6 frag(s) delivered"
+   ],
+   [
+    310.2,
+    ". burst transfer fully acked"
+   ],
+   [
+    312.1,
+    ">> file 'cAB.bin' (1000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    312.1,
+    "file 'cAB.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    312.2,
+    ". burst window 6 of 16 (ceiling), 6 frag(s), 10 s air"
+   ],
+   [
+    312.2,
+    ". burst engage: 6 frag(s) x 200 B, transfer 1"
+   ],
+   [
+    312.2,
+    ". burst frag 0 +ack-request, window left 6"
+   ],
+   [
+    312.2,
+    ". burst frag 1, window left 6"
+   ],
+   [
+    312.2,
+    ". burst frag 2, window left 6"
+   ],
+   [
+    312.2,
+    ". burst frag 3, window left 6"
+   ],
+   [
+    312.2,
+    ". burst frag 4 +ack-request, window left 6"
+   ],
+   [
+    312.2,
+    ". STREAMED 5 block(s) behind one preamble, 103392 samples (8.6 s air), resync 4"
+   ],
+   [
+    312.2,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    321.2,
+    ". reply timer: srtt 1176 ms, var 419 ms -> budget 8671 ms (air term 818 ms)"
+   ],
+   [
+    323.0,
+    ". rx: flags burst-ack, seq 1, ack 1, snr +22.9 dB"
+   ],
+   [
+    323.0,
+    ". bitmap ack: 5/6 frag(s) delivered"
+   ],
+   [
+    324.5,
+    ". rx: flags stream, seq 2, ack 1, snr +22.5 dB"
+   ],
+   [
+    325.0,
+    ". burst frag 5 +ack-request, window left 6"
+   ],
+   [
+    325.0,
+    ". tx: rung 12, ext-data frame, flags burst-data, 21 B payload"
+   ],
+   [
+    326.3,
+    ". reply timer: srtt 1176 ms, var 419 ms -> budget 3671 ms (air term 818 ms)"
+   ],
+   [
+    328.0,
+    ". rx: flags burst-ack, seq 2, ack 1, snr +22.9 dB"
+   ],
+   [
+    328.0,
+    ". bitmap ack: 6/6 frag(s) delivered"
+   ],
+   [
+    328.0,
+    ". burst transfer fully acked"
+   ],
+   [
+    329.3,
+    ". rx: flags stream+last, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    329.3,
+    "<< [bulk] from 2 during-file B->A 0 0.279655"
+   ],
+   [
+    329.9,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    329.9,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    333.0,
+    ". rx: flags stream, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    333.6,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    336.5,
+    ". rx: flags stream+last, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    336.5,
+    "<< [bulk] from 2 during-file B->A 1 0.929289"
+   ],
+   [
+    337.0,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    343.3,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    343.6,
+    ">> queued 27 bytes (interactive)"
+   ],
+   [
+    344.9,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    346.4,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    348.0,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    349.7,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    350.3,
+    ". bitmap ack sent (transfer 1, 1 B)"
+   ],
+   [
+    350.3,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    351.6,
+    ". rung 7 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    351.6,
+    ". tx: rung 11, data frame, flags stream, 26 B payload"
+   ],
+   [
+    351.7,
+    ">> queued 27 bytes (interactive)"
+   ],
+   [
+    353.0,
+    ". reply timer: srtt 1147 ms, var 372 ms -> budget 3456 ms (air term 818 ms)"
+   ],
+   [
+    354.8,
+    ". rx: flags burst-data, seq 1, ack 2, snr +22.5 dB"
+   ],
+   [
+    354.8,
+    ". burst transfer received whole"
+   ],
+   [
+    354.8,
+    "<< file 'cBA.bin' incoming, 1 part(s)"
+   ],
+   [
+    354.8,
+    "<< file complete: rx_cBA.bin (1000 bytes, 1000 on air, 1.00x)"
+   ],
+   [
+    355.4,
+    ". rung 11 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    355.4,
+    ". bitmap ack sent (transfer 1, 1 B)"
+   ],
+   [
+    355.4,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    356.8,
+    ". rung 7 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    356.8,
+    ". tx: rung 11, data frame, flags stream+last, 1 B payload"
+   ],
+   [
+    357.9,
+    ". reply timer: srtt 1126 ms, var 322 ms -> budget 3234 ms (air term 818 ms)"
+   ],
+   [
+    359.7,
+    ". rx: flags no-data, seq 1, ack 3, snr +22.9 dB"
+   ],
+   [
+    360.3,
+    ". tx: rung 11, data frame, flags stream, 26 B payload"
+   ],
+   [
+    361.6,
+    ". reply timer: srtt 1101 ms, var 291 ms -> budget 3087 ms (air term 818 ms)"
+   ],
+   [
+    363.4,
+    ". rx: flags no-data, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    364.0,
+    ". tx: rung 11, data frame, flags stream+last, 1 B payload"
+   ],
+   [
+    365.1,
+    ". reply timer: srtt 1080 ms, var 260 ms -> budget 2942 ms (air term 818 ms)"
+   ],
+   [
+    366.8,
+    ". rx: flags no-data, seq 1, ack 1, snr +22.9 dB"
+   ],
+   [
+    370.8,
+    ">> broadcast queued, 86 bytes at the link's own rung (non-ARQ)"
+   ],
+   [
+    370.8,
+    "board: broadcast: 86 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~2 s total"
+   ],
+   [
+    370.8,
+    "board: broadcast: last group keying now -- 4 frame(s) sent"
+   ],
+   [
+    386.3,
+    "<< broadcast starting (ptype 0)"
+   ],
+   [
+    387.1,
+    "<< broadcast ended: 4 frame(s), 0 lost, 86 bytes"
+   ],
+   [
+    390.8,
+    ">> broadcasting /home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/bcAB.bin (1024 bytes, raw, no delivery guarantee)"
+   ],
+   [
+    390.8,
+    "broadcastfile: all 1024 bytes handed to the board"
+   ],
+   [
+    390.8,
+    "board: broadcast: 1024 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~19 s total"
+   ],
+   [
+    416.6,
+    "board: broadcast: last group keying now -- 44 frame(s) sent"
+   ],
+   [
+    431.8,
+    "<< broadcast starting (ptype 15)"
+   ],
+   [
+    451.0,
+    "<< broadcast ended: 44 frame(s), 0 lost, 1024 bytes"
+   ],
+   [
+    454.8,
+    ">> broadcasting /home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/bmAB.bin (1024 bytes, raw, no delivery guarantee)"
+   ],
+   [
+    454.8,
+    "broadcastfile: all 1024 bytes handed to the board"
+   ],
+   [
+    454.8,
+    "board: broadcast: 1024 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~19 s total"
+   ],
+   [
+    480.5,
+    "board: broadcast: last group keying now -- 44 frame(s) sent"
+   ],
+   [
+    495.9,
+    ". rx: flags stream, seq 2, ack 1, snr +22.5 dB"
+   ],
+   [
+    496.4,
+    ". rung 11 -> 7 (losses 0, cap -1)"
+   ],
+   [
+    496.4,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    499.3,
+    ". rx: flags stream+last, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    499.3,
+    "<< [bulk] from 2 during-broadcast B->A 0.291906"
+   ],
+   [
+    499.8,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    505.3,
+    "<< broadcast starting (ptype 15)"
+   ],
+   [
+    505.4,
+    ">> queued 30 bytes (interactive)"
+   ],
+   [
+    523.4,
+    "<< broadcast ended: 44 frame(s), 0 lost, 1024 bytes"
+   ],
+   [
+    535.4,
+    ". rung 7 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    535.4,
+    ". tx: rung 11, data frame, flags stream, 26 B payload"
+   ],
+   [
+    536.8,
+    ". reply timer: srtt 1059 ms, var 237 ms -> budget 2827 ms (air term 818 ms)"
+   ],
+   [
+    538.6,
+    ". rx: flags no-data, seq 3, ack 2, snr +22.9 dB"
+   ],
+   [
+    539.1,
+    ". tx: rung 11, data frame, flags stream+last, 4 B payload"
+   ],
+   [
+    540.2,
+    ". reply timer: srtt 1048 ms, var 200 ms -> budget 2667 ms (air term 818 ms)"
+   ],
+   [
+    542.0,
+    ". rx: flags no-data, seq 3, ack 3, snr +22.9 dB"
+   ],
+   [
+    627.0,
+    ">> file 'sfAB.bin' (2000 bytes), 1 part(s) of <= 3181 B, pacing against the board's queue"
+   ],
+   [
+    627.0,
+    "file 'sfAB.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    631.0,
+    ". burst window 11 of 16 (ceiling), 11 frag(s), 18 s air"
+   ],
+   [
+    631.0,
+    ". burst engage: 11 frag(s) x 200 B, transfer 2"
+   ],
+   [
+    631.0,
+    ". burst frag 0 +ack-request, window left 11"
+   ],
+   [
+    631.0,
+    ". burst frag 1, window left 11"
+   ],
+   [
+    631.0,
+    ". burst frag 2, window left 11"
+   ],
+   [
+    631.0,
+    ". burst frag 3, window left 11"
+   ],
+   [
+    631.0,
+    ". burst frag 4, window left 11"
+   ],
+   [
+    631.0,
+    ". burst frag 5, window left 11"
+   ],
+   [
+    631.0,
+    ". burst frag 6, window left 11"
+   ],
+   [
+    631.0,
+    ". burst frag 7, window left 11"
+   ],
+   [
+    631.0,
+    ". burst frag 8, window left 11"
+   ],
+   [
+    631.0,
+    ". burst frag 9 +ack-request, window left 11"
+   ],
+   [
+    631.0,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    631.0,
+    ". STREAMED 10 block(s) behind one preamble, 199136 samples (16.6 s air), resync 4"
+   ],
+   [
+    631.0,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    648.0,
+    ". reply timer: srtt 1026 ms, var 151 ms -> budget 7494 ms (air term 864 ms)"
+   ],
+   [
+    649.9,
+    ". rx: flags burst-ack, seq 0, ack 2, snr +22.9 dB"
+   ],
+   [
+    649.9,
+    ". bitmap ack: 10/11 frag(s) delivered"
+   ],
+   [
+    650.5,
+    ". burst frag 10 +ack-request, window left 11"
+   ],
+   [
+    650.5,
+    ". tx: rung 12, ext-data frame, flags burst-data, 22 B payload"
+   ],
+   [
+    651.8,
+    ". reply timer: srtt 1026 ms, var 151 ms -> budget 2494 ms (air term 864 ms)"
+   ],
+   [
+    653.6,
+    ". rx: flags burst-ack, seq 0, ack 2, snr +22.9 dB"
+   ],
+   [
+    653.6,
+    ". bitmap ack: 11/11 frag(s) delivered"
+   ],
+   [
+    653.6,
+    ". burst transfer fully acked"
+   ]
+  ],
+  "B": [
+   [
+    36.4,
+    ". rx: flags burst+last, seq 1, ack 0, snr +16.2 dB"
+   ],
+   [
+    36.4,
+    ". caps received: stream ext ldpc burst bcast bcstats  msg 3328 B, window 16"
+   ],
+   [
+    36.9,
+    ". rung -1 -> 0 (losses 0, cap -1)"
+   ],
+   [
+    36.9,
+    ". caps sent (reply): stream ext ldpc burst bcast bcstats  msg 3328 B, window 16"
+   ],
+   [
+    36.9,
+    ". tx: rung 0, data frame, flags burst+last, 11 B payload"
+   ],
+   [
+    65.1,
+    ". reply timer: srtt 0 ms, var 0 ms -> budget 3345 ms (air term 1045 ms)"
+   ],
+   [
+    66.8,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    66.8,
+    ". burst transfer received whole"
+   ],
+   [
+    66.8,
+    "<< [bulk] from 1 \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007"
+   ],
+   [
+    67.3,
+    ". rung 0 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    67.3,
+    ". bitmap ack sent (transfer 1, 1 B)"
+   ],
+   [
+    67.3,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    69.0,
+    ">> queued 8-byte test pattern (bulk)"
+   ],
+   [
+    69.1,
+    ". burst window 1 of 16 (ceiling), 1 frag(s), 2 s air"
+   ],
+   [
+    69.1,
+    ". burst engage: 1 frag(s) x 200 B, transfer 1"
+   ],
+   [
+    69.1,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    69.1,
+    ". burst frag 0 +ack-request, window left 1"
+   ],
+   [
+    69.1,
+    ". tx: rung 12, ext-data frame, flags burst-data, 11 B payload"
+   ],
+   [
+    70.3,
+    ". reply timer: srtt 686 ms, var 343 ms -> budget 2878 ms (air term 818 ms)"
+   ],
+   [
+    72.1,
+    ". rx: flags burst-ack, seq 1, ack 1, snr +22.9 dB"
+   ],
+   [
+    72.1,
+    ". bitmap ack: 1/1 frag(s) delivered"
+   ],
+   [
+    72.1,
+    ". burst transfer fully acked"
+   ],
+   [
+    75.2,
+    ". rx: flags stream+last, seq 2, ack 1, snr +22.5 dB"
+   ],
+   [
+    75.2,
+    "<< [bulk] from 1 bench AB msg 0 0.668010"
+   ],
+   [
+    75.8,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    75.8,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    80.7,
+    ". rx: flags stream+last, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    80.7,
+    "<< [bulk] from 1 bench AB msg 1 0.949950"
+   ],
+   [
+    81.3,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    84.4,
+    ">> queued 23 bytes (interactive)"
+   ],
+   [
+    84.4,
+    ". rung 7 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    84.4,
+    ". tx: rung 11, data frame, flags stream+last, 23 B payload"
+   ],
+   [
+    85.7,
+    ". reply timer: srtt 724 ms, var 332 ms -> budget 2874 ms (air term 818 ms)"
+   ],
+   [
+    87.5,
+    ". rx: flags no-data, seq 3, ack 2, snr +22.9 dB"
+   ],
+   [
+    89.4,
+    ">> queued 23 bytes (interactive)"
+   ],
+   [
+    89.4,
+    ". tx: rung 11, data frame, flags stream+last, 23 B payload"
+   ],
+   [
+    90.7,
+    ". reply timer: srtt 751 ms, var 303 ms -> budget 2785 ms (air term 818 ms)"
+   ],
+   [
+    92.5,
+    ". rx: flags no-data, seq 3, ack 3, snr +22.9 dB"
+   ],
+   [
+    95.9,
+    ">> queued 17 bytes (interactive)"
+   ],
+   [
+    95.9,
+    ". tx: rung 11, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    96.0,
+    ">> queued 17 bytes (interactive)"
+   ],
+   [
+    97.2,
+    ". reply timer: srtt 780 ms, var 286 ms -> budget 2743 ms (air term 818 ms)"
+   ],
+   [
+    99.9,
+    ". TIMEOUT at rung 11 -> 1 consecutive loss(es)"
+   ],
+   [
+    105.6,
+    ". tx: rung 11, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    106.9,
+    ". reply timer: srtt 780 ms, var 286 ms -> budget 4669 ms (air term 818 ms)"
+   ],
+   [
+    111.5,
+    ". TIMEOUT at rung 11 -> 2 consecutive loss(es)"
+   ],
+   [
+    117.6,
+    ". rung 11 -> 9 (losses 2, cap 12)"
+   ],
+   [
+    117.6,
+    ". tx: rung 9, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    119.0,
+    ". reply timer: srtt 780 ms, var 286 ms -> budget 8519 ms (air term 818 ms)"
+   ],
+   [
+    127.5,
+    ". TIMEOUT at rung 9 -> 3 consecutive loss(es)"
+   ],
+   [
+    133.8,
+    ". rx: flags stream+last, seq 0, ack 3, snr +22.9 dB"
+   ],
+   [
+    133.8,
+    "<< [bulk] from 1 chat A 0 0.823189"
+   ],
+   [
+    134.3,
+    ". rung 9 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    134.3,
+    ". tx: rung 11, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    135.6,
+    ". reply timer: srtt 780 ms, var 286 ms -> budget 16220 ms (air term 818 ms)"
+   ],
+   [
+    137.4,
+    ". rx: flags stream+last, seq 1, ack 0, snr +22.5 dB"
+   ],
+   [
+    137.4,
+    "<< [bulk] from 1 chat A 1 0.318372"
+   ],
+   [
+    137.9,
+    ". tx: rung 11, data frame, flags stream+last, 17 B payload"
+   ],
+   [
+    139.2,
+    ". reply timer: srtt 780 ms, var 286 ms -> budget 16220 ms (air term 818 ms)"
+   ],
+   [
+    140.9,
+    ". rx: flags no-data, seq 1, ack 1, snr +22.9 dB"
+   ],
+   [
+    148.0,
+    ". rx: flags burst-data, seq 2, ack 1, snr +22.5 dB"
+   ],
+   [
+    148.0,
+    ". burst transfer received whole"
+   ],
+   [
+    148.0,
+    "<< [bulk] from 1 \u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u007f\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd"
+   ],
+   [
+    148.5,
+    ". rung 11 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    148.5,
+    ". bitmap ack sent (transfer 2, 1 B)"
+   ],
+   [
+    148.5,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    149.7,
+    ">> queued 200-byte test pattern (bulk)"
+   ],
+   [
+    149.9,
+    ". burst window 1 of 16 (ceiling), 1 frag(s), 2 s air"
+   ],
+   [
+    149.9,
+    ". burst engage: 1 frag(s) x 200 B, transfer 2"
+   ],
+   [
+    149.9,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    149.9,
+    ". burst frag 0 +ack-request, window left 1"
+   ],
+   [
+    149.9,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    152.5,
+    ". reply timer: srtt 796 ms, var 246 ms -> budget 2600 ms (air term 818 ms)"
+   ],
+   [
+    154.3,
+    ". rx: flags burst-ack, seq 1, ack 2, snr +22.9 dB"
+   ],
+   [
+    154.3,
+    ". bitmap ack: 1/1 frag(s) delivered"
+   ],
+   [
+    154.3,
+    ". burst transfer fully acked"
+   ],
+   [
+    158.5,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    160.1,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    161.7,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    163.3,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    164.9,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    166.5,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    168.1,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    171.4,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    171.7,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    172.9,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    173.4,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    173.4,
+    ". bitmap ack sent (transfer 3, 2 B)"
+   ],
+   [
+    173.4,
+    ". tx: rung 7, data frame, flags burst-ack, 2 B payload"
+   ],
+   [
+    176.5,
+    ". rx: flags burst-data, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    176.5,
+    ". burst transfer received whole"
+   ],
+   [
+    176.5,
+    "<< file 'fAB.bin' incoming, 1 part(s)"
+   ],
+   [
+    176.5,
+    "<< file complete: rx_fAB.bin (2000 bytes, 2000 on air, 1.00x)"
+   ],
+   [
+    177.0,
+    ". bitmap ack sent (transfer 3, 2 B)"
+   ],
+   [
+    177.0,
+    ". tx: rung 7, data frame, flags burst-ack, 2 B payload"
+   ],
+   [
+    178.7,
+    ">> file 'fBA.bin' (2000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    178.7,
+    "file 'fBA.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    178.9,
+    ". burst window 11 of 16 (ceiling), 11 frag(s), 18 s air"
+   ],
+   [
+    178.9,
+    ". burst engage: 11 frag(s) x 200 B, transfer 3"
+   ],
+   [
+    178.9,
+    ". burst frag 0 +ack-request, window left 11"
+   ],
+   [
+    178.9,
+    ". burst frag 1, window left 11"
+   ],
+   [
+    178.9,
+    ". burst frag 2, window left 11"
+   ],
+   [
+    178.9,
+    ". burst frag 3, window left 11"
+   ],
+   [
+    178.9,
+    ". burst frag 4, window left 11"
+   ],
+   [
+    178.9,
+    ". burst frag 5, window left 11"
+   ],
+   [
+    178.9,
+    ". burst frag 6, window left 11"
+   ],
+   [
+    178.9,
+    ". burst frag 7, window left 11"
+   ],
+   [
+    178.9,
+    ". burst frag 8, window left 11"
+   ],
+   [
+    178.9,
+    ". burst frag 9 +ack-request, window left 11"
+   ],
+   [
+    178.9,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    178.9,
+    ". STREAMED 10 block(s) behind one preamble, 199136 samples (16.6 s air), resync 4"
+   ],
+   [
+    178.9,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    195.9,
+    ". reply timer: srtt 817 ms, var 226 ms -> budget 7587 ms (air term 864 ms)"
+   ],
+   [
+    200.2,
+    ". rx: flags burst-ack, seq 1, ack 3, snr +22.9 dB"
+   ],
+   [
+    200.2,
+    ". bitmap ack: 10/11 frag(s) delivered"
+   ],
+   [
+    200.7,
+    ". burst frag 10 +ack-request, window left 11"
+   ],
+   [
+    200.7,
+    ". tx: rung 12, ext-data frame, flags burst-data, 21 B payload"
+   ],
+   [
+    202.0,
+    ". reply timer: srtt 817 ms, var 226 ms -> budget 2587 ms (air term 864 ms)"
+   ],
+   [
+    203.8,
+    ". rx: flags burst-ack, seq 1, ack 3, snr +22.9 dB"
+   ],
+   [
+    203.8,
+    ". bitmap ack: 11/11 frag(s) delivered"
+   ],
+   [
+    203.8,
+    ". burst transfer fully acked"
+   ],
+   [
+    205.7,
+    ">> file 'xBA.bin' (1000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    205.7,
+    "file 'xBA.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    205.7,
+    ". burst window 6 of 16 (ceiling), 6 frag(s), 10 s air"
+   ],
+   [
+    205.7,
+    ". burst engage: 6 frag(s) x 200 B, transfer 0"
+   ],
+   [
+    205.7,
+    ". burst frag 0 +ack-request, window left 6"
+   ],
+   [
+    205.7,
+    ". burst frag 1, window left 6"
+   ],
+   [
+    205.7,
+    ". burst frag 2, window left 6"
+   ],
+   [
+    205.7,
+    ". burst frag 3, window left 6"
+   ],
+   [
+    205.7,
+    ". burst frag 4 +ack-request, window left 6"
+   ],
+   [
+    205.7,
+    ". STREAMED 5 block(s) behind one preamble, 103392 samples (8.6 s air), resync 4"
+   ],
+   [
+    205.7,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    214.8,
+    ". reply timer: srtt 842 ms, var 220 ms -> budget 7541 ms (air term 818 ms)"
+   ],
+   [
+    222.3,
+    ". TIMEOUT at rung 12 -> 0 consecutive loss(es) (first burst-ack miss, forgiven)"
+   ],
+   [
+    222.3,
+    ". burst timeout -> 1-frame probe (transfer 0)"
+   ],
+   [
+    226.3,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    226.8,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    226.8,
+    ". bitmap ack sent (transfer 0, 1 B)"
+   ],
+   [
+    226.8,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    228.2,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    228.2,
+    ". burst frag 5 +ack-request, window left 1"
+   ],
+   [
+    228.2,
+    ". tx: rung 12, ext-data frame, flags burst-data, 21 B payload"
+   ],
+   [
+    229.5,
+    ". reply timer: srtt 842 ms, var 220 ms -> budget 4263 ms (air term 818 ms)"
+   ],
+   [
+    231.2,
+    ". rx: flags burst-ack, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    231.2,
+    ". bitmap ack: 1/6 frag(s) delivered"
+   ],
+   [
+    231.8,
+    ". burst frag 0 +ack-request, window left 6"
+   ],
+   [
+    231.8,
+    ". burst frag 1, window left 6"
+   ],
+   [
+    231.8,
+    ". burst frag 2, window left 6"
+   ],
+   [
+    231.8,
+    ". burst frag 3, window left 6"
+   ],
+   [
+    231.8,
+    ". burst frag 4 +ack-request, window left 6"
+   ],
+   [
+    231.8,
+    ". STREAMED 5 block(s) behind one preamble, 103392 samples (8.6 s air), resync 4"
+   ],
+   [
+    231.8,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    240.8,
+    ". reply timer: srtt 842 ms, var 220 ms -> budget 9263 ms (air term 818 ms)"
+   ],
+   [
+    250.1,
+    ". TIMEOUT at rung 12 -> 0 consecutive loss(es) (first burst-ack miss, forgiven)"
+   ],
+   [
+    250.1,
+    ". streaming OFF: windows kept timing out"
+   ],
+   [
+    250.1,
+    ". burst timeout -> 1-frame probe (transfer 0)"
+   ],
+   [
+    253.4,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    254.0,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    254.0,
+    ". bitmap ack sent (transfer 0, 1 B)"
+   ],
+   [
+    254.0,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    255.3,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    255.3,
+    ". burst frag 0 +ack-request, window left 1"
+   ],
+   [
+    255.3,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    258.0,
+    ". reply timer: srtt 842 ms, var 220 ms -> budget 7708 ms (air term 818 ms)"
+   ],
+   [
+    259.7,
+    ". rx: flags burst-ack, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    259.7,
+    ". bitmap ack: 2/6 frag(s) delivered"
+   ],
+   [
+    262.5,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    263.0,
+    ". burst frag 1, window left 6"
+   ],
+   [
+    263.0,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    265.8,
+    ". burst frag 2, window left 5"
+   ],
+   [
+    265.8,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    268.9,
+    ". burst frag 3, window left 4"
+   ],
+   [
+    268.9,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    271.7,
+    ". burst frag 4 +ack-request, window left 3"
+   ],
+   [
+    271.7,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    274.3,
+    ". reply timer: srtt 842 ms, var 220 ms -> budget 7708 ms (air term 818 ms)"
+   ],
+   [
+    276.2,
+    ". rx: flags burst-ack, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    276.2,
+    ". bitmap ack: 3/6 frag(s) delivered"
+   ],
+   [
+    276.7,
+    ". burst frag 1, window left 6"
+   ],
+   [
+    276.7,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    279.5,
+    ". burst frag 2, window left 5"
+   ],
+   [
+    279.5,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    282.7,
+    ". burst frag 3 +ack-request, window left 4"
+   ],
+   [
+    282.7,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    285.3,
+    ". reply timer: srtt 867 ms, var 214 ms -> budget 2543 ms (air term 818 ms)"
+   ],
+   [
+    287.9,
+    ". TIMEOUT at rung 12 -> 0 consecutive loss(es) (first burst-ack miss, forgiven)"
+   ],
+   [
+    287.9,
+    ". burst timeout -> 1-frame probe (transfer 0)"
+   ],
+   [
+    289.1,
+    ". burst frag 1 +ack-request, window left 1"
+   ],
+   [
+    289.1,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    291.7,
+    ". reply timer: srtt 867 ms, var 214 ms -> budget 4268 ms (air term 818 ms)"
+   ],
+   [
+    293.4,
+    ". rx: flags burst-ack, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    293.4,
+    ". bitmap ack: 5/6 frag(s) delivered"
+   ],
+   [
+    296.2,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    296.8,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    296.8,
+    ". bitmap ack sent (transfer 0, 1 B)"
+   ],
+   [
+    296.8,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    298.1,
+    ". rung 7 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    298.1,
+    ". burst frag 3 +ack-request, window left 6"
+   ],
+   [
+    298.1,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    300.8,
+    ". reply timer: srtt 867 ms, var 214 ms -> budget 4268 ms (air term 818 ms)"
+   ],
+   [
+    302.5,
+    ". rx: flags burst-ack, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    302.5,
+    ". bitmap ack: 6/6 frag(s) delivered"
+   ],
+   [
+    302.5,
+    ". burst transfer fully acked"
+   ],
+   [
+    305.4,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    308.5,
+    ". rx: flags burst-data, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    308.5,
+    ". burst transfer received whole"
+   ],
+   [
+    308.5,
+    "<< file 'xAB.bin' incoming, 1 part(s)"
+   ],
+   [
+    308.5,
+    "<< file complete: rx_xAB.bin (1000 bytes, 1000 on air, 1.00x)"
+   ],
+   [
+    309.0,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    309.0,
+    ". bitmap ack sent (transfer 0, 1 B)"
+   ],
+   [
+    309.0,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    314.8,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    315.2,
+    ">> queued 27 bytes (interactive)"
+   ],
+   [
+    316.4,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    318.0,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    319.6,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    321.2,
+    ". rx: flags burst-data, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    321.8,
+    ". bitmap ack sent (transfer 1, 1 B)"
+   ],
+   [
+    321.8,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    323.1,
+    ". rung 7 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    323.1,
+    ". tx: rung 11, data frame, flags stream, 26 B payload"
+   ],
+   [
+    323.3,
+    ">> queued 27 bytes (interactive)"
+   ],
+   [
+    324.5,
+    ". reply timer: srtt 880 ms, var 187 ms -> budget 2447 ms (air term 818 ms)"
+   ],
+   [
+    326.3,
+    ". rx: flags burst-data, seq 1, ack 2, snr +22.5 dB"
+   ],
+   [
+    326.3,
+    ". burst transfer received whole"
+   ],
+   [
+    326.3,
+    "<< file 'cAB.bin' incoming, 1 part(s)"
+   ],
+   [
+    326.3,
+    "<< file complete: rx_cAB.bin (1000 bytes, 1000 on air, 1.00x)"
+   ],
+   [
+    326.8,
+    ". rung 11 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    326.8,
+    ". bitmap ack sent (transfer 1, 1 B)"
+   ],
+   [
+    326.8,
+    ". tx: rung 7, data frame, flags burst-ack, 1 B payload"
+   ],
+   [
+    328.2,
+    ". rung 7 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    328.2,
+    ". tx: rung 11, data frame, flags stream+last, 1 B payload"
+   ],
+   [
+    329.3,
+    ". reply timer: srtt 893 ms, var 166 ms -> budget 2378 ms (air term 818 ms)"
+   ],
+   [
+    331.1,
+    ". rx: flags no-data, seq 1, ack 3, snr +22.9 dB"
+   ],
+   [
+    331.6,
+    ". tx: rung 11, data frame, flags stream, 26 B payload"
+   ],
+   [
+    333.0,
+    ". reply timer: srtt 900 ms, var 139 ms -> budget 2278 ms (air term 818 ms)"
+   ],
+   [
+    334.8,
+    ". rx: flags no-data, seq 1, ack 0, snr +22.9 dB"
+   ],
+   [
+    335.3,
+    ". tx: rung 11, data frame, flags stream+last, 1 B payload"
+   ],
+   [
+    336.5,
+    ". reply timer: srtt 914 ms, var 131 ms -> budget 2259 ms (air term 818 ms)"
+   ],
+   [
+    338.3,
+    ". rx: flags no-data, seq 1, ack 1, snr +22.9 dB"
+   ],
+   [
+    340.6,
+    ">> file 'cBA.bin' (1000 bytes), 1 part(s) of <= 3182 B, pacing against the board's queue"
+   ],
+   [
+    340.6,
+    "file 'cBA.bin': all 1 part(s) handed to the board"
+   ],
+   [
+    340.6,
+    ". burst window 6 of 16 (ceiling), 6 frag(s), 10 s air"
+   ],
+   [
+    340.6,
+    ". burst engage: 6 frag(s) x 200 B, transfer 1"
+   ],
+   [
+    340.6,
+    ". burst frag 0 +ack-request, window left 6"
+   ],
+   [
+    340.6,
+    ". burst frag 1, window left 6"
+   ],
+   [
+    340.6,
+    ". burst frag 2, window left 6"
+   ],
+   [
+    340.6,
+    ". burst frag 3, window left 6"
+   ],
+   [
+    340.6,
+    ". burst frag 4 +ack-request, window left 6"
+   ],
+   [
+    340.6,
+    ". rung 11 -> 12 (losses 0, cap 12)"
+   ],
+   [
+    340.6,
+    ". STREAMED 5 block(s) behind one preamble, 103392 samples (8.6 s air), resync 4"
+   ],
+   [
+    340.6,
+    ". tx: rung 12, ext-data frame, flags burst-data, 203 B payload"
+   ],
+   [
+    349.6,
+    ". reply timer: srtt 921 ms, var 112 ms -> budget 7191 ms (air term 818 ms)"
+   ],
+   [
+    351.5,
+    ". rx: flags burst-ack, seq 1, ack 1, snr +22.9 dB"
+   ],
+   [
+    351.5,
+    ". bitmap ack: 5/6 frag(s) delivered"
+   ],
+   [
+    353.0,
+    ". rx: flags stream, seq 2, ack 1, snr +22.5 dB"
+   ],
+   [
+    353.5,
+    ". burst frag 5 +ack-request, window left 6"
+   ],
+   [
+    353.5,
+    ". tx: rung 12, ext-data frame, flags burst-data, 21 B payload"
+   ],
+   [
+    354.8,
+    ". reply timer: srtt 921 ms, var 112 ms -> budget 2191 ms (air term 818 ms)"
+   ],
+   [
+    356.7,
+    ". rx: flags burst-ack, seq 2, ack 1, snr +22.9 dB"
+   ],
+   [
+    356.7,
+    ". bitmap ack: 6/6 frag(s) delivered"
+   ],
+   [
+    356.7,
+    ". burst transfer fully acked"
+   ],
+   [
+    358.0,
+    ". rx: flags stream+last, seq 3, ack 1, snr +22.5 dB"
+   ],
+   [
+    358.0,
+    "<< [bulk] from 1 during-file A->B 0 0.899100"
+   ],
+   [
+    358.5,
+    ". rung 12 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    358.5,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    361.7,
+    ". rx: flags stream, seq 0, ack 1, snr +22.5 dB"
+   ],
+   [
+    362.2,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    365.1,
+    ". rx: flags stream+last, seq 1, ack 1, snr +22.5 dB"
+   ],
+   [
+    365.1,
+    "<< [bulk] from 1 during-file A->B 1 0.304412"
+   ],
+   [
+    365.6,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    372.2,
+    "<< broadcast starting (ptype 0)"
+   ],
+   [
+    373.0,
+    "<< broadcast ended: 4 frame(s), 0 lost, 86 bytes"
+   ],
+   [
+    375.1,
+    ">> broadcast queued, 86 bytes at the link's own rung (non-ARQ)"
+   ],
+   [
+    375.1,
+    "board: broadcast: 86 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~2 s total"
+   ],
+   [
+    385.0,
+    "board: broadcast: last group keying now -- 4 frame(s) sent"
+   ],
+   [
+    400.5,
+    "<< broadcast starting (ptype 15)"
+   ],
+   [
+    418.5,
+    "<< broadcast ended: 44 frame(s), 0 lost, 1024 bytes"
+   ],
+   [
+    420.7,
+    ">> broadcasting /home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/bcBA.bin (1024 bytes, raw, no delivery guarantee)"
+   ],
+   [
+    420.8,
+    "broadcastfile: all 1024 bytes handed to the board"
+   ],
+   [
+    420.8,
+    "board: broadcast: 1024 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~19 s total"
+   ],
+   [
+    448.0,
+    "board: broadcast: last group keying now -- 44 frame(s) sent"
+   ],
+   [
+    464.3,
+    "<< broadcast starting (ptype 15)"
+   ],
+   [
+    464.4,
+    ">> queued 30 bytes (interactive)"
+   ],
+   [
+    482.4,
+    "<< broadcast ended: 44 frame(s), 0 lost, 1024 bytes"
+   ],
+   [
+    494.4,
+    ". rung 7 -> 10 (losses 0, cap 12)"
+   ],
+   [
+    494.4,
+    ". tx: rung 10, data frame, flags stream, 26 B payload"
+   ],
+   [
+    495.8,
+    ". reply timer: srtt 937 ms, var 118 ms -> budget 2229 ms (air term 818 ms)"
+   ],
+   [
+    497.6,
+    ". rx: flags no-data, seq 1, ack 2, snr +22.9 dB"
+   ],
+   [
+    498.1,
+    ". rung 10 -> 11 (losses 0, cap 12)"
+   ],
+   [
+    498.1,
+    ". tx: rung 11, data frame, flags stream+last, 4 B payload"
+   ],
+   [
+    499.2,
+    ". reply timer: srtt 935 ms, var 92 ms -> budget 2125 ms (air term 818 ms)"
+   ],
+   [
+    501.0,
+    ". rx: flags no-data, seq 1, ack 3, snr +22.9 dB"
+   ],
+   [
+    504.0,
+    ">> broadcasting /home/ivan/projects/ofdm_transceiver_proto/results/board_bench_work/bmBA.bin (1024 bytes, raw, no delivery guarantee)"
+   ],
+   [
+    504.0,
+    "broadcastfile: all 1024 bytes handed to the board"
+   ],
+   [
+    504.0,
+    "board: broadcast: 1024 B at rung 12 (NORMAL), 4 frame(s) per group, 1.7 s each, ~19 s total"
+   ],
+   [
+    521.5,
+    "board: broadcast: last group keying now -- 44 frame(s) sent"
+   ],
+   [
+    536.8,
+    ". rx: flags stream, seq 2, ack 3, snr +22.5 dB"
+   ],
+   [
+    537.3,
+    ". rung 11 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    537.3,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    540.2,
+    ". rx: flags stream+last, seq 3, ack 3, snr +22.5 dB"
+   ],
+   [
+    540.2,
+    "<< [bulk] from 1 during-broadcast A->B 0.737584"
+   ],
+   [
+    540.7,
+    ". tx: rung 7, data frame, flags no-data, 0 B payload"
+   ],
+   [
+    633.7,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    635.3,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    636.9,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    638.4,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    640.1,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    641.7,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    643.2,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    644.8,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    646.5,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    648.0,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    648.6,
+    ". rung 11 -> 7 (losses 0, cap 12)"
+   ],
+   [
+    648.6,
+    ". bitmap ack sent (transfer 2, 2 B)"
+   ],
+   [
+    648.6,
+    ". tx: rung 7, data frame, flags burst-ack, 2 B payload"
+   ],
+   [
+    651.8,
+    ". rx: flags burst-data, seq 2, ack 0, snr +22.5 dB"
+   ],
+   [
+    651.8,
+    ". burst transfer received whole"
+   ],
+   [
+    651.8,
+    "<< file 'sfAB.bin' incoming, 1 part(s)"
+   ],
+   [
+    651.8,
+    "<< file complete: rx_sfAB.bin (2000 bytes, 2000 on air, 1.00x)"
+   ],
+   [
+    652.3,
+    ". bitmap ack sent (transfer 2, 2 B)"
+   ],
+   [
+    652.3,
+    ". tx: rung 7, data frame, flags burst-ack, 2 B payload"
+   ]
+  ]
+ },
+ "senders": {
+  "A": {
+   "2": 12
+  },
+  "B": {
+   "1": 13
+  }
+ }
+}

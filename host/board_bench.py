@@ -5,6 +5,7 @@
     ./venv/bin/python host/board_bench.py --quick         # small sizes
     ./venv/bin/python host/board_bench.py --scenarios file,bcast
     ./venv/bin/python host/board_bench.py --voice-start   # speech too
+    ./venv/bin/python host/board_bench.py --ids 1,2       # addressed stations
 
 Drives both boards of the stand (PA4->PA6 cross-wired STM32H743s running
 the radio firmware) through the traffic an operator generates, in both
@@ -93,6 +94,7 @@ class Station(bc.Console):
         self.files = []        # (t, path, total, on_air)
         self.bcasts = []       # (t_start, t_end, ptype, frames_ok, lost, bytes)
         self.diags = []        # (t, dict)
+        self.senders = {}      # addressing: source id -> messages delivered
         self._bc = None
 
     # -- output -> log
@@ -104,9 +106,10 @@ class Station(bc.Console):
     plain = say
 
     # -- receive hooks
-    def on_message(self, qos, data):
+    def on_message(self, qos, data, src=0):
         n_files = self.rx_files
-        super().on_message(qos, data)
+        self.senders[src] = self.senders.get(src, 0) + 1
+        super().on_message(qos, data, src)
         if self.rx_files == n_files and not (
                 len(data) > 6 and data[0] in bc.FILE_MAGICS and data[1:6] == bc.FILE_TAG):
             self.msgs.append((now(), qos, bytes(data)))
@@ -204,7 +207,8 @@ class Pump(threading.Thread):
                     last_ping = t
                 for kind, payload in m.events(timeout=0.1, poke=False):
                     if kind == "message":
-                        self.s.on_message(payload["qos"], payload["data"])
+                        self.s.on_message(payload["qos"], payload["data"],
+                                          payload.get("src", 0))
                     elif kind == "status" and payload:
                         self.s.on_status(payload)
                     elif kind == "log":
@@ -233,6 +237,7 @@ class Stand:
         self.st = {}
         self.pump = {}
         self.archive = {"A": [], "B": []}   # console logs across re-attaches
+        self.senders = {"A": {}, "B": {}}   # source id -> messages, likewise
 
     def attach(self, tries=8):
         for name in ("A", "B"):
@@ -273,6 +278,8 @@ class Stand:
             p.join(2.0)
         for n, s in self.st.items():
             self.archive[n] += s.log
+            for src, c in s.senders.items():
+                self.senders[n][src] = self.senders[n].get(src, 0) + c
             try:
                 s.rx.close()
                 s.m.close()
@@ -869,8 +876,20 @@ def main():
                     help="update only the scenarios run into an existing results file")
     ap.add_argument("--config", default="", help="comma list of key=value applied to BOTH boards at "
                     "attach, e.g. chan_snr=3,chan_fade=50,chan_delay=10 (channel debug mode)")
+    ap.add_argument("--ids", default="", help="A,B: station ids for boards A and B, each "
+                    "board's peer set to the other (station addressing); both go back to "
+                    "id 0 at the end")
     ap.add_argument("-v", "--verbose", action="store_true", help="echo both consoles")
     a = ap.parse_args()
+    ids = {}
+    if a.ids:
+        try:
+            ia, ib = (int(x) for x in a.ids.split(","))
+        except ValueError:
+            ap.error("--ids takes two ids, e.g. 1,2")
+        if not (1 <= ia <= 254 and 1 <= ib <= 254) or ia == ib:
+            ap.error("--ids: two different ids in 1..254")
+        ids = {"A": (ia, ib), "B": (ib, ia)}
 
     if a.quick:
         a.file_bytes = min(a.file_bytes, 2000)
@@ -940,6 +959,14 @@ def main():
         for n_ in ("A", "B"):
             stand.pump[n_].call(lambda n_=n_, k=k.strip(), v=int(v): stand.st[n_].m.config(k, v))
         print(f"{ts()} config {k.strip()} = {v} on both boards", flush=True)
+
+    def set_ids(table):
+        for n_, (me, peer) in table.items():
+            for k, v in (("station_id", me), ("peer", peer)):
+                stand.pump[n_].call(lambda n_=n_, k=k, v=v: stand.st[n_].m.config(k, v))
+    if ids:
+        set_ids(ids)
+        print(f"{ts()} station ids: A = {ids['A'][0]}, B = {ids['B'][0]}", flush=True)
     results, t_all = {}, now()
     try:
         for name in names:
@@ -975,6 +1002,12 @@ def main():
             results[name] = rec
             print(f"{ts()}   {'ok ' if rec['ok'] else 'FAIL'} {rec['seconds']:7.1f} s  {rec['summary']}", flush=True)
     finally:
+        if stand.st and ids:
+            try:
+                set_ids({"A": (0, 0), "B": (0, 0)})
+                print(f"{ts()} station ids back to 0 on both boards", flush=True)
+            except Exception as e:      # noqa: BLE001
+                print(f"{ts()} could not reset the station ids: {e}", file=sys.stderr)
         if stand.st:
             stand.detach()
         logs = {n: [(round(t - t_all, 1), x) for t, x in stand.archive[n]] for n in ("A", "B")}
@@ -983,7 +1016,8 @@ def main():
 
     out = dict(date=time.strftime("%Y-%m-%d %H:%M"), boards={"A": a.a, "B": a.b}, quick=a.quick,
                args={k: v for k, v in vars(a).items() if not k.startswith("_")},
-               total_seconds=round(now() - t_all, 1), scenarios=results, console_logs=logs)
+               total_seconds=round(now() - t_all, 1), scenarios=results, console_logs=logs,
+               senders=stand.senders)
     suffix = "_quick" if a.quick else ""
     path = a.out or os.path.join(ROOT, "results", f"board_bench{suffix}.json")
     if a.merge and os.path.exists(path):
