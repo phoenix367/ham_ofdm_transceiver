@@ -106,6 +106,47 @@ once `--fetch-workers 12` overlaps the downloads. The GPU earns its keep in
 the shards and skips them, so interrupting it costs nothing. It refuses
 to start if the disk cannot hold the plan.
 
+## Latency over the radio: `voice_bcast.py`
+
+The round trip above measures the codec; `voice_bcast.py` measures what a
+listener waits for. It drives BOTH boards from one process, so the two
+timestamps share a clock: from the first audio sample entering the
+encoder on board A to the first decoded sample leaving the vocoder on
+board B.
+
+    $P voice/voice_bcast.py --wav speech.wav --seconds 40 --rung 12 --out rx.wav
+    #   --a / --b   the two boards' USB serials (default: this stand's A and B)
+
+What it does:
+
+- **Feeds the audio in real time**, as a microphone would: chunk k
+  (`--chunk`, 1 s) is not encoded until wall time says its lookahead
+  (`--right`, 0.32 s) has been spoken.
+- **Sends it by BROADCAST**: nothing is acknowledged or retransmitted,
+  which is the right contract for speech. The script's own note: ARQ cost
+  2.0-4.8 s per message on this stand even at bulk QoS, and 5-21 s at
+  interactive.
+  - Each `--per-msg` (2 s) of speech is one continuation chunk of a
+    single `CMD_BCAST` stream (ptype 15, opaque, at an explicit
+    `--rung`). A fresh command per chunk would supersede the unsent tail
+    of the one before.
+  - Chunks are cut at 4 tokens = 5 bytes. The receiver unpacks the
+    concatenated bytes as one 10-bit stream, so a pad bit mid-stream would
+    shift every later token.
+- **Keeps board A's host link alive** with a 1 Hz ping thread. The radio
+  firmware drops the traffic of a board whose host is silent for 10 s
+  (modem protocol §3.7), and the script writes to A only once per chunk.
+- **Uses an out-of-band speaker prompt**: it is extracted from the first
+  2 s of the same WAV and handed to the receiver directly, not sent.
+
+It prints the bytes sent and received, the loss, and the latency split:
+codec, filling one broadcast, the radio, and the vocoder on the first
+group. B's whole stream is decoded to `--out`. It holds both boards'
+USB, so nothing else may be attached (a console, the bench, the webvoice
+server). There is no recorded run in `results/`; the speech figures in
+the bench records (`results/board_bench_band7_speech*.md`) come from the
+webvoice path instead.
+
 ## Things that will bite
 
 - **Split by speaker, never by utterance.** `train_adapter.py` does this.

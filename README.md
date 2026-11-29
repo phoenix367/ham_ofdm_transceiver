@@ -107,6 +107,62 @@ sudo cp host/99-ofdm-modem.rules /etc/udev/rules.d/ && sudo udevadm control --re
 out on the wire. Push-to-talk voice is a browser app,
 [host/webvoice/](host/webvoice/README.md).
 
+## Applications
+
+Everything you can run, grouped by what it needs. Python programs use
+`./venv` (from `requirements.txt`) except the voice ones, which have
+their own venv (`voice/requirements.txt`, built by `voice/setup.sh`).
+
+### On one PC, no hardware
+
+| Program | What it does | Docs |
+|---|---|---|
+| `experiments/*.py` | the article reproduction, the calibration figures and the A/B studies; each writes a JSON record beside its figure in `results/` | [experiments](docs/experiments.md) |
+| `demoapp/build/ofdm_console` | the station console (C): chat, files, broadcasts, addressing, status; over the virtual channel, an SDR, or a board | [console](docs/console.md) · [demoapp](demoapp/README.md#usage) |
+| `demoapp/driver.py` | the virtual channel between consoles (`--stations N`, `--audio` to hear it) | [drivers](docs/drivers.md#demoappdriverpy--the-virtual-channel) |
+| `demoapp/chanctl.py` | changes that channel mid-session: `snr_db`, `fading_hz`, `delay_ms` | [demoapp](demoapp/README.md#usage) |
+| `demoapp/sdr_driver.py` | the same channel as SSB through a real SDR (HackRF, any SoapySDR device); `--loopback` needs no radio | [drivers](docs/drivers.md#demoappsdr_driverpy--ssb-over-a-real-sdr) · [demoapp](demoapp/README.md#real-radio-sdr_driverpy-hackrf-one-and-other-soapysdr-devices) |
+| `host/ofdm_modem.py --emulate` | the USB host driver against the device-side C, no board | [host](host/README.md#trying-it-without-hardware) |
+
+### With the boards
+
+| Program | What it does | Docs |
+|---|---|---|
+| radio firmware (`make -C cport radiofw`) | the USB modem with a radio: the whole station runs on the board | [cport/usb](cport/usb/README.md) · [modem protocol](docs/modem-protocol.md) · [USB binding](docs/usb-protocol.md) |
+| `cport/bench/flash_boards.py` | builds and flashes the firmware, watched: proves the JTAG bridge first, kills a stalled flash, checks each board reset | [stand](docs/stand.md#flashing-the-firmware-flash_boardspy) · [probe](tools/esp32-probe/README.md) |
+| `ofdm_console --usb <serial>` | the C console on a board | [demoapp](demoapp/README.md#ofdm_console---usb-the-c-console-on-a-real-board) · [console](docs/console.md#settings-file-usb-mode) |
+| `demoapp/board_console.py` | the same console in Python, the board chosen by serial | [demoapp](demoapp/README.md#talking-to-a-specific-board-board_consolepy) |
+| `host/ofdm_modem.py` | the Python host library, plus a small CLI | [drivers](docs/drivers.md#hostofdm_modempy--the-python-host-library) · [host](host/README.md#with-hardware) |
+| `host/board_bench.py` | the two-board integration benchmark: messages, files, broadcasts, speech, recovery | [console](docs/console.md#scripted-the-two-board-benchmark) |
+| `host/audio_tap.py` | records what each board hears, over USB, to time-aligned WAVs | [radio](docs/radio.md#tools-toolsbaofeng) |
+| `host/measure_sendfile.sh` | file-transfer throughput between the boards | [performance](docs/performance.md) |
+| `cport/bench/radio_beacon.py` | reads each board's firmware beacon over JTAG: counters, events, verdicts | [read-beacons](.claude/skills/read-beacons/SKILL.md) · [stand](docs/stand.md#host-connections) |
+
+### Other software over the link
+
+| Program | What it does | Docs |
+|---|---|---|
+| `host/kiss_bridge.py` | a KISS TNC (TCP or pty) for existing packet-radio software | [drivers](docs/drivers.md#hostkiss_bridgepy--kiss-for-existing-packet-software) · [host](host/README.md#the-applications) |
+| `host/ip_tun.py` | IP over the link, with no AX.25 in the path | [drivers](docs/drivers.md#ip-over-the-link-without-ax25-hostip_tunpy) |
+| `host/ax25_ip.sh`, `host/measure_ax25.sh` | IP over AX.25 through `kissattach`, and its throughput | [drivers](docs/drivers.md#ip-over-ax25-hostax25_ipsh--needs-two-machines) |
+
+### Voice (the voice venv)
+
+| Program | What it does | Docs |
+|---|---|---|
+| `host/webvoice/server.py` | push-to-talk in the browser: hold TRANSMIT, and the far board's speech plays as it arrives | [webvoice](host/webvoice/README.md) |
+| `voice/voice_bcast.py` | measures speech latency from one board to the other, by broadcast | [voice](voice/README.md#latency-over-the-radio-voice_bcastpy) |
+| `voice/roundtrip.py`, `voice/restore.py` | the codec alone: a WAV to 250 bit/s tokens and back | [voice](voice/README.md#run) |
+| `voice/extract.py`, `train_adapter.py`, `eval_adapter.py` | trains the speaker adapter (FACodec timbre to LSCodec prompt) | [voice](voice/README.md) |
+
+### Radio-stand measurement
+
+| Program | What it does | Docs |
+|---|---|---|
+| `tools/baofeng/*.py` | chirp linearity, end-to-end band response, mic-level sweep, off-air decoding, HackRF tone transmitter, PTT carrier check, spectrograms, per-carrier SNR | [radio](docs/radio.md#tools-toolsbaofeng) |
+| `demoapp/sdr_*.py`, `demoapp/tinysa.py` | SDR bring-up, drive-level sweep, receiver calibration against a tinySA | [demoapp](demoapp/README.md#real-radio-sdr_driverpy-hackrf-one-and-other-soapysdr-devices) |
+| `tools/esp32-probe/rbb_bridge.py` | the JTAG probe's TCP-to-serial bridge (`make -C cport bridge` starts it) | [probe](tools/esp32-probe/README.md#running) |
+
 ## Repository layout
 
 | Directory | What is in it |

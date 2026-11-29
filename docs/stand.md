@@ -152,6 +152,54 @@ will run into:
   a brownout when a jumper goes in near the probe, is enough. The tty
   can come back under a new name; restart the bridge on it.
 
+## Flashing the firmware: `flash_boards.py`
+
+Flash the radio firmware through `cport/bench/flash_boards.py` rather
+than a bare `make flash-radio-a`. A bare flash on a wedged bridge sits
+there writing nothing: on 2026-11-29 one did for 21 minutes.
+
+```bash
+cd cport
+../venv/bin/python bench/flash_boards.py              # build radiofw, flash B then A
+../venv/bin/python bench/flash_boards.py --boards a   # one board
+../venv/bin/python bench/flash_boards.py --check      # pre-flight only, writes nothing
+../venv/bin/python bench/flash_boards.py --selftest   # the watchdog, no hardware
+```
+
+A flash takes about 4 minutes per board. The last line is `FLASH OK`
+(exit 0) or `FLASH INCOMPLETE` (exit 1); exit 2 means the pre-flight
+refused.
+
+1. **Pre-flight.**
+   - It refuses while anything holds the boards over USB: a console,
+     the bench, the audio tap, the webvoice server, the KISS or IP
+     bridges. `--force` overrides.
+   - It refuses while another OpenOCD runs, because a second session
+     fails.
+   - It proves the bridge with a beacon read of both boards, and
+     restarts the bridge once if the read fails. `make bridge` only
+     checks that something listens on :3335, which a wedged bridge
+     still does. Both boards' uptimes are recorded here.
+2. **Each flash is watched.** A progress line every 15 s (`--poll`)
+   shows the CPU time of the flash's process group. A healthy flash
+   gains about 0.5 s of OpenOCD CPU per 10 s. If it gains less than
+   0.2 s in 60 s (`--stall`), or runs past 600 s (`--timeout`), the
+   process group is killed, the bridge restarted, and the flash retried
+   once (`--retries`). A half-written image is no problem: a flash
+   erases and rewrites the whole image.
+3. **A board passes only on proof.** It needs its own
+   `stmX flashed and reset` line, then a second beacon read showing an
+   uptime shorter than the time since its flash ended. The old image
+   still running looks identical otherwise.
+
+Flashing one board leaves the other running: the flash resets only its
+own target (SYSRESETREQ), never through the shared nSRST. Boards come
+up with the default configuration (`rx_input` 0, no PTT lead, station
+id 0), so a radio-stand run re-applies its settings
+(`board_bench.py --config ...`, `demoapp/radio.conf`). The operator's
+checklist, with the failures behind each rule, is the
+[flash-boards skill](../.claude/skills/flash-boards/SKILL.md).
+
 ## The radio (board1 only)
 
 ### Baofeng K1 plug
