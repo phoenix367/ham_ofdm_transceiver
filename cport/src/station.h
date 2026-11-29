@@ -734,7 +734,8 @@ enum {
     ST_EV_BURST_FRAG,   /* a=frag idx b=ack_req c=window_left (before) */
     ST_EV_BURST_ACKTX,  /* a=transfer id b=bitmap bytes */
     ST_EV_BURST_ACKRX,  /* a=frags acked (total) b=nfrags */
-    ST_EV_BURST_PROBE,  /* timeout inside a burst -> 1-frame probe */
+    ST_EV_BURST_PROBE,  /* 1-frame probe: b 0 = timeout inside a burst,
+                         * 1 = window answered by a non-bitmap frame */
     ST_EV_BURST_DONE,   /* a=0 tx-side complete, 1 rx-side delivered */
     ST_EV_BURST_STREAM, /* a=blocks streamed b=samples c=resync period */
     ST_EV_BURST_SRX,    /* a=blocks decoded b=blocks examined */

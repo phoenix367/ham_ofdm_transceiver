@@ -807,8 +807,8 @@ void station_diag_format(int ev, int a, int b, int c, int d,
                  a, b);
         break;
     case ST_EV_BURST_PROBE:
-        snprintf(out, (size_t)cap, "burst timeout -> 1-frame probe "
-                 "(transfer %d)", a);
+        snprintf(out, (size_t)cap, "%s -> 1-frame probe (transfer %d)",
+                 b ? "burst window unanswered" : "burst timeout", a);
         break;
     case ST_EV_BURST_DONE:
         snprintf(out, (size_t)cap, "burst transfer %s",
@@ -1842,6 +1842,28 @@ static int poll_tx(station_t *st, double t, int channel_busy,
     if (enforce_limit(st, t))
         return 0;
 
+    /* A window is out (window_left 0) and no reply timer runs: a peer
+     * frame that was NOT its bitmap cleared the timer, as any decoded
+     * frame does. A peer that heard the ack request sends the bitmap
+     * before anything else (brx.ack_due is its first transmit duty), so
+     * this one did not -- and the timeout probe that was to recover the
+     * window can no longer fire. Without this the transfer waited for a
+     * bitmap that never came, for ever, holding cur_bulk and every bulk
+     * message behind it (radio stand, 2026-11-29: three file parts held
+     * 40 min, never resent, never dropped). Probe now: one fragment
+     * with the ack request, counted as a try, so the retransmission
+     * limit still bounds a peer that talks but never answers. Not
+     * charged to the ladder: it says nothing about the channel. Control
+     * and interactive traffic go first, as they do past an engaged
+     * burst anyway (below); the probe follows them. */
+    if (st->btx.active && st->btx.window_left == 0
+        && st->await_until < 0.0 && !st->cur_prio.active
+        && !q_ready(st, QOS_CONTROL) && !q_ready(st, QOS_INTERACTIVE)) {
+        st->btx.window_left = 1;
+        memset(st->btx.sent, 0, sizeof(st->btx.sent));
+        diag(st, ST_EV_BURST_PROBE, st->btx.id, 1, 0, 0, t);
+    }
+
     /* burst transmit: up to window_left back-to-back fragments, the last
      * one carrying the ack request */
     rung_idx = st_tx_rung(st, t, QOS_BULK);
@@ -1939,7 +1961,9 @@ static int poll_tx(station_t *st, double t, int channel_busy,
      * reported traffic forever. Reachable whenever window_left has hit 0
      * (the ack-requesting fragment is out) and any decoded frame clears
      * await_until. Control and interactive traffic may still go; an owed
-     * ack may still go; the bulk message may not. */
+     * ack may still go; the bulk message may not -- it waits for its
+     * bitmap, its timeout probe, or (the timer cleared by a frame that
+     * was not the bitmap) the unanswered-window probe above. */
     if (st->btx.active && !owes_ack && !st->cur_prio.active
         && !q_ready(st, QOS_CONTROL) && !q_ready(st, QOS_INTERACTIVE))
         return 0;

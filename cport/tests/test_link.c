@@ -867,17 +867,32 @@ static void test_burst_owns_its_message(void)
 
     S.btx.window_left = 0;          /* the ack-requesting fragment is out */
     S.await_until = -1.0;           /* ... and any decoded frame cleared it */
+    /* control traffic is still allowed through, ahead of the burst */
+    station_submit(&S, (const uint8_t *)"ctl", 3, QOS_CONTROL);
     n = station_poll_tx(&S, t + 1.0, 0, out,
                         (int)(sizeof(out) / sizeof(out[0])));
-    check("the legacy path does not re-send it", n == 0);
+    check("control traffic still gets out past an engaged burst",
+          n > 0 && S.pending.active && S.pending.stream
+          && S.btx.window_left == 0);
+    S.pending.active = 0;           /* ... and is acknowledged */
+    S.cur_prio.active = 0;
+
+    /* The window was answered by a frame that was not its bitmap (that
+     * is what cleared the timer): the peer never heard the ack request.
+     * What goes out now must be the BURST's probe -- once this asserted
+     * that nothing went out, which was the deadlock of 2026-11-29: the
+     * timeout probe could no longer fire and the sender waited for ever. */
+    {
+        int tries0 = S.btx.tries;
+        n = station_poll_tx(&S, t + 2.0, 0, out,
+                            (int)(sizeof(out) / sizeof(out[0])));
+        check("the legacy path does not re-send it: the burst probes its "
+              "unanswered window instead",
+              n > 0 && !S.pending.active && S.btx.tries == tries0 + 1
+              && S.btx.window_left == 0);
+    }
     check("and the burst is still engaged, waiting for its ack",
           S.btx.active && !S.pending.active);
-
-    /* control traffic is still allowed through */
-    station_submit(&S, (const uint8_t *)"ctl", 3, QOS_CONTROL);
-    n = station_poll_tx(&S, t + 2.0, 0, out,
-                        (int)(sizeof(out) / sizeof(out[0])));
-    check("but control traffic still gets out", n > 0);
 }
 
 static void test_caps_kick_orphan(void)
@@ -1445,6 +1460,69 @@ static void test_retry_limit_one_way(void)
     }
     check("retry limit: a one-way link (peer talks, never acks) is "
           "bounded too", frames == ST_MAX_TRIES && S.stats.dropped == 1
+          && S.stats.timeouts == 0);
+}
+
+/* A burst window that is lost, followed by a peer frame that is not its
+ * bitmap: the frame clears the reply timer, so the timeout probe that
+ * would recover the window never fires. Before the unanswered-window
+ * probe the sender then waited for ever (radio stand 2026-11-29). */
+static void test_burst_unanswered_window(void)
+{
+    static station_t S, P;
+    static uint8_t msg[250];               /* two 200-byte fragments */
+    double t = 100.0;
+    int k, sent = 0, frames = 0;
+
+    g_lb_len = 1200;
+    for (k = 0; k < (int)sizeof(msg); k++)
+        msg[k] = (uint8_t)(k * 7);
+
+    /* 1: the window is lost, then P sends S a message (S acks it) */
+    lb_init(&S, 81, 11, t);
+    lb_init(&P, 82, 11, t);
+    S.burst_window = 8;
+    station_submit(&S, msg, sizeof(msg), QOS_BULK);
+    for (k = 0; k < 400 && !(S.btx.active && S.btx.window_left == 0
+                             && sent > 0); k++) {
+        if (lb_step(&S, 0, &t))
+            sent++;
+        else
+            t += 0.25;
+    }
+    station_submit(&P, (const uint8_t *)"hi", 2, QOS_INTERACTIVE);
+    for (k = 0; k < 400 && !lb_step(&P, &S, &t); k++)
+        t += 0.25;
+    for (k = 0; k < 20000 && (station_has_traffic(&S) || S.reply_due
+                              || station_has_traffic(&P) || P.reply_due
+                              || P.brx.ack_due); k++) {
+        int any = lb_step(&S, &P, &t);
+        any |= lb_step(&P, &S, &t);
+        if (!any)
+            t += 0.25;
+    }
+    check("burst: a lost window answered by a non-bitmap frame is "
+          "re-probed, not waited on for ever",
+          sent == 2 && P.delivered_n == 1 && P.delivered_len[0] == 250
+          && memcmp(station_delivered(&P, 0), msg, 250) == 0
+          && !station_has_traffic(&S) && S.stats.dropped == 0);
+
+    /* 2: one way -- the peer talks after every frame, never a bitmap */
+    lb_init(&S, 83, 11, t);
+    S.burst_window = 8;
+    station_submit(&S, msg, sizeof(msg), QOS_BULK);
+    for (k = 0; k < 20000 && station_has_traffic(&S); k++) {
+        if (lb_step(&S, 0, &t)) {
+            frames++;
+            t += 0.5;
+            lb_peer_noise(&S, t);
+        } else {
+            t += 0.25;
+        }
+    }
+    check("burst: a one-way link (peer talks, never sends a bitmap) is "
+          "bounded by the retransmission limit",
+          S.stats.dropped == 1 && frames == 1 + ST_MAX_TRIES
           && S.stats.timeouts == 0);
 }
 
@@ -2845,6 +2923,7 @@ int main(void)
      * the station must leave it unchanged) */
     printf("  frame hash %08lx over %ld frames (unaddressed suites)\n",
            (unsigned long)g_fhash, g_fcount);
+    test_burst_unanswered_window();   /* after the pin: new frames */
     test_addr_pair();
     test_addr_third();
     test_addr_memory();

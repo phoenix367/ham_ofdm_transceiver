@@ -88,7 +88,8 @@ DIAG_FMT = [
                        + (" +ack-request" if b else "") + f", window left {c}",
     lambda a, b, c, d: f"bitmap ack sent (transfer {a}, {b} B)",
     lambda a, b, c, d: f"bitmap ack: {a}/{b} frag(s) delivered",
-    lambda a, b, c, d: f"burst timeout -> 1-frame probe (transfer {a})",
+    lambda a, b, c, d: (f"{'burst window unanswered' if b else 'burst timeout'}"
+                        f" -> 1-frame probe (transfer {a})"),
     lambda a, b, c, d: "burst transfer "
                        + ("received whole" if a else "fully acked"),
     lambda a, b, c, d: f"STREAMED {a} block(s) behind one preamble, {b} "

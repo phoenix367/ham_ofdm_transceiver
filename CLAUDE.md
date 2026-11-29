@@ -551,9 +551,13 @@ Cross-module invariants that are easy to break:
   on one channel, ONE conversation at a time. Invariants:
   * Id 0 = OFF and must stay byte-identical: `test_link` prints the
     FNV hash of every frame the unaddressed suites build ("frame hash
-    ... (unaddressed suites)", 93e60606 at introduction). A station
-    change that moves it changed unaddressed behaviour -- deliberate or
-    not, say which.
+    ... (unaddressed suites)", 93e60606 / 839 frames at introduction,
+    7c04538a / 840 since the unanswered-window probe -- deliberate: the
+    one extra frame is that probe in `test_burst_owns_its_message`, and
+    with it disabled the pin reads 93e60606 again). A station change
+    that moves it changed unaddressed behaviour -- deliberate or not,
+    say which; add new tests AFTER the pin line, or the hash moves for
+    no behavioural reason.
   * Destination = header CRC seed (`0xFF ^ key ^ h(dst)`, h = *0x9D,
     for DATA/EXT_DATA/BCSTAT only); the decoder picks the seed by the
     typ bits it reads, so tries per header are unchanged. Source = a
@@ -1542,7 +1546,19 @@ Cross-module invariants that are easy to break:
   it completed the message nothing cleared `btx.active`, so the station
   reported traffic forever and never bursted or probed again. Control
   and interactive traffic and an owed ack still go out; the bulk
-  message waits for its bitmap or its timeout probe.
+  message waits for its bitmap or its timeout probe -- and, because the
+  decoded frame that cleared `await_until` also killed that timeout,
+  for the UNANSWERED-WINDOW PROBE: `btx.active && window_left == 0 &&
+  await_until < 0` (no priority traffic waiting) means a peer frame that
+  was not the bitmap answered the window, and a peer that heard the ack
+  request sends the bitmap first (`brx.ack_due` is its first duty), so
+  the station probes at once (diag BURST_PROBE b=1, a try, not charged
+  to the ladder). Without it the sender waited for ever: on the radio
+  stand (2026-11-29) a lost B->A window plus one frame from A held three
+  file parts 40 min, never resent, never dropped -- the deadlock was
+  ASSERTED by the old `test_burst_owns_its_message` ("n == 0"). Pinned
+  by `test_burst_unanswered_window` (recovery, and the one-way case
+  bounded at 1 + ST_MAX_TRIES frames).
 - The inbound-silence decay (`ctl_rx_request`, `link.py rx_request`) is
   charged against `req_decay_t`, NOT recomputed from `last_rx_time` on
   every call. It used to subtract the whole silence each time it was

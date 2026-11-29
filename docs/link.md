@@ -102,6 +102,14 @@ hours, and only a reset could stop it.
   their own sends. A burst counts its ack-requesting windows and probes,
   and any bitmap resets the count. CAPS probes keep their own limit
   (`CAPS_TRIES`).
+- **An unanswered window is probed at once.** Any decoded peer frame
+  clears the reply timer, so a window answered by something other than
+  its bitmap would never time out. A peer that heard the ack request
+  sends the bitmap before anything else, so such a frame means it did
+  not, and the sender probes immediately (one fragment, counted as a
+  try, not charged to the ladder). Without this a lost window followed
+  by one ordinary frame from the peer held the message for good: three
+  file parts on the radio stand, 40 minutes, never resent or dropped.
 - **Peer presumed gone.** After a drop, every later message gets 2 tries
   (`ST_LOST_TRIES`) until any frame of the peer's is decoded. Ten queued
   messages to a dead peer then cost 8 + 18 transmissions instead of 80.
