@@ -1,6 +1,7 @@
 # Mesh networking: design
 
-Status: **proposal**, nothing below is implemented. It sets out what a
+Status: **proposal**; phase 1 (the simulation, §11) is implemented,
+nothing else is. It sets out what a
 multi-hop network over this modem needs, what already exists, and an
 order of work. Numbers marked *measured* come from this repository's
 records; everything else is an estimate or a target, and says so.
@@ -335,8 +336,13 @@ first, which changes the flashing procedure.
 
 ## 11. Simulation and testing
 
-`driver.py --stations N` mixes every station into every receiver: all
-stations hear each other. A mesh needs a **topology**:
+**Status: phase 1 implemented** (topology, link gains, channels, retune
+time in `demoapp/driver.py`; [drivers.md](drivers.md); tests in
+`demoapp/test_driver.py`; scenario 1 in `demoapp/hidden_terminal.py`).
+The rest of this section is what it was built to.
+
+`driver.py --stations N` used to mix every station into every receiver:
+all stations heard each other. A mesh needs a **topology**:
 
 - a per-pair **gain matrix** (who hears whom, how loudly), including
   "not at all", so a chain A - B - C has hidden terminals;
@@ -347,7 +353,12 @@ stations hear each other. A mesh needs a **topology**:
 Scenarios, each with delivery ratio, latency and **air time spent on
 control traffic** as the outputs:
 
-1. Chain of three (hidden terminals) on one channel.
+1. Chain of three (hidden terminals) on one channel. *Measured*
+   (`results/hidden_terminal.md`): with s1 and s3 both sending bulk to
+   s2, `chain` took 214/224 s against 153/159 s for `full` (two trials
+   each), and s2 failed 425 receptions against 206; delivery was
+   complete in both. Short messages (~0.8 s frames) showed no difference:
+   hidden terminals cost long transmissions.
 2. Star around one relay.
 3. Two clusters joined by one link; then the link breaks and heals.
 4. Ten stations, random positions: flood efficiency (frames per
@@ -390,7 +401,7 @@ a third board.
 
 | Phase | Work | Exit criterion |
 |---|---|---|
-| 1 | Topology matrix (and multiple channels) in `driver.py` | Chain-of-three scenario reproduces hidden-terminal losses |
+| 1 | Topology matrix (and multiple channels) in `driver.py` | Chain-of-three scenario reproduces hidden-terminal losses -- **done** (`results/hidden_terminal.md`) |
 | 2 | `meshd` skeleton: header, de-duplication, managed flooding of short messages; always-active mode mask | Ten simulated stations: every flooded message delivered, control air time measured |
 | 3 | Adverts and the air-time metric; neighbor table from adverts, beacons and `EVT_PEERS` | Two-hop picture correct in the cluster scenario; advert air time under a set budget (e.g. 5 %) |
 | 4 | Routed unicast for files: route discovery, per-hop queues, optional end-to-end acks | A file across three simulated hops, byte-exact; throughput per hop measured |

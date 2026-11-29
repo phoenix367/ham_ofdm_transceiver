@@ -10,9 +10,11 @@ adaptation, simplex access from `cport/station.c`).
 
 | File | Role |
 |---|---|
-| `driver.py` | virtual channel daemon: exposes the devices, moves 12 kHz int16 audio in paced ticks, applies propagation delay + Rayleigh fading + AWGN, enforces half-duplex |
+| `driver.py` | virtual channel daemon: exposes the devices, moves 12 kHz int16 audio in paced ticks, applies propagation delay + Rayleigh fading + AWGN, enforces half-duplex; with `--stations N`, a topology (who hears whom, per-pair link gains) and per-station channels |
 | `app.c` → `build/ofdm_console` | the console station app: virtual-channel mode (runs the whole stack locally) and `--usb` mode (terminal onto a board's own station) |
-| `chanctl.py` | channel configuration CLI (third device) |
+| `chanctl.py` | channel configuration CLI (third device): SNR, fading, delay, topology, links, channels |
+| `test_driver.py` | host test of the driver's topologies, link gains, channels and retune time (no sockets) |
+| `hidden_terminal.py` | three stations, `full` vs `chain` topology, s1 and s3 both sending to s2: the cost of hidden terminals |
 | `smoke_test.sh` | automated end-to-end test at 25× time scale |
 | `board_console.py` | the same console against a **real board**, chosen by USB serial |
 | `radio.conf` | settings file for a board on a Baofeng (`ofdm_console --usb ... --config radio.conf`) |
@@ -57,6 +59,18 @@ python3 driver.py --stations 3 --time-scale 8
 
 A station talks to one peer at a time; a call that arrives
 mid-conversation is dropped and retried by its sender's ARQ.
+
+**Topologies and channels** (for mesh work, `docs/mesh-design.md`): by
+default everyone hears everyone. `--topology chain` makes each station
+hear only its neighbours (s1 and s3 are hidden from each other behind
+s2); `star`, `ring` or a JSON file of per-pair link gains set other
+shapes, and `chanctl.py channel.s2=1` moves a station to another
+channel. Details in `docs/drivers.md`.
+
+```bash
+python3 driver.py --stations 3 --topology chain --time-scale 4
+../venv/bin/python hidden_terminal.py       # full vs chain, measured
+```
 
 **Identifying the station** (the callsign beacon, the article's Beacon
 packet; `docs/link.md` "Identifying the station"): give a console its

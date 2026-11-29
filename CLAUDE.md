@@ -35,6 +35,15 @@ Everything runs through the local venv (`./venv/bin/python`); install deps with
   that keeps the real header CRC, plus three stations over the float
   PHY (~20 s; `--quick` skips the last; twin of `test_link.c`
   "addressing").
+- `demoapp/driver.py --stations N --topology full|chain|star|ring|FILE`
+  — the virtual channel with WHO HEARS WHOM (per-pair link gains, "off"
+  = hidden) and per-station channels with a retune time, all live over
+  `ctl.sock` (`chanctl.py topology=chain links.s1-s3=off channel.s2=1`);
+  the default `full` is bit-identical to the driver before topologies.
+  `demoapp/test_driver.py` checks it without sockets;
+  `demoapp/hidden_terminal.py [--trials N]` runs three C stations, full
+  vs chain, s1 and s3 bulk to s2 (~16 min for 2 trials; record in
+  `results/hidden_terminal.md`). Mesh plan: `docs/mesh-design.md`.
 - `./venv/bin/python experiments/stream_mode.py [--trials N]` — streamed
   bursts vs per-frame preambles (delivery, goodput, fitted dB cost).
 - `./venv/bin/python experiments/interference.py [--trials N] [--quick]` —
