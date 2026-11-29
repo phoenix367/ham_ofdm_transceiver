@@ -1,7 +1,7 @@
 # Mesh networking: design
 
-Status: **proposal**; phase 1 (the simulation, §11) is implemented,
-nothing else is. It sets out what a
+Status: **proposal**. Implemented: phase 1 (the simulation, §11) and a
+network model of channel assignment (§9.4). Nothing else is. It sets out what a
 multi-hop network over this modem needs, what already exists, and an
 order of work. Numbers marked *measured* come from this repository's
 records; everything else is an estimate or a target, and says so.
@@ -318,6 +318,43 @@ transmission. For the ladder: either the host restores a per-(peer,
 frequency) starting rung, or the board's peer table is keyed by (peer,
 frequency). The host-side option fits the flash budget.
 
+### 9.4 Measured in the model: what more channels buy
+
+A discrete-event network model (`mesh/`: `linkmodel.py`, `topology.py`,
+`assign.py`, `netsim.py`) runs many stations at the granularity of burst
+windows, blocks and bitmaps.
+- **Inputs from this link:** the ladder, `stream_layout` air times, and
+  the station's timing rules (probes after timeouts, the ladder drop and
+  fast start, the reply-slack backoff, first-miss and busy forgiveness,
+  one conversation at a time).
+- **Calibration** (`mesh/test_netsim.py`): exact for one rung-12 link
+  (114 B/s) and for two pairs on separate channels (230 vs 235 B/s on
+  the C stack). Optimistic by 15-32 % wherever stations contend on one
+  channel. Its multi-channel gains are therefore lower bounds.
+
+`experiments/channel_assignment.py` compares, on 24 stations with
+random disjoint pairs flat out (`results/channel_assignment.md`):
+
+| Density | One channel vs the every-pair-alone bound | Cells (cellular reuse) | Dynamic, k = 4 / 7 |
+|---|---|---|---|
+| sparse (degree 3) | 72 % | x1.19, flat from k = 2 | x1.16 / 1.24 |
+| medium (degree 6) | 52 % | x1.36, flat from k = 3 | x1.36 / 1.56 |
+| dense (degree 12) | 31 % | x1.81, flat from k = 4 | x1.74 / 2.22 |
+| one cluster | 17 % | x1.00 (one cell) | x1.99 / 2.94 |
+
+What follows for §9.2 (open question 4):
+
+- **Static cells (home channels)** are the cheap win at 2-3 channels on
+  spread-out networks. But they stop at the cell: everything inside a
+  cell still shares one channel, and a dense cluster is one cell.
+- **Negotiated data channels** cost a little at k = 2 (the control
+  channel is overhead) and win from k ≈ 4. They are the only way a dense
+  cluster gains, nearly k−1 times at the k tried.
+- Second radios at gateways bought nothing for traffic inside cells.
+- **A plausible combination**, not yet modelled: cells as each station's
+  idle home channel for discovery and short traffic, and a negotiated
+  data channel for bulk.
+
 ## 10. Firmware and protocol changes
 
 Kept deliberately small (832 bytes of flash left):
@@ -405,6 +442,7 @@ a third board.
 | 2 | `meshd` skeleton: header, de-duplication, managed flooding of short messages; always-active mode mask | Ten simulated stations: every flooded message delivered, control air time measured |
 | 3 | Adverts and the air-time metric; neighbor table from adverts, beacons and `EVT_PEERS` | Two-hop picture correct in the cluster scenario; advert air time under a set budget (e.g. 5 %) |
 | 4 | Routed unicast for files: route discovery, per-hop queues, optional end-to-end acks | A file across three simulated hops, byte-exact; throughput per hop measured |
+| 5a | Channel-assignment model (`mesh/`, `experiments/channel_assignment.py`) | Strategies ranked by throughput vs channels and density, calibrated on the C stack -- **done** (§9.4) |
 | 5 | Multi-frequency: rigctld/SDR control, retune command, control and data channels | A bulk hop on a data channel while the control channel stays usable |
 | 6 | Reservations, if phase 1-5 measurements show the need | Hidden-terminal loss reduced in the chain scenario |
 

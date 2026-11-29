@@ -15,6 +15,7 @@ adaptation, simplex access from `cport/station.c`).
 | `chanctl.py` | channel configuration CLI (third device): SNR, fading, delay, topology, links, channels |
 | `test_driver.py` | host test of the driver's topologies, link gains, channels and retune time (no sockets) |
 | `hidden_terminal.py` | three stations, `full` vs `chain` topology, s1 and s3 both sending to s2: the cost of hidden terminals |
+| `multichannel.py` | four stations, two pairs, one channel vs two: the full-stack check of the network model in `mesh/` |
 | `smoke_test.sh` | automated end-to-end test at 25× time scale |
 | `board_console.py` | the same console against a **real board**, chosen by USB serial |
 | `radio.conf` | settings file for a board on a Baofeng (`ofdm_console --usb ... --config radio.conf`) |

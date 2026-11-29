@@ -44,6 +44,23 @@ Everything runs through the local venv (`./venv/bin/python`); install deps with
   `demoapp/hidden_terminal.py [--trials N]` runs three C stations, full
   vs chain, s1 and s3 bulk to s2 (~16 min for 2 trials; record in
   `results/hidden_terminal.md`). Mesh plan: `docs/mesh-design.md`.
+- `./venv/bin/python mesh/test_netsim.py` (~1 s) and
+  `experiments/channel_assignment.py [--quick]` (~20 s) — the NETWORK
+  MODEL (`mesh/`): many stations, several channels, at the granularity
+  of burst windows/blocks/bitmaps with this link's timings; strategies
+  one channel / cellular cells (1 or 2 radios) / dynamic per-transfer
+  channels, vs density. `demoapp/multichannel.py` is its full-stack
+  check (four C stations, two pairs, one vs two channels via the
+  driver). CALIBRATION, measured: exact for one link (114 B/s) and for
+  separate channels (230 vs 235 B/s); OPTIMISTIC by 15-32 % wherever
+  stations contend on one channel (the C stations collide at every
+  idle edge and pay probes/timeouts/backoff), so its multi-channel gains
+  are lower bounds (C stack x2.89 for a second channel, model x1.94).
+  The model mirrors station.c's timeout rules (one-block probe after a
+  window timeout, ladder -2 at 2 losses / rung 0 at 4, fast start back,
+  reply slack x2..x8, first window miss and long busy waits forgiven,
+  one conversation per radio); change them there, change them here. Only
+  STATIC assignment has a full-stack check: the console cannot retune.
 - `./venv/bin/python experiments/stream_mode.py [--trials N]` — streamed
   bursts vs per-frame preambles (delivery, goodput, fitted dB cost).
 - `./venv/bin/python experiments/interference.py [--trials N] [--quick]` —
