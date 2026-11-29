@@ -4,6 +4,80 @@ Two half-duplex stations form **two directed links**, each governed by its
 *receiver* — only the receiver knows its own noise floor. There is no shared
 "link mode" to negotiate; each side requests what it can hear.
 
+## Bringing a link up
+
+There is no connection to open: no call, no SYN, no session id. A
+direction of the link is "up" once its receiver has heard the sender and
+the sender has its request back. Both stations start as strangers at
+rung 0 (EXTREME), the rung that works whenever anything works. On the
+boards the first contact is the
+[capability exchange](#capability-handshake), and the two frames that
+carry the records also bootstrap the [rate ladder](#the-rate-ladder):
+
+```mermaid
+sequenceDiagram
+    participant HA as host A
+    participant A as board A
+    participant B as board B
+    participant HB as host B
+    HA->>A: CMD_INFO, then CMD_PING every second
+    HB->>B: CMD_INFO, then CMD_PING every second
+    Note over A,B: a host is attached, so each board is RECEIVING<br/>(with none it mutes its receivers and holds its transmitter)<br/>strangers: each listens on EXTREME only and asks for rung 0
+    HA->>A: CMD_SUBMIT, bulk (a file part, or the bench's 8-byte primer)
+    Note over A: bulk waiting, peer unknown → the capability probe goes first
+    A->>B: CAPS with A's record · rung 0 (EXTREME) · LC: req 0, no SNR report
+    Note over B: measures A → asks for the rung it supports at once,<br/>say rung 12 (fast start: one measurement is enough)<br/>holds A's record (peer_state 2), adds NORMAL to its receivers
+    B->>A: CAPS + CAP_ACK with B's record · rung 0, all A asked for · LC: ack, req 12, SNR report
+    Note over A: measures B → asks for rung 12 too<br/>holds B's record and knows B holds A's (peer_state 3)<br/>A→B rung = min(B's request, the cap from B's report) = 12
+    A->>B: the bulk message · rung 12 · LC: ack of B's CAPS (the third leg), req 12
+    Note over B: peer_state 3, and B→A will run at A's request, 12
+    B->>HB: EVT_MESSAGE
+    B->>A: acknowledgment · rung 7 (acks are capped at 7)
+    Note over A,B: both directions run at the measured rung from here
+```
+
+Measured on the radio stand (2026-11-29, warm-up of
+`results/board_bench_quick_ids12_fix.md`, both boards fresh from a
+flash):
+
+- From cold, A→B delivered in 63.9 s. Nearly all of that is the two
+  EXTREME frames, about 28 s of air each by the air-time model. A sent 2
+  frames and B 2, with no timeouts, and both ended at rung 12.
+- B's first message back then took 1.4 s, because A's data frame had
+  already carried A's request.
+
+What changes the picture:
+
+- **A chat message first.** There is no capability exchange for
+  interactive traffic. The message itself goes at EXTREME, and B's no-data
+  acknowledgment, also at EXTREME, carries B's request, so A→B climbs.
+  But a no-data frame is never answered, so A's request reaches B only
+  when A next sends something: B's first message to A still goes at
+  EXTREME. The bulk-first exchange above brings up both directions at
+  once, which is why the bench primes each direction with a small bulk
+  item. The Python station (`station.py`) has no capability exchange, so
+  this is always its first contact.
+- **An older peer** reads the CAPS frame (flags 7) as a no-data frame and
+  stays silent. The probe's timeout is forgiven by the rate controller,
+  and after `CAPS_TRIES` (2) the old defaults apply; see
+  [Capability handshake](#capability-handshake).
+- **Station ids set** ([Addressing](#addressing-several-stations-on-one-channel)):
+  - The same exchange runs inside one conversation. A switches its
+    active peer to B before the probe, and the destination seeds the
+    header CRC, so no third station decodes it. B, if quiet, switches
+    to A on the first frame.
+  - A peer the table remembers resumes from its stored ladder state and
+    record. Nothing is re-bootstrapped unless it has gone stale: the
+    record is re-asked after 15 min, and the requests decay as below.
+- **There is nothing to close.** A silent link decays instead.
+  - The receiver's own request falls one rung per 45 s without a frame.
+  - The sender discounts the peer's last request one rung per 90 s.
+  - A link quiet for long enough is back at EXTREME, and its next frame
+    re-runs the bootstrap.
+  - A host that goes away drops the transfers but keeps this link
+    identity; see
+    [Dropping everything](#dropping-everything-the-host-goes-away).
+
 ## The rate ladder
 
 13 operating points spanning **7.8 → 1059 bit/s** over **−17.9 → +4.7 dB**

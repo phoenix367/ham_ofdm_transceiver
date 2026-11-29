@@ -443,6 +443,71 @@ complete)}. The suite holds the same case synthetically: a peer
 declaring window~4 and ceiling~9 against a controller that wants the
 top rung, asserted on both the window and every frame's rung.
 
+\subsection{Bringing a Link Up}
+\label{sec:linkup}
+
+There is no connection to open: no call, no SYN, no session id. A
+direction of the link is up once its receiver has heard the sender and
+the sender has its request back. Both stations start as strangers at
+rung~0 (EXTREME), the rung that works whenever anything works. On the
+boards, the first contact is the capability exchange of
+Section~\ref{sec:cport_caps}, and the two frames that carry the records
+are also the ladder's bootstrap exchange of
+Figure~\ref{fig:rungseq}. Figure~\ref{fig:linkupseq} puts the two
+together, with the hosts on either side.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{images/linkup_seq.png}
+    \caption{A link coming up between two strangers on the boards. The
+             capability probe and its reply go at rung~0, because that
+             is all either side has asked for. Each also carries the
+             link-control word, so one measurement on each side is
+             enough to jump to the SNR-indicated rung. The data frame
+             that follows acknowledges B's record (the third leg) and
+             carries A's request, so both directions are up after one
+             exchange.}
+    \label{fig:linkupseq}
+\end{figure}
+
+On the radio stand, from cold (both boards fresh from a flash, the
+warm-up of the 2026-11-29 bench run), A$\rightarrow$B delivered in
+63.9\,s. Nearly all of that was the two EXTREME frames, about 28\,s of
+air each by the air-time model. A sent two frames and B two, with no
+timeouts, and both ended at rung~12. B's first message back then took
+1.4\,s, because A's data frame had already carried A's request.
+
+Four things change the picture.
+
+\paragraph{A chat message first.} Interactive traffic triggers no
+capability exchange. The message itself goes at EXTREME, and B's
+no-data acknowledgment, also at EXTREME, carries B's request, so
+A$\rightarrow$B climbs. But a no-data frame is never answered, so A's
+request reaches B only when A next sends something, and B's first
+message to A still goes at EXTREME. The bulk-first exchange brings up
+both directions at once, which is why the bench primes each direction
+with a small bulk item. The Python station has no capability exchange,
+so this is always its first contact.
+
+\paragraph{An older peer} reads the probe as a no-data frame and stays
+silent. The timeout is forgiven by the rate controller, and after two
+tries the old defaults apply.
+
+\paragraph{Station ids set.} The same exchange runs inside one
+conversation (Section~\ref{sec:addressing}). A switches its active
+peer to B before the probe, and the destination seeds the header CRC,
+so no third station decodes it. B, if quiet, switches to A on the
+first frame. A peer the table remembers resumes from its stored ladder
+state and record. Nothing is re-bootstrapped unless it has gone stale:
+the record is re-asked after 15\,min, and the requests decay as below.
+
+\paragraph{There is nothing to close.} A silent link decays instead.
+The receiver's own request falls one rung per 45\,s without a frame,
+and the sender discounts the peer's last request one rung per 90\,s.
+A link quiet for long enough is back at EXTREME, and its next frame
+re-runs the bootstrap. A host that goes away drops the transfers but
+keeps this link identity (Section~\ref{sec:fm_state}).
+
 \subsection{AFC Frequency Netting}
 \label{sec:afc}
 

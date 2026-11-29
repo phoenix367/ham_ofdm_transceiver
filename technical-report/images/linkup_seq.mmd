@@ -1,0 +1,20 @@
+
+sequenceDiagram
+    participant HA as host A
+    participant A as board A
+    participant B as board B
+    participant HB as host B
+    HA->>A: CMD_INFO, then CMD_PING every second
+    HB->>B: CMD_INFO, then CMD_PING every second
+    Note over A,B: a host is attached, so each board is RECEIVING<br/>(with none it mutes its receivers and holds its transmitter)<br/>strangers: each listens on EXTREME only and asks for rung 0
+    HA->>A: CMD_SUBMIT, bulk (a file part, or the bench's 8-byte primer)
+    Note over A: bulk waiting, peer unknown → the capability probe goes first
+    A->>B: CAPS with A's record · rung 0 (EXTREME) · LC: req 0, no SNR report
+    Note over B: measures A → asks for the rung it supports at once,<br/>say rung 12 (fast start: one measurement is enough)<br/>holds A's record (peer_state 2), adds NORMAL to its receivers
+    B->>A: CAPS + CAP_ACK with B's record · rung 0, all A asked for · LC: ack, req 12, SNR report
+    Note over A: measures B → asks for rung 12 too<br/>holds B's record and knows B holds A's (peer_state 3)<br/>A→B rung = min(B's request, the cap from B's report) = 12
+    A->>B: the bulk message · rung 12 · LC: ack of B's CAPS (the third leg), req 12
+    Note over B: peer_state 3, and B→A will run at A's request, 12
+    B->>HB: EVT_MESSAGE
+    B->>A: acknowledgment · rung 7 (acks are capped at 7)
+    Note over A,B: both directions run at the measured rung from here
