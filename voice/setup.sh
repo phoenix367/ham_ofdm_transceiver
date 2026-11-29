@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One-time setup: venv, repos, checkpoints. Safe to re-run.
 set -euo pipefail
+REQ="$(cd "$(dirname "$0")" && pwd)/requirements.txt"   # before the cd below
 # Build the weights/work area off-tree: a venv, the FACodec clone, and the
 # checkpoints -- none of which belong in git. The LSCodec CODE is a repo
 # submodule and is NOT built here. LSCODEC_CKPT (read by voice/_lscodec.py)
@@ -26,8 +27,9 @@ fi
     # cu121, not cu126/cu128/cu13: the GTX 1050 is Pascal (sm_61) and CUDA 13
     # dropped Pascal entirely. A cu13 wheel installs happily and then fails at
     # the first kernel launch with "no kernel image is available".
-./venv/bin/python -c "import numpy, scipy, soundfile, yaml, einops, kaldiio, h5py, pyworld, librosa" 2>/dev/null || \
-    ./venv/bin/pip install numpy scipy soundfile pyyaml einops kaldiio h5py pyworld librosa tqdm
+# Everything else from voice/requirements.txt (the one list; it names torch
+# too, which pip leaves as installed above). Idempotent.
+./venv/bin/pip install -q -r "$REQ"
 
 # --- code -----------------------------------------------------------------
 # LSCodec is a SUBMODULE of the repo now (voice/third_party), not cloned

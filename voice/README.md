@@ -62,6 +62,11 @@ setting. `setup.sh` builds the weights/work area; the web app
 
     LSCODEC_CKPT=/path/to/ckpt voice/setup.sh   # venv, FACodec, checkpoints
 
+The venv's packages are `voice/requirements.txt` (torch first, from the
+index below; then the rest with `pip install -r`). Keep the venv below
+Python 3.12 (setup.sh uses 3.10): the vendored LSCodec imports
+`distutils`, and a fresh 3.12 venv has none.
+
 The default torch index is **cu121**, deliberately. The GTX 1050 is Pascal
 (sm_61) and **CUDA 13 dropped Pascal support entirely** -- a cu126/cu128/cu13
 wheel installs without complaint and then fails at the first kernel launch

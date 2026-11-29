@@ -4,3 +4,19 @@ matplotlib
 # host tools that talk to a board over USB: board_console.py,
 # kiss_bridge.py, host/ofdm_modem.py. Pure Python, no build step.
 pyusb
+# optional, imported only by the commands that need them:
+#   demoapp/driver.py --audio (hear the channel on the sound card)
+sounddevice
+#   demoapp/tinysa.py and the SDR sweeps that drive a tinySA
+pyserial
+
+# NOT installable here:
+# - SoapySDR (demoapp/sdr_*.py, tools/baofeng/nfm_tone_tx.py,
+#   ptt_carrier_check.py) is the system binding, not a PyPI package:
+#     sudo apt install python3-soapysdr soapysdr-module-hackrf
+#   then link it into the venv (it has no system site-packages):
+#     ln -s /usr/lib/python3/dist-packages/SoapySDR.py \
+#           /usr/lib/python3/dist-packages/_SoapySDR.cpython-*-linux-gnu.so \
+#           venv/lib/python3.*/site-packages/
+# - the voice pipeline (voice/, host/webvoice/server.py) has its own
+#   python3.10 venv: voice/requirements.txt, installed by voice/setup.sh.

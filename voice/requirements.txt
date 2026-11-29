@@ -1,0 +1,34 @@
+# The voice pipeline (voice/, host/webvoice/server.py) runs in its OWN
+# venv, not the repo's ./venv: torch is gigabytes the Python model does
+# not need. It is python3.10, and keep it below 3.12: the vendored LSCodec
+# imports distutils, and a fresh 3.12 venv has none (ModuleNotFoundError,
+# checked). voice/setup.sh builds it and installs this file. By hand:
+#   python3.10 -m venv venv
+#   venv/bin/pip install --index-url https://download.pytorch.org/whl/cu121 torch torchaudio
+#   venv/bin/pip install -r voice/requirements.txt
+#
+# torch goes FIRST, from the cu121 index (setup.sh: TORCH_INDEX, or
+# .../whl/cpu for a CPU build). The GTX 1050 is Pascal (sm_61): a newer
+# CUDA wheel installs without complaint and then fails at the first kernel
+# launch (voice/README.md "Setup"). Listed here so the file is complete;
+# pip leaves an installed torch alone.
+torch
+torchaudio
+# the vendored LSCodec (voice/third_party/LSCodec-Inference): WavLM
+# extractor, encoder/quantizer, vocoder
+numpy
+scipy
+soundfile
+pyyaml
+einops
+kaldiio
+h5py
+filelock
+tqdm
+librosa
+# FACodec (ns3_codec, cloned by setup.sh): training only, extract.py and
+# eval_adapter.py
+pyworld
+# voice_bcast.py and the webvoice server drive the board through
+# host/ofdm_modem.py
+pyusb
