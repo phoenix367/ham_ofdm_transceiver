@@ -54,6 +54,15 @@ Everything runs through the local venv (`./venv/bin/python`); install deps with
   `--voice-start` (spawns the server from the lscodec venv) or a
   running server (`--voice-url`, in which case speech runs last and
   keeps the boards). `--merge` re-runs a subset into the record.
+- `cd cport && ../venv/bin/python bench/flash_boards.py [--boards b,a]
+  [--check] [--selftest]` -- flash the radio firmware WATCHED (skill
+  `flash-boards`): pre-flight (no console/bench/voice server holding the
+  boards, one OpenOCD, a bridge PROVEN by a beacon read -- `make bridge`
+  only checks the port is listening, and a wedged bridge sat a bare
+  flash at 0 s CPU for 21 min), a progress line every 15 s, a stall
+  (< 0.2 s OpenOCD CPU in 60 s) or 600 s timeout kills it, restarts the
+  bridge and retries; a board passes only on its own "flashed and
+  reset" line AND a post-flash uptime proving it reset. ~4 min a board.
 - `./venv/bin/python host/audio_tap.py -s A=SERIAL -s B=SERIAL -t 60
   -o PREFIX [--send B --count 3]` -- record what each board HEARS over
   USB (the receive audio tap, `config audio_tap`): one time-aligned
