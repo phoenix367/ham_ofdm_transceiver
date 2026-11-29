@@ -160,6 +160,13 @@
  *     correlator will eventually find a spurious peak.
  * Both fail test_stream. Re-run `make zcab` if you move this. */
 
+/* a block is a PREAMBLE block (kept out of the carrier finder) when one
+ * comb mask holds >= NUM/DEN of its band at some shift and no single
+ * bin holds 1/MAXBIN_DEN of it (block_summary) */
+#define COMB_BLOCK_NUM 1
+#define COMB_BLOCK_DEN 2
+#define COMB_MAXBIN_DEN 3
+
 #define ZC_ANCHOR_MARGIN_BLK 8
 #define ZC_WIN_MAX 71000
 #define STREAM_MAX_SYM (CP_LEN + 64 * FFT_BINS)
@@ -754,6 +761,9 @@ static void carrier_track(rxs_t *r, int64_t blk_idx, const uint8_t *bits)
 static void block_summary(rxs_t *r, int64_t blk_idx)
 {
     int64_t re[512], im[512], pow_[512];
+    int64_t raw_band = 0, raw_max = 0, comb_dot = 0;
+    uint8_t cbits[512 / 16];
+    uint16_t crq[512 / 2];
     blk_sum_t *bs = &g_blk[r->blk_base + (int)(blk_idx & r->blk_mask)];
     int B = r->B, k, sh, exp;
 
@@ -816,11 +826,17 @@ static void block_summary(rxs_t *r, int64_t blk_idx)
     bs->band = 0;
     for (k = 0; k < B; k++)
         pow_[k] = re[k] * re[k] + im[k] * im[k];
-    for (k = 1; k < B / 2; k++)
+    for (k = 1; k < B / 2; k++) {
         bs->band += pow_[k];
+        if (pow_[k] > raw_max)
+            raw_max = pow_[k];
+    }
+    raw_band = bs->band;
     {   /* carrier finder: which bins are above 1.5x the in-band mean,
-         * and each bin's running average of its ratio to the mean */
-        uint8_t bits[512 / 16];
+         * and each bin's ratio to the mean -- folded into its history
+         * and running average at the END of this function, once the
+         * block is known not to be a preamble's (see there) */
+        uint8_t *bits = cbits;
         int64_t mean = bs->band / (B / 2 - 1);
 #if RXS_WHITEN
         /* The noise shape learns from SEARCH blocks only (see the
@@ -945,16 +961,15 @@ static void block_summary(rxs_t *r, int64_t blk_idx)
             }
         }
 #endif
-        memset(bits, 0, sizeof bits);
+        memset(cbits, 0, sizeof cbits);
         for (k = 1; k < B / 2; k++) {
             int64_t rq = mean > 0 ? (pow_[k] << 8) / mean : 0;
             if (rq > 65535)
                 rq = 65535;
             if (pow_[k] * DET_IND_DEN > DET_IND_NUM * mean)
                 bits[k >> 3] |= (uint8_t)(1u << (k & 7));
-            r->ravg[k] = (uint16_t)(r->ravg[k] + ((rq - r->ravg[k]) >> 6));
+            crq[k] = (uint16_t)rq;
         }
-        carrier_track(r, blk_idx, bits);
     }
 #if RXS_WHITEN
     /* coloured-noise mode: decide, then whiten the reach band by
@@ -1042,6 +1057,35 @@ static void block_summary(rxs_t *r, int64_t blk_idx)
         }
         bs->dot[0][sh + r->max_shift] = s0;
         bs->dot[1][sh + r->max_shift] = s1;
+        if (s0 > comb_dot)
+            comb_dot = s0;
+        if (s1 > comb_dot)
+            comb_dot = s1;
+    }
+    /* A PREAMBLE BLOCK TEACHES THE CARRIER FINDER NOTHING. A tone field
+     * puts most of the block into one comb mask at some shift, spread
+     * over its four tones; a CW carrier puts it into ONE bin, so the
+     * second test keeps a real carrier's blocks in (else a carrier
+     * that happened to sit on a mask bin at some CFO shift would never
+     * be notched). The finder's guard against notching our own comb was
+     * that a comb bin is ON only 2/3 of a tone field, short of the 85 %
+     * bar -- but a weak spur on the same bin keeps it ON through the
+     * idle blocks before the preamble, and idle + tone field crossed the
+     * bar. Measured on board A (spurs on a 46.875 Hz grid at the input,
+     * +5.6 dB over the floor at 2250 Hz): the finder notched 1875 and
+     * 2250 Hz, comb-A tones, 35 times in 60 EXTREME frames; the notch
+     * reset the still-weak search region mid tone field and 27 of the 60
+     * were lost at +16 dB (header CRC, commit seconds late). With these
+     * blocks kept out: 60/60 on the same recording. The block's own
+     * mask energies are the ones the detector computed just above (the
+     * reference band is the reach band in coloured-noise mode, like the
+     * dots); the strongest bin is judged on the raw spectrum. */
+    if (!(comb_dot * COMB_BLOCK_DEN >= COMB_BLOCK_NUM * bs->band
+          && raw_max * COMB_MAXBIN_DEN < raw_band)) {
+        for (k = 1; k < B / 2; k++)
+            r->ravg[k] = (uint16_t)(r->ravg[k]
+                                    + (((int64_t)crq[k] - r->ravg[k]) >> 6));
+        carrier_track(r, blk_idx, cbits);
     }
 }
 

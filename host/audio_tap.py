@@ -7,7 +7,8 @@ the board's own 12 kHz tick timeline and writes one WAV per board, with
 SILENCE where the board was not listening: its own transmissions, FIFO
 overruns, samples the tap lost. A JSON sidecar lists those gaps and the
 board events seen during the recording (status changes, deliveries, log
-lines), stamped with host time and the board tick nearest to them.
+lines, callsign beacons heard), stamped with host time and the board
+tick nearest to them.
 
   # both boards of the stand for 60 s
   python host/audio_tap.py -s A=320047000851333438363436 \\
@@ -201,6 +202,8 @@ def main():
                     tr.note(ht, "delivered", len(p["data"]))
                 elif kind == "log":
                     tr.note(ht, "log", p)
+                elif kind == "beacon":     # a callsign beacon was heard
+                    tr.note(ht, "beacon", p)
                 try:
                     item = evq.get_nowait()
                 except queue.Empty:

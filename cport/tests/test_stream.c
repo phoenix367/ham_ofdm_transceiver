@@ -353,10 +353,83 @@ static void test_receive_gate(void)
           "(carrier sense may misjudge the input)", on_none && g5 == 0);
 }
 
+/* THE CARRIER FINDER MUST NOT NOTCH OUR OWN PREAMBLE (rx_stream.c,
+ * block_summary: a preamble block teaches the finder nothing). Board A's
+ * idle input carries noise humped around 1-2.5 kHz (~2x the band mean),
+ * so the comb-A bins at 1875/2250 Hz read ON in 44-55 % of idle blocks;
+ * idle + an EXTREME tone field (those bins ON throughout field A) crossed
+ * the finder's 85 % stationarity bar, it notched 1875/2250 Hz -- our own
+ * comb -- and the notch reset the still-weak search region mid tone
+ * field: 27 of 60 rung-0 callsign beacons lost at +16 dB on the stand
+ * (header CRC, commits seconds late), alignment-dependent. This noise is
+ * a stand-in for that input (white floor + a 4th-order 1200-2400 Hz
+ * band-pass, scipy butter; P(ON) 0.72 / 0.69 at 1875 / 2250 Hz), under
+ * a strong EXTREME frame at eight alignments. The receiver before the
+ * fix decodes 5 of these 8 (3 left a notch on the comb) -- this case
+ * fails against it -- and 8 of 24 in the interf_rx prototype; with
+ * preamble blocks kept out every one decodes. */
+static void test_comb_not_a_carrier(void)
+{
+    static const double BP_SOS[4][6] = {
+        { 0.004824343358, 0.009648686715, 0.004824343358, 1,
+          -0.757357483446, 0.508814625422 },
+        { 1, 2, 1, 1, -1.126780672835, 0.582020136147 },
+        { 1, -2, 1, 1, -0.582357019924, 0.755623731335 },
+        { 1, -2, 1, 1, -1.470080354019, 0.837372843978 } };
+    int lead_k, decoded = 0, notched = 0;
+    int nf = tx_build_frame(MODE_EXTREME, BCN_BITS_WANT, BEACON_BITS,
+                            PKT_TYP_BEACON, MOD_BPSK, CC_R13, g_samples);
+    for (lead_k = 0; lead_k < 8; lead_k++) {
+        int f0 = 6 * 12000 + lead_k * 37, total = f0 + nf + 3 * 12000;
+        int pos, k, s, ok = 0;
+        uint32_t lcg = 9001u + 77u * (uint32_t)lead_k;
+        double z[4][2];
+        int16_t chunk[256];
+        rxs_t *r = rxs_open(MODE_EXTREME, 0);
+        rxs_event_t ev;
+        memset(z, 0, sizeof(z));
+        for (pos = 0; pos < total; pos += 256) {
+            for (k = 0; k < 256; k++) {
+                double w = -6.0, x = -6.0;
+                int u;
+                for (u = 0; u < 12; u++) {      /* two ~Gaussian draws */
+                    lcg = lcg * 1103515245u + 12345u;
+                    w += (double)(lcg >> 8) / 16777216.0;
+                    lcg = lcg * 1103515245u + 12345u;
+                    x += (double)(lcg >> 8) / 16777216.0;
+                }
+                for (s = 0; s < 4; s++) {       /* DF-II transposed */
+                    const double *c = BP_SOS[s];
+                    double y = c[0] * x + z[s][0];
+                    z[s][0] = c[1] * x - c[4] * y + z[s][1];
+                    z[s][1] = c[2] * x - c[5] * y;
+                    x = y;
+                }
+                x = 10.0 * w + 60.0 * x;        /* idle rms ~29 */
+                if (pos + k >= f0 && pos + k < f0 + nf)
+                    x += g_samples[pos + k - f0];
+                x = x > 32767.0 ? 32767.0 : x < -32768.0 ? -32768.0 : x;
+                chunk[k] = (int16_t)(x < 0 ? x - 0.5 : x + 0.5);
+            }
+            if (rxs_push(r, chunk, 256, &ev) && ev.type == 1
+                && ev.hdr.typ == PKT_TYP_BEACON
+                && memcmp(ev.bits, BCN_BITS_WANT, BEACON_BITS) == 0)
+                ok = 1;
+        }
+        decoded += ok;
+        notched += rxs_notches() > 0;
+    }
+    printf("  comb on humped idle noise: %d of 8 alignments decoded, %d left "
+           "a notch\n", decoded, notched);
+    check("carrier finder: a strong EXTREME preamble over idle noise humped "
+          "on its comb is never notched out (8 alignments)", decoded == 8);
+}
+
 int main(void)
 {
     test_dead_carriers();
     test_coloured_noise();
+    test_comb_not_a_carrier();
     test_receive_gate();
     STREAM_CASE(NORM_BPSK);
     STREAM_CASE(NORM_QAM16);

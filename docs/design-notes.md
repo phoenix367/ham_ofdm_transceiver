@@ -527,7 +527,10 @@ What the numbers say:
   phase advance between blocks (sub-Hz), and notches it 30 Hz wide out
   of the samples before the Hilbert; all three implementations, one definition, the streaming one
   with a global bank in front of the shared ring sized so that it never
-  notches a peer's EXTREME tone comb. The streaming notch also tracks the
+  notches a peer's EXTREME tone comb -- and, since 2026-11-29, blind to
+  blocks that are a preamble's, which on a board with noise humped
+  under the comb had let it notch our own (27 of 60 EXTREME frames
+  lost on the stand; 60/60 after, the sweep unchanged). The streaming notch also tracks the
   carrier from its own rejected component (a 3 Hz mis-estimate converges
   to 0.01 Hz in 3 s), and when a notch engages the search drops the tone
   region the raw carrier had built: at EXTREME that region's late

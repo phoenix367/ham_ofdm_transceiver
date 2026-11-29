@@ -796,9 +796,10 @@ $+16.2$\,dB.  In interval mode an idle receiver heard each beacon 60\,s
 apart.  On the two boards, over the wire, rung-0 beacons were heard at
 $+16.2$\,dB in both directions and across different net keys, and a
 20-kB file crossed byte-identical with the sender identifying between
-two of its parts (no timeouts, no retransmissions).  Of 51 rung-0
-beacons over two runs, 48 were heard: all 24 with the receivers on
-EXTREME alone, 24 of 27 with NORMAL listening as well --- a difference
-three misses cannot establish ($p = 0.14$), and a host replay of the
-same configurations decoded every beacon.  On the radio firmware the feature costs 4.5\,kB of flash,
+two of its parts (no timeouts, no retransmissions).  Recorded with the
+audio tap, one board heard the other's 60 beacons out of 60, but the
+reverse direction only 33: not the beacon, but the receiver's carrier
+finder taking the preamble's own comb for an interferer on the board
+whose idle noise sits under the comb (\S\ref{sec:excision}); with
+that fixed, the same recording decodes all 60.  On the radio firmware the feature costs 4.5\,kB of flash,
 which leaves about 1\,kB in the 128-kB sector the image occupies.

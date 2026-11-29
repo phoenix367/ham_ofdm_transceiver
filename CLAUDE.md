@@ -529,6 +529,26 @@ Cross-module invariants that are easy to break:
   coarse shift (the near-tie) and bought nothing. `test_rx` pins the
   found phase word and the decode bit-exact against the fixed model;
   `test_stream` pins engage-before-frame, decode and release.
+  A PREAMBLE BLOCK TEACHES THE STREAMING FINDER NOTHING
+  (`block_summary`): a block with >= 1/2 of its band in one comb mask
+  at some shift AND no bin holding 1/3 of it skips both the ON history
+  and `ravg` (the second clause keeps a carrier that sits on a mask bin
+  countable -- drop it and such a carrier is never notched). The 2/3
+  guard above assumed idle blocks never light a comb bin; board A's idle
+  input is noise humped at 1-2.5 kHz (2x the band mean), its 1875/2250
+  Hz bins read ON in 44-55 % of idle blocks, idle + tone field crossed
+  85 %, the finder notched OUR comb and the weak-region reset dropped
+  the preamble: 27/60 rung-0 beacons lost at +16 dB on the stand,
+  alignment-dependent (header CRC, commits seconds late). Measured
+  after: A's recording 60/60 (38 before), 0 notch requests (35); the
+  interference sweep (quick, and EXTREME tone/preamble rows) and `make
+  zcab` identical line for line -- low-SNR preamble blocks never trip
+  the gate. `test_stream` "a strong EXTREME preamble over idle noise
+  humped on its comb" fails against the old finder (5/8). The hump is
+  INTERMITTENT (present at 22:27 after ~85 min up, flat 0.98x after the
+  reflash): a stand rerun that hears 60/60 proves nothing unless A's
+  idle shape shows the hump -- replay the recording through the old
+  receiver as the control (the post-fix run decoded 60/60 on both).
 - INTERFERENCE WEIGHTING (`Transceiver.block_weights`, fixed
   `WeightAcc`, C `rxd_wacc_t` -- integer twins bit-exact, goldens
   regenerated). Per symbol and data carrier the decision-directed
@@ -653,16 +673,18 @@ Cross-module invariants that are easy to break:
     `phy_build_stream` must outlive the transmission.
   * "ident" in firmware code, never "beacon": `g_beacon` is the JTAG
     status record.
-  * The radio image's flash went 125528 -> 130008 B of the 131072-B
-    sector 0 with this (`arm-none-eabi-size`): ~1 kB left. The next
+  * The radio image's flash went 125528 -> 130240 B of the 131072-B
+    sector 0 with this and the finder fix (`arm-none-eabi-size`):
+    832 B left. The next
     feature will need the linker region widened past sector 0, which
     changes the flashing procedure.
   * No station frame: the `test_link` frame-hash pin is unchanged.
-  * MEASURED on the wire (2026-11-29): 48/51 rung-0 beacons heard at
-    +16.2 dB (24/24 EXTREME-only listening, 24/27 with NORMAL too, p =
-    0.14); across net keys both ways; a 20 kB file byte-exact with IDs
-    between its parts, 0 timeouts. The 3 misses are unexplained -- a
-    host replay through both receiver configurations decodes 20/20.
+  * MEASURED on the wire (2026-11-29): rung-0 beacons at +16.2 dB
+    across net keys both ways; a 20 kB file byte-exact with IDs between
+    its parts, 0 timeouts. B heard A 60/60; A heard B only 33/60 -- not
+    the beacon: the streaming carrier finder notched A's own comb (see
+    STATIONARY-CARRIER EXCISION, "a preamble block teaches the
+    streaming finder nothing"), fixed in the same branch.
 - COLOURED-NOISE MODE of the C streaming receiver's tone metric
   (`rx_stream.c` `RXS_WHITEN`; `rxs_coloured()`; beacon `rx_colour`).
   An open-squelch FM radio's hiss is ~30 dB louder at 300-1000 Hz than

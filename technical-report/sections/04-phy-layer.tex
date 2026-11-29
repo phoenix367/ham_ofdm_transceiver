@@ -1497,6 +1497,22 @@ an EXTREME frame the 23 stationary subcarriers, each its own group,
 cost 1472 FFTs per 43\,ms block: it stalled the QEMU run of the test
 suite for twenty minutes and could never have run on the part.
 
+A block that is a preamble's --- at least half its band in one comb
+mask at some shift, and no single bin holding a third of it --- is
+kept out of both arrays.  The guard against notching our own comb had
+been that a comb bin is on for only two thirds of a tone field; it
+assumed that idle blocks never light a comb bin.  One of the two boards
+has idle noise humped at 1--2.5\,kHz, twice the band mean, so its
+1875 and 2250\,Hz bins were on in half the idle blocks; idle plus a
+tone field crossed the 85\,\% bar, the finder notched the preamble's
+own tones, and the search reset that a new notch triggers dropped the
+preamble: 27 of 60 EXTREME frames lost at $+16$\,dB on the stand.
+With those blocks kept out, the same recording decodes all 60, and the
+interference sweep and the EXTREME sensitivity sweep are unchanged
+point for point (a preamble near the knee never trips the test).  The
+second clause is what keeps a carrier that happens to fall on a mask
+bin countable.
+
 \begin{algorithm}[htbp]
 \caption{Streaming carrier finder (\texttt{rx\_stream.c} \texttt{carrier\_track}), once per detection block.}
 \label{alg:carrier_track}

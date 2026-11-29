@@ -624,12 +624,13 @@ On the two boards (the wire, 2026-11-29): rung-0 beacons were heard at
 on EXTREME only and was heard (+24.7 dB) once the link had NORMAL
 active; a 20 kB file crossed byte-exact with A identifying while active
 (tx 11, 0 timeouts, 0 retransmissions, the ID between two parts and
-one at the end). Of 51 rung-0 beacons over two runs, 48 were heard:
-24/24 with the receivers on EXTREME only, 24/27 with NORMAL listening
-too -- not a significant difference (p = 0.14 that three misses fall in
-one arm by chance), and a host replay of 20 beacons through both
-configurations decoded 20/20 each. The misses are under investigation;
-a missed ID is followed by the next one.
+one at the end). Recorded with the audio tap, 60 beacons each way: B
+heard A 60/60, but A heard B only 33/60. Not the beacon: A's idle input
+is noise humped at 1-2.5 kHz, and the receiver's carrier finder took
+the EXTREME preamble's own comb tones for an interfering carrier and
+notched them mid preamble ([phy.md](phy.md#interference-handling)).
+With preamble blocks kept out of the finder, the same recording decodes
+60/60.
 
 **What it is not.** The identity lives in the board's RAM like every
 setting, so a host sets it at every attach (`--callsign`, or the
