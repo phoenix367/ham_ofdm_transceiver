@@ -198,7 +198,8 @@ their own venv (`voice/requirements.txt`, built by `voice/setup.sh`).
   [modem protocol](docs/modem-protocol.md) ·
   [test stand](docs/stand.md) ·
   [radio stand](docs/radio.md) ·
-  [C port plan](docs/c-port-plan.md)
+  [C port plan](docs/c-port-plan.md) ·
+  [mesh design (proposal)](docs/mesh-design.md)
 - Component READMEs: [cport/](cport/README.md) ·
   [demoapp/](demoapp/README.md) · [host/](host/README.md) ·
   [voice/](voice/README.md)
