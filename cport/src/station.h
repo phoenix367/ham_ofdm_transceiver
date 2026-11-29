@@ -621,6 +621,12 @@ int station_frame_src(const station_t *st, const uint8_t *bits, int nbits);
 /* Anything to transmit for ANY peer, or a capability exchange owed or
  * kicked: the condition under which station_poll_tx can produce a frame. */
 int station_wants_tx(const station_t *st);
+/* The link holds a turn: a reply is owed to the active peer (an ack, a
+ * bitmap, the second CAPS leg) or one of the peer's is awaited. A frame
+ * that is not the station's -- a callsign beacon -- keys only when this
+ * is 0, so it never delays a reply the peer is timing and never keys
+ * over one we are waiting for. */
+int station_owes_or_awaits(const station_t *st);
 
 /* --- delivered messages -----------------------------------------------
  * Completed inbound messages accumulate in a bounded log; the caller

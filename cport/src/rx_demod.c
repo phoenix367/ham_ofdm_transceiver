@@ -694,6 +694,8 @@ static int header_stage(rxd_t *r, int start, int64_t cfo_word,
         return -2;
     if (hdr->typ == PKT_TYP_EXT_DATA && hdr->ver == 2)
         return -2; /* EXT frames are conv-only */
+    if (hdr->typ == PKT_TYP_BEACON && hdr->len != BEACON_BITS)
+        return -2; /* a beacon has exactly one size */
     return 0;
 }
 
@@ -764,14 +766,14 @@ static llr_t *const comb = (llr_t *)(rx_arena + 3 * MAX_LLRS * sizeof(llr_t));
 
     rxd_decode_block(q64, n_llr, (cc_rate_t)hdr->spd, fec, bits_count,
                  pkt_bits);
-    ok = data_check_crc(pkt_bits, bits_count) == 0;
+    ok = pkt_check_crc(hdr->typ, pkt_bits, bits_count) == 0;
     if (!ok && prev_llrs && prev_n == n_llr) {
         int i;
         for (i = 0; i < n_llr; i++)
             comb[i] = (llr_t)(q64[i] + prev_llrs[i]);
         rxd_decode_block(comb, n_llr, (cc_rate_t)hdr->spd, fec,
                      bits_count, pkt_bits);
-        ok = data_check_crc(pkt_bits, bits_count) == 0;
+        ok = pkt_check_crc(hdr->typ, pkt_bits, bits_count) == 0;
         combined = ok;
     }
     if (!ok)
@@ -973,7 +975,7 @@ int rxd_receive_burst(rxd_t *r, const int16_t *samples, int n_samples,
             rxd_quantize(d64, n_llr, mu == 4 ? 8 : 6, q64);
         rxd_decode_block(q64, n_llr, (cc_rate_t)hdr->spd, hdr->ver - 1,
                          bits_count, out_bits);   /* ver 1 or 3 */
-        ok = data_check_crc(out_bits, bits_count) == 0;
+        ok = pkt_check_crc(hdr->typ, out_bits, bits_count) == 0;
         if (ok_flags)
             ok_flags[k] = ok;
         delivered += ok;

@@ -73,6 +73,7 @@ coherently before the FFT.  Each $4\times$ factor buys $\approx$6\,dB
 of effective SNR at a $4\times$ rate cost.
 
 \subsection{Frame Structure}
+\label{sec:frame}
 
 Every frame (Figure~\ref{fig:frame_structure}) carries a two-stage
 preamble --- Newman-phased tone combs~\cite{newman1965} for detection
@@ -89,6 +90,23 @@ with $\mathrm{0xFF} \oplus \mathit{key}$, the link's \emph{net key}
 ($\times 2$ for ZC symbols, $\times\sqrt{5.75}$ for tone combs) so the
 whole frame has uniform per-sample power --- Section~\ref{sec:sync}
 shows why detection sensitivity depends on this.
+
+\paragraph{Packet types and the Beacon.}  The header's \texttt{typ}
+selects the data block's layout: 0 is the article's \emph{Beacon}, 4
+\emph{Data} (20 reserved bits, the payload, CRC-16), and the C stack
+adds Data-shaped types 5--7 (extended data, broadcast, broadcast
+statistics).  The Beacon is a 90-bit station identification,
+\texttt{callsign(53)\,|\,qth(25)\,|\,mode(4)\,|\,CRC-8}: ten
+characters of the Base38 alphabet
+(\texttt{\textvisiblespace 0-9 A-Z /}) as one base-38 number, a
+six-character Maidenhead locator in mixed radix, the mode 15, and
+\texttt{crc8\_lte} over the 82 bits before it.  Because the two layouts
+end in different checks, the receiver chooses the data block's CRC by
+the header's type; the C receivers checked every block with CRC-16
+until the Beacon was put to use on the boards
+(\S\ref{sec:callsign}), and so rejected the article's own example.
+The Beacon is also public on transmit: its header is built under key 0
+whatever the sender's net key.
 
 \begin{figure}[H]
     \centering

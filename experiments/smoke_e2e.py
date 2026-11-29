@@ -100,7 +100,14 @@ try:
             ok = ok and str(exc).startswith("head")
     sig_b = Transceiver(make_modem(LinkMode.NORMAL)).build_frame(beacon, mod=ModType.BPSK, spd=CCSpeed.R13)
     ok = ok and trx_k.demod_frame(np.concatenate([np.zeros(700), sig_b]))[0] == beacon
-    print(f"[{'PASS' if ok else 'FAIL'}] net key: keyed frame private, beacon public")
+    # ...and public on TRANSMIT too: a keyed station's beacon is built
+    # under key 0, so an unkeyed station and one on another net read it
+    sig_kb = trx_k.build_frame(beacon, mod=ModType.BPSK, spd=CCSpeed.R13)
+    ok = ok and np.array_equal(sig_kb, sig_b)
+    for other in (0, 0x3C):
+        rx_o = Transceiver(make_modem(LinkMode.NORMAL), net_key=other)
+        ok = ok and rx_o.demod_frame(np.concatenate([np.zeros(700), sig_kb]))[0] == beacon
+    print(f"[{'PASS' if ok else 'FAIL'}] net key: keyed frame private, beacon public (rx and tx)")
     results.append(ok)
 except Exception as exc:
     print(f"[FAIL] net key: {type(exc).__name__}: {exc}")

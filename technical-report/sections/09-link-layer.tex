@@ -73,7 +73,8 @@ per minute accepted).  Rather than spend bits in the word, the link's
 NORMAL, before its data block costs the receiver anything and before
 its word reaches the station.  Key 0 is the article's unchanged CRC,
 beacons and broadcasts are public (a keyed receiver re-checks those two
-types under key 0), a foreign frame passes the keyed check with the
+types under key 0, and a beacon is built under key 0 by every station),
+a foreign frame passes the keyed check with the
 probability noise always had ($1/256$ per attempt), and the key is an
 operator setting on the boards (configuration key 10) that both ends
 of a link must share -- there is no negotiation, by design: the
@@ -748,3 +749,56 @@ net still cost a header attempt each. Nothing handles hidden
 terminals: the stations must hear each other. An unaddressed receiver
 in a mixed net still answers every end-of-block marker. And with two
 boards, real three-way contention has been run only in simulation.
+
+\subsection{Identifying the Station: the Callsign Beacon}
+\label{sec:callsign}
+
+The station id of \S\ref{sec:addressing} is a short local address; the
+identity an amateur station's transmissions must carry is its callsign.
+For that the boards send the article's Beacon packet (typ~0, a callsign
+and a Maidenhead locator, \S\ref{sec:frame}), keyed by the firmware
+and not by the station: it carries no link-control word, is never
+acknowledged, and never reaches the ARQ or the ladder.  A receiver
+hands it to the host and nowhere else --- not to the burst walks, and
+not to the choice of which modes stay active, which a stranger must
+not steer.
+
+\paragraph{Where it goes.}  The default is rung~0.  EXTREME is the one
+mode every listening board keeps (it is where the ladder decays to), so
+a beacon for strangers belongs there, at the cost of about 23\,s of air
+(22.3\,s measured, 22.9\,s by the air-time model).
+
+\paragraph{When it keys.}  Only when the channel is idle \emph{and the
+link is between turns}: no reply owed to the peer and none awaited from
+it.  An owed acknowledgment behind a 23-second beacon would time the
+peer out, and a beacon keyed while a reply is awaited would cover it.
+In a transfer this places the identification right after a bitmap,
+before the next window, on the sender, and right after its own
+acknowledgment on the receiver, where the peer's carrier sense holds
+for it.
+
+\paragraph{The timer} (shared by the firmware and the demonstration
+application) has three modes: off, sending only on command; \emph{while
+active}, sending once a configurable interval (default 600\,s) has
+passed since the station's activity began, or 60\,s after its last
+transmission --- the identification at the end of a contact --- and
+never for a silent station; and \emph{interval}, sending every interval
+whatever the traffic.
+
+\paragraph{Measured.} In the demonstration (two stations, 18\,dB, the
+full C stack at 8$\times$ time scale), with one station identifying
+while active every 60\,s, a 5000-byte file crossed byte-identical with
+the same counters as without the beacon: six frames each way, no
+timeouts and no retransmissions.  Its first identification went out
+after the peer's bitmap and before its next frame, and its second 60\,s
+after its last frame.  Each station printed the other's callsign at
+$+16.2$\,dB.  In interval mode an idle receiver heard each beacon 60\,s
+apart.  On the two boards, over the wire, rung-0 beacons were heard at
+$+16.2$\,dB in both directions and across different net keys, and a
+20-kB file crossed byte-identical with the sender identifying between
+two of its parts (no timeouts, no retransmissions).  Of 51 rung-0
+beacons over two runs, 48 were heard: all 24 with the receivers on
+EXTREME alone, 24 of 27 with NORMAL listening as well --- a difference
+three misses cannot establish ($p = 0.14$), and a host replay of the
+same configurations decoded every beacon.  On the radio firmware the feature costs 4.5\,kB of flash,
+which leaves about 1\,kB in the 128-kB sector the image occupies.

@@ -8,7 +8,7 @@ BUILD   = build
 SRC     = src/arena.c src/fft.c src/dsp.c src/bits.c src/conv.c src/packets.c src/tx.c \
           src/broadcast.c \
           src/rx_demod.c src/rx_detect.c src/rx_stream.c src/ldpc.c \
-          src/link.c src/station.c
+          src/link.c src/station.c src/ident.c
 GEN     = src/rom_tables.h src/rom_modes.h tests/test_vectors.h
 
 all: test
@@ -33,7 +33,7 @@ $(BUILD)/test_link: tests/test_link.c $(SRC) $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_link.c src/arena.c src/link.c src/station.c \
 	    src/rx_demod.c src/rx_detect.c src/ldpc.c src/tx.c src/packets.c \
 	    src/bits.c src/conv.c src/fft.c src/dsp.c src/usb_proto.c \
-	    src/usb_modem.c src/chanimp.c -lm
+	    src/usb_modem.c src/ident.c src/chanimp.c -lm
 
 $(BUILD)/test_stream: tests/test_stream.c $(SRC) $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_stream.c src/arena.c src/rx_stream.c src/rx_demod.c \
@@ -52,7 +52,7 @@ $(BUILD)/test_broadcast: tests/test_broadcast.c $(SRC) $(GEN) | $(BUILD)
 $(BUILD)/test_usb: tests/test_usb.c src/usb_proto.c | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_usb.c src/usb_proto.c
 
-USB_EMU_SRC = bench/usb_modem_emu.c src/usb_proto.c src/usb_modem.c \
+USB_EMU_SRC = bench/usb_modem_emu.c src/usb_proto.c src/usb_modem.c src/ident.c \
               src/arena.c src/station.c src/link.c src/packets.c \
               src/bits.c src/conv.c src/ldpc.c src/tx.c src/fft.c \
               src/dsp.c src/rx_demod.c src/rx_detect.c src/chanimp.c
@@ -70,6 +70,10 @@ $(BUILD)/test_ptt: tests/test_ptt.c src/ptt.h | $(BUILD)
 $(BUILD)/test_tap: tests/test_tap.c src/audtap.c src/audtap.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_tap.c src/audtap.c
 
+# station identification policy (the callsign beacon's timer)
+$(BUILD)/test_ident: tests/test_ident.c src/ident.c src/ident.h src/packets.c $(GEN) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ tests/test_ident.c src/ident.c src/packets.c src/bits.c
+
 # channel debug mode: AWGN + Rayleigh on the transmit output
 $(BUILD)/test_chan: tests/test_chan.c $(SRC) $(GEN) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tests/test_chan.c src/chanimp.c src/arena.c src/rx_demod.c \
@@ -81,7 +85,7 @@ $(BUILD)/test_rx: tests/test_rx.c $(SRC) $(GEN) | $(BUILD)
           src/link.c src/station.c \
 	    src/tx.c src/packets.c src/bits.c src/conv.c src/fft.c src/dsp.c
 
-test: $(BUILD)/test_primitives $(BUILD)/test_bits $(BUILD)/test_tx $(BUILD)/test_rx $(BUILD)/test_stream $(BUILD)/test_link $(BUILD)/test_broadcast $(BUILD)/test_usb $(BUILD)/test_chan $(BUILD)/test_ptt $(BUILD)/test_tap
+test: $(BUILD)/test_primitives $(BUILD)/test_bits $(BUILD)/test_tx $(BUILD)/test_rx $(BUILD)/test_stream $(BUILD)/test_link $(BUILD)/test_broadcast $(BUILD)/test_usb $(BUILD)/test_chan $(BUILD)/test_ptt $(BUILD)/test_tap $(BUILD)/test_ident
 	./$(BUILD)/test_primitives
 	./$(BUILD)/test_bits
 	./$(BUILD)/test_tx
@@ -93,6 +97,7 @@ test: $(BUILD)/test_primitives $(BUILD)/test_bits $(BUILD)/test_tx $(BUILD)/test
 	./$(BUILD)/test_chan
 	./$(BUILD)/test_ptt
 	./$(BUILD)/test_tap
+	./$(BUILD)/test_ident
 
 clean:
 	rm -rf $(BUILD)
@@ -229,7 +234,7 @@ check-deps:
 	 fi
 
 USBFW_SRC = target/start.c usb/usb_main.c usb/usb_descriptors.c \
-            usb/bsp_stm32h7.c src/usb_proto.c src/usb_modem.c \
+            usb/bsp_stm32h7.c src/usb_proto.c src/usb_modem.c src/ident.c \
             src/arena.c src/station.c src/link.c src/packets.c \
             src/bits.c src/conv.c src/ldpc.c src/tx.c src/fft.c \
             $(TINYUSB)/src/tusb.c $(TINYUSB)/src/common/tusb_fifo.c \
@@ -439,15 +444,18 @@ SAN_CFLAGS = -std=c99 -g -O1 -fsanitize=address,undefined \
 SAN_ALL = src/arena.c src/fft.c src/dsp.c src/bits.c src/conv.c \
           src/packets.c src/tx.c src/broadcast.c src/rx_demod.c \
           src/rx_detect.c src/rx_stream.c src/ldpc.c src/link.c \
-          src/station.c src/chanimp.c src/usb_proto.c src/usb_modem.c
+          src/station.c src/chanimp.c src/usb_proto.c src/usb_modem.c src/ident.c
 SAN_SUITES = test_primitives test_bits test_tx test_rx test_stream \
-             test_link test_broadcast test_usb test_chan test_ptt test_tap
+             test_link test_broadcast test_usb test_chan test_ptt test_tap \
+             test_ident
 
 sanitize: $(GEN) | $(BUILD)
 	@for s in $(SAN_SUITES); do \
 	    if [ $$s = test_usb ]; then srcs=src/usb_proto.c; \
 	    elif [ $$s = test_ptt ]; then srcs=; \
 	    elif [ $$s = test_tap ]; then srcs=src/audtap.c; \
+	    elif [ $$s = test_ident ]; then \
+	        srcs="src/ident.c src/packets.c src/bits.c"; \
 	    else srcs="$(SAN_ALL)"; fi; \
 	    $(CC) $(SAN_CFLAGS) -o $(BUILD)/san_$$s tests/$$s.c $$srcs -lm \
 	        || exit 1; \
@@ -494,7 +502,7 @@ heartbeat: | $(BUILD)
 # SysTick clock (DWT is debugger-gated). Fetched trees, like usbfw.
 USBFLASH_SRC = target/startup_flash.c usb/usb_flash_main.c \
                usb/usb_descriptors.c usb/bsp_stm32h7.c src/usb_proto.c \
-               src/usb_modem.c src/arena.c src/station.c src/link.c \
+               src/usb_modem.c src/ident.c src/arena.c src/station.c src/link.c \
                src/packets.c src/bits.c src/conv.c src/ldpc.c src/tx.c \
                src/fft.c src/dsp.c \
                $(TINYUSB)/src/tusb.c $(TINYUSB)/src/common/tusb_fifo.c \

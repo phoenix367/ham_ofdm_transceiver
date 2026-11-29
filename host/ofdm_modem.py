@@ -64,6 +64,13 @@ RSP_INFO, EVT_MESSAGE, EVT_STATUS, EVT_DIAG, RSP_PONG, EVT_LOG, EVT_AUDIO = (
 EVT_MSG_FROM, EVT_PEERS = 0x89, 0x8A
 UP_CAP_ADDR = 1 << 5
 PEER_ENTRY_LEN = 12
+# CALLSIGN BEACON (UP_CAP_BEACON): set the identity (op 0: call[10]
+# qth[6], space-padded) or key one beacon now (op 1: rung, 0xFF = the
+# beacon_rung key); a heard beacon arrives as EVT_BEACON
+CMD_BEACON, EVT_BEACON = 0x0A, 0x8B
+BEACON_SET, BEACON_SEND = 0, 1
+UP_CAP_BEACON = 1 << 6
+BEACON_EVT_LEN = 20
 
 CFG = {"rung_ceiling": 1, "burst_window": 2, "burst_stream": 3,
        "freq_trim_mhz": 4, "audio_tap": 5, "anchor": 6,
@@ -102,7 +109,12 @@ CFG = {"rung_ceiling": 1, "burst_window": 2, "burst_stream": 3,
        # STATION ADDRESSING: this board's id (0 = off, 1..254; changing
        # it starts the link over) and the default destination of a
        # plain submit (0 = none: refused while addressing is on)
-       "station_id": 26, "peer": 27}
+       "station_id": 26, "peer": 27,
+       # CALLSIGN BEACON timer (cport/src/ident.h): 0 off (only on
+       # command, default), 1 while active (every beacon_every s of
+       # activity and at its end), 2 every beacon_every s regardless;
+       # seconds clamped to 60..86400; the default rung, 0 = EXTREME
+       "beacon_auto": 28, "beacon_every": 29, "beacon_rung": 30}
 
 # Voice codecs, as declared in the capability record (station.h CODEC_*).
 # The board has no codec of its own -- it moves bytes -- so the program
@@ -115,7 +127,29 @@ CODEC_CODEC2_450 = 1 << 2
 
 TYPE_NAME = {RSP_INFO: "info", EVT_MESSAGE: "message", EVT_STATUS: "status",
              EVT_DIAG: "diag", RSP_PONG: "pong", EVT_LOG: "log",
-             EVT_AUDIO: "audio", EVT_PEERS: "peers"}
+             EVT_AUDIO: "audio", EVT_PEERS: "peers", EVT_BEACON: "beacon"}
+
+
+def decode_beacon(p):
+    """EVT_BEACON: a callsign beacon heard on the air (usb_proto.h).
+    None for a short payload; fields appended later are ignored."""
+    if len(p) < BEACON_EVT_LEN:
+        return None
+    rung, snr_q8, mode = p[0], struct.unpack_from("<h", p, 1)[0], p[3]
+    text = lambda b: b.decode("ascii", "replace").strip(" \0")
+    return {"rung": None if rung == 0xFF else rung, "snr_db": snr_q8 / 256.0,
+            "mode": mode, "call": text(p[4:14]), "qth": text(p[14:20])}
+
+
+def encode_beacon_set(call, qth):
+    """CMD_BEACON op 0. Empty call clears the identity. The board checks
+    the characters; this only shapes the payload."""
+    c = call.strip().upper().encode("ascii")
+    q = qth.strip().upper().encode("ascii")
+    if len(c) > 10 or (c and len(q) != 6):
+        raise ValueError("callsign 1-10 characters, locator 6 (LO88CA)")
+    return encode(CMD_BEACON, bytes([BEACON_SET]) + c.ljust(10)
+                  + q.ljust(6))
 
 
 def decode_peers(p):
@@ -577,6 +611,18 @@ class OfdmModem:
         self.t.write(encode(CMD_CONFIG,
                             bytes([CFG[key]]) + struct.pack("<i", value)))
 
+    def beacon_set(self, call, qth=""):
+        """Set the callsign beacon's identity (RAM only: set it again on
+        every attach). call "" clears it. The board answers with a log
+        line: "callsign CALL qth QTH" or a refusal."""
+        self.t.write(encode_beacon_set(call, qth))
+
+    def beacon_send(self, rung=None):
+        """Key one callsign beacon now, at `rung` (None = the board's
+        beacon_rung, EXTREME unless changed)."""
+        r = 0xFF if rung is None else int(rung)
+        self.t.write(encode(CMD_BEACON, bytes([BEACON_SEND, r])))
+
     def reset(self):
         self.t.write(encode(CMD_RESET))
 
@@ -606,6 +652,10 @@ class OfdmModem:
                 self._next_src = 0
             elif t == EVT_PEERS:
                 yield name, decode_peers(p)
+            elif t == EVT_BEACON:
+                b = decode_beacon(p)
+                if b is not None:
+                    yield name, b
             elif t == EVT_DIAG:
                 ev = p[0]
                 a, b, c, d, ms = struct.unpack_from("<iiiiI", p, 1)

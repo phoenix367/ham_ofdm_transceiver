@@ -45,6 +45,14 @@ class FakeModem:
     def info(self):
         return None
 
+    def beacon_set(self, call, qth=""):
+        if len(call.strip()) > 10:
+            raise ValueError("callsign 1-10 characters")
+        self.beacon = ("set", call, qth)
+
+    def beacon_send(self, rung=None):
+        self.beacon = ("send", rung)
+
 
 def build(tmpdir, name, payload, msg_max=256, compress=True):
     path = os.path.join(tmpdir, name)
@@ -173,6 +181,44 @@ def main(tmpdir):
     con.pump_file({"queues": (0, 0, 1)})
     check("room for 3 hands over 3 more",
           len(m.sent) == bc.INFLIGHT + 3)
+
+    # --- 7. callsign beacon: commands, the heard list, refusals -----
+    m = FakeModem()
+    con = bc.Console(m, "T", 256, False)
+    con.plain = lambda text: None
+    con.say = lambda text: None
+    con.cmd_callsign("r9feu lo88ca")
+    ok = getattr(m, "beacon", None) == ("set", "r9feu", "lo88ca")
+    con.cmd_callsign("-")
+    ok &= m.beacon == ("set", "", "")
+    con.cmd_beacon("")
+    ok &= m.beacon == ("send", None)
+    con.cmd_beacon("-r 4")
+    ok &= m.beacon == ("send", 4)
+    m.beacon = None
+    con.cmd_beacon("-r 99")
+    con.cmd_callsign("ABCDEFGHIJK LO88CA")    # the driver raises: caught
+    ok &= m.beacon is None
+    check("callsign / beacon commands reach the driver, bad rungs do not",
+          ok)
+    con.caps = 1 << 5                          # addressing, no beacon
+    con.cmd_beacon("")
+    check("firmware without UP_CAP_BEACON: beacon is not sent",
+          m.beacon is None)
+    for snr in (12.5, 3.0):
+        con.on_beacon({"call": "UB1ABC", "qth": "KP50AA", "snr_db": snr,
+                       "rung": 0, "mode": 15})
+    h = con.heard.get("UB1ABC", {})
+    check("heard beacons are counted per callsign, the last SNR kept",
+          h.get("count") == 2 and h.get("snr_db") == 3.0
+          and h.get("qth") == "KP50AA")
+    con.sent_parts, con.pending = 3, [b"x"]
+    con.on_log("callsign refused: a callsign is ...")
+    con.on_log("beacon refused: no callsign set (callsign CALL QTH)")
+    ok = con.sent_parts == 3 and con.refused == 0
+    con.on_log("submit refused: queue or store full")
+    ok &= con.sent_parts == 2 and con.refused == 1
+    check("only a refused SUBMIT puts a file part back", ok)
 
     print("\n" + ("FAILED" if FAIL else "all ok"))
     return 1 if FAIL else 0

@@ -333,10 +333,10 @@ below it.
 
 <payload>     := <cmd-info> | <cmd-submit> | <cmd-config> | <cmd-ping>
                | <cmd-reset> | <cmd-bcast> | <cmd-disconnect>
-               | <cmd-submit-to> | <cmd-peers>
+               | <cmd-submit-to> | <cmd-peers> | <cmd-beacon>
                | <rsp-info> | <evt-message> | <evt-status> | <evt-diag>
                | <rsp-pong> | <evt-log> | <evt-audio> | <evt-bcast>
-               | <evt-msg-from> | <evt-peers>
+               | <evt-msg-from> | <evt-peers> | <evt-beacon>
                  (selected by <type>; an unknown <type> is <opaque>)
 
 <opaque>      := <octet>*
@@ -351,13 +351,16 @@ below it.
 <cmd-disconnect> :=                                     (len = 0)
 <cmd-submit-to> := <dst>[1] <qos>[1] <data>[len-2]      (len >= 3)
 <cmd-peers>   :=                                        (len = 0)
+<cmd-beacon>  := <bc-set> | <bc-send>
+<bc-set>      := 0x00 <call>[10] <qth>[6] <octet>*      (len >= 17)
+<bc-send>     := 0x01 <rung>[1] <octet>*                (len >= 2)
 
 <rsp-info>    := <info-struct>[26]
 <evt-message> := <qos>[1] <data>[len-1]
 <evt-status>  := <status-struct>[49]
 <evt-diag>    := <ev>[1] <a>[4] <b>[4] <c>[4] <d>[4] <t_ms>[4]
 <rsp-pong>    := <token>[4]
-<evt-log>     := <utf8-octet>*                          (len <= 256)
+<evt-log>     := <utf8-octet>*                          (len <= 512)
 <evt-audio>   := <opaque>                               (reserved)
 <evt-bcast>   := <bc-start> | <bc-data> | <bc-eos>
 <bc-start>    := <bflags>[1] <src>[1]?                  (bflags & 0x80)
@@ -368,6 +371,7 @@ below it.
 <evt-peers>   := <n>[1] <peer-entry>[12]*n
 <peer-entry>  := <id>[1] <pflags>[1] <req_rung>[1] <tx_rung>[1]
                  <snr_q8>[2] <heard_age_s>[2] <n_rx>[2] <n_tx>[2]
+<evt-beacon>  := <rung>[1] <snr_q8>[2] <mode>[1] <call>[10] <qth>[6]
 ```
 
 Structure layouts (`<info-struct>`, `<status-struct>`) are in §8; a
@@ -387,7 +391,7 @@ requires. Disposition is by level:
 | stream | byte at frame start is not `0xA5 0x5A` | drop one byte, count `resyncs`, re-examine (§4.2) |
 | frame header | `len` > 3336 | header is false: drop one byte, count `resyncs` |
 | frame | `type` unknown | consume whole, ignore (§4.3) |
-| command | payload shorter than its minimum (`<cmd-submit>` < 2, `<cmd-submit-to>` < 3, `<cmd-config>` 1..4, `<cmd-ping>` < 4, `<cmd-bcast>` < 3) | consume whole, ignore silently -- no error frame exists |
+| command | payload shorter than its minimum (`<cmd-submit>` < 2, `<cmd-submit-to>` < 3, `<cmd-config>` 1..4, `<cmd-ping>` < 4, `<cmd-bcast>` < 3, `<cmd-beacon>` set < 17 or send < 2) | consume whole, ignore silently -- no error frame exists |
 | command | `<cmd-bcast>` data > 8192 | ignore silently |
 | structure | payload shorter than its minimum decodable length (§8) | decoder rejects it; the host treats the frame as absent |
 | structure | payload longer than the decoder knows | decode the known prefix, ignore the rest (§14.2) |
@@ -396,8 +400,9 @@ There is no negative-acknowledgement frame: a malformed command
 produces **no** response, and a host that needs to know whether a
 command was taken uses the state it changes (`EVT_STATUS`, the config
 query, `EVT_LOG`). The exceptions are a refused `CMD_SUBMIT` (§6.2) or
-`CMD_SUBMIT_TO` (§6.8), and a bad `station_id`/`peer` value (§9), which
-are well-formed but declined, and are logged.
+`CMD_SUBMIT_TO` (§6.8), a bad `station_id`/`peer` value (§9) and a
+refused `CMD_BEACON` (§6.10), which are well-formed but declined, and
+are logged.
 
 ## 5. Message type registry
 
@@ -412,6 +417,7 @@ are well-formed but declined, and are logged.
 | `0x07` | H→D | `CMD_DISCONNECT` | none |
 | `0x08` | H→D | `CMD_SUBMIT_TO` | `dst:u8, qos:u8, data[]` (station addressing, §6.8) |
 | `0x09` | H→D | `CMD_PEERS` | none (§6.9) |
+| `0x0A` | H→D | `CMD_BEACON` | `op:u8, ...` -- the callsign beacon: set the identity, or key one (§6.10) |
 | `0x81` | D→H | `RSP_INFO` | `up_info_t` (§8.1) |
 | `0x82` | D→H | `EVT_MESSAGE` | `qos:u8, data[]` |
 | `0x83` | D→H | `EVT_STATUS` | `up_status_t` (§8.2) |
@@ -422,8 +428,9 @@ are well-formed but declined, and are logged.
 | `0x88` | D→H | `EVT_BCAST` | `flags:u8, ...` (§10.4) |
 | `0x89` | D→H | `EVT_MSG_FROM` | `src:u8` -- the sender of the `EVT_MESSAGE` that follows (§7.9) |
 | `0x8A` | D→H | `EVT_PEERS` | the peer table (§7.10) |
+| `0x8B` | D→H | `EVT_BEACON` | a callsign beacon heard on the air (§7.11) |
 
-Types `0x0A`–`0x80` and `0x8B`–`0xFF` are unassigned. Host→device types
+Types `0x0B`–`0x80` and `0x8C`–`0xFF` are unassigned. Host→device types
 occupy the low half; device→host types set bit 7.
 
 ## 6. Host-to-device commands
@@ -480,8 +487,11 @@ Two forms.
 `EVT_LOG` line of the form
 
 ```
-config: rung_ceiling N  win_max N  burst_window N  burst_stream N  anchor N  diag_stream N  freq_trim_hz N  max_tries N  station_id N  peer N  chan_snr N  chan_fade N  chan_delay N  ptt_lead N  ptt_tail N  rx_input N  mic_boost N  mic_gain N  rx_gate N  bc_hold N  chirp_lo N  chirp_hi N
+config: rung_ceiling N  win_max N  burst_window N  burst_stream N  anchor N  diag_stream N  freq_trim_hz N  max_tries N  station_id N  peer N  callsign CALL  qth QTH  beacon_auto N  beacon_every N  beacon_rung N  chan_snr N  chan_fade N  chan_delay N  ptt_lead N  ptt_tail N  rx_input N  mic_boost N  mic_gain N  rx_gate N  bc_hold N  chirp_lo N  chirp_hi N
 ```
+
+With no callsign set, `callsign CALL  qth QTH` reads `callsign -`. A
+device fills the line into a 512-byte buffer (505 bytes worst case).
 
 The settings live on the board and survive a host reattach, so a host
 cache of them lies after one; the reference consoles query instead of
@@ -561,6 +571,52 @@ default destination may be changed mid-transfer.
 Payload: none. Answered by `EVT_PEERS` (§7.10): the stations this one
 has talked to or heard. A device without addressing ignores it.
 
+### 6.10 `CMD_BEACON` (0x0A)
+
+The **callsign beacon** (`UP_CAP_BEACON`; `docs/link.md` "Identifying
+the station"): the article's Beacon packet, typ 0, a Base38 callsign and
+a Maidenhead locator. Two operations:
+
+```
+  SET (op 0), 17 octets
+  0        1                                  11                 17
+  +--------+----------------------------------+------------------+
+  | op = 0 | call[10]  ASCII, space-padded    | qth[6]  ASCII    |
+  +--------+----------------------------------+------------------+
+
+  SEND (op 1), 2 octets
+  0        1
+  +--------+---------+
+  | op = 1 | rung:u8 |
+  +--------+---------+
+```
+
+- **SET** stores the identity: a callsign of 1-10 characters from
+  `0-9 A-Z /` (lowercase is accepted and upper-cased), and a 6-character
+  locator (field `A-R`, square `0-9`, subsquare `A-X`). An all-blank
+  `call` clears it. The device answers with one `EVT_LOG` line:
+  `callsign CALL qth QTH`, `callsign cleared`, or
+  `callsign refused: ...` (the old identity is kept). The identity lives
+  in RAM like every setting, so a host sets it at every attach.
+- **SEND** queues one beacon at `rung` (0..12; `0xFF` or any other value
+  = the `beacon_rung` key, default 0 = EXTREME). It is refused with a
+  log line when no callsign is set (`beacon refused: no callsign set
+  ...`) or the device has no transmitter (`beacon refused: this device
+  has no transmitter`, the emulator). Otherwise the device logs
+  `callsign beacon queued at rung N`, and then `callsign beacon keyed
+  at rung N, X.Y s` when it goes on the air.
+
+A beacon keys only when the channel is idle **and the link is between
+turns**: no reply owed to the peer and none awaited from it (it never
+delays an ack the peer is timing, and never keys over one we wait for).
+A one-shot SEND and the automatic timer (§9 keys 28-30) take the same
+path. It is not a station frame: the ARQ, the ladder and the status
+counters never see it, though the firmware beacon's `tx_frames` and
+`ptt_keyups` do. Leaving RECEIVING (§3.7) drops a queued SEND.
+
+The beacon's header is always built under net key 0, so a station on
+any net decodes it.
+
 ## 7. Device-to-host responses and events
 
 All device→host frames are staged in a 4096-byte ring (`UM_TXQ`) and
@@ -609,9 +665,10 @@ The four token bytes of the `CMD_PING` being answered.
 
 ### 7.6 `EVT_LOG` (0x86)
 
-UTF-8 text, no terminator, at most 256 bytes. Carries human-readable
-board decisions and refusals. Several are protocol-significant and are
-listed where they arise (§6.2, §6.3, §10); a host that acts on one MUST
+UTF-8 text, no terminator, at most 512 bytes (the config query, §6.3,
+is the longest line). Carries human-readable board decisions and
+refusals. Several are protocol-significant and are listed where they
+arise (§6.2, §6.3, §6.10, §10); a host that acts on one MUST
 match the text exactly as given there. The reference consoles display
 every line verbatim.
 
@@ -689,6 +746,23 @@ Answer to `CMD_PEERS`. `n:u8`, then `n` entries of 12 octets:
 | 10 | `n_tx` | u16le | frames sent to it (wraps) |
 
 A station holds at most 8 entries (`ST_PEERS`); decoders accept up to 16.
+
+### 7.11 `EVT_BEACON` (0x8B)
+
+A callsign beacon was decoded (§6.10). 20 octets:
+
+| offset | field | type | meaning |
+|---|---|---|---|
+| 0 | `rung` | u8 | the rung it was sent at (from its mode and header); `0xFF` = not a ladder rung |
+| 1 | `snr_q8` | i16le | its SNR, dB × 256 |
+| 3 | `mode` | u8 | the packet's mode field (15, the only value the article defines) |
+| 4 | `call` | 10 × ASCII | the callsign, space-padded |
+| 14 | `qth` | 6 × ASCII | the locator |
+
+A decoder rejects fewer than 20 octets; fields are only ever appended
+(§14.2). Pushed like any event: a full ring drops it and counts it
+(`dropped`). Beacons from any station are reported, whatever the net
+key or station id: the packet is public and unaddressed.
 
 ## 8. Fixed-layout structures
 
@@ -823,8 +897,11 @@ The meaning of `a..d` depends on `ev` (Appendix B).
 | 9 | `codecs` | `CODEC_*` bitmap the **host** can decode | low 8 bits; declared to the peer (§12); default 0 = never said |
 | 26 | `station_id` | **station addressing**: this station's id (`docs/link.md` "Addressing") | 0 = off (default: every frame byte-identical to an unaddressed station's); 1..254. A value outside that range is refused with an `EVT_LOG` line. Changing it starts the link over: queued and in-flight messages are dropped and every peer is forgotten. All stations of a net MUST have addressing on (an addressed and an unaddressed station ignore each other's link frames). |
 | 27 | `peer` | the **default destination** of `CMD_SUBMIT`, and the station whose record the status `peer_*` fields describe; also the station a broadcast negotiates its rung with and names to answer its block statistics | 0 = none (default); 1..254 |
+| 28 | `beacon_auto` | **callsign beacon timer** (§6.10; `cport/src/ident.h`) | 0 = off, only on command (default); 1 = **while active**: a station that transmitted since its last beacon sends one `beacon_every` seconds after that activity began, or after 60 s with nothing of its own on the air (the end of a contact) -- a silent station sends none; 2 = **interval**: every `beacon_every` seconds, traffic or not (the first at once). Never without a callsign set; only while a host is attached (an IDLE board keys nothing, and activity not yet identified when the host leaves is forgotten). |
+| 29 | `beacon_every` | the timer's interval, seconds | 60..86400 (clamped); default 600. A rung-0 beacon is ~23 s of air. |
+| 30 | `beacon_rung` | the beacon's default rung | 0..12 (clamped); default 0 = EXTREME, the one mode every RECEIVING board listens on. A faster rung reaches only boards whose ladder has that mode active. |
 
-Keys 0, 11 and 28–255 are unassigned and MUST be ignored by the device.
+Keys 0, 11 and 31–255 are unassigned and MUST be ignored by the device.
 
 `codecs` exists because the board has no codec of its own -- it moves
 bytes -- so the only party that can answer "what voice can you play?" is
@@ -1191,10 +1268,11 @@ never breaks an older implementation on the other side.
 
 | registry | owner | assigned | unassigned | experimental use |
 |---|---|---|---|---|
-| message types, host→device | `usb_proto.h` | `0x01`–`0x09` | `0x0A`–`0x6F` | `0x70`–`0x7F` |
-| message types, device→host | `usb_proto.h` | `0x81`–`0x8A` | `0x8B`–`0xEF` | `0xF0`–`0xFF` |
-| configuration keys | `usb_proto.h` | 1–10, 12–27 | 0, 11, 28–239 | 240–255 |
-| `UP_CAP_*` bits | `usb_proto.h` | 0–5 | 6–31 | -- |
+| message types, host→device | `usb_proto.h` | `0x01`–`0x0A` | `0x0B`–`0x6F` | `0x70`–`0x7F` |
+| message types, device→host | `usb_proto.h` | `0x81`–`0x8B` | `0x8C`–`0xEF` | `0xF0`–`0xFF` |
+| configuration keys | `usb_proto.h` | 1–10, 12–30 | 0, 11, 31–239 | 240–255 |
+| `UP_CAP_*` bits | `usb_proto.h` | 0–6 | 7–31 | -- |
+| `CMD_BEACON` ops | `usb_proto.h` | 0, 1 | 2–255 | -- |
 | `CAP_*` bits (air record) | `station.h` | 0–7 (all) | -- | -- |
 | `CODEC_*` bits | `station.h` | 0 (1–2 reserved) | 3–7 | -- |
 | broadcast payload types | `broadcast.h` | 0, 3, 15 (1–2 reserved) | 4–14 | -- |
@@ -1332,6 +1410,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | `up_info_t` | 26 | 24 |
 | `up_status_t` | 49 | 32 |
 | `EVT_DIAG` | 21 | 21 |
+| `EVT_BEACON` | 20 | 20 |
 | capability record (air) | 11 | 10 |
 
 ## Appendix B. Registries
@@ -1346,6 +1425,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | 3 | `AUDIO_TAP` -- streams `EVT_AUDIO` on key 5 (§7.7) |
 | 4 | `BCAST` |
 | 5 | `ADDR` -- station addressing: `CMD_SUBMIT_TO`, `CMD_PEERS`, `EVT_MSG_FROM`, keys 26/27 |
+| 6 | `BEACON` -- callsign beacon transmitter: `CMD_BEACON` SEND (§6.10). `EVT_BEACON` and keys 28-30 need no bit: a device without a transmitter still holds the identity |
 
 ### B.2 `CAP_*` (capability record `flags`, `peer_caps`)
 

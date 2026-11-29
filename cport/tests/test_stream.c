@@ -402,6 +402,24 @@ int main(void)
         report_cfo("ldpc", ev.cfo_word, RX_LDPC_CFO_WORD);
     }
 
+    /* callsign beacon through the streaming receiver: typ 0 checked by
+     * its CRC-8 (the CRC-16 every other type carries would refuse it) */
+    {
+        rxs_event_t ev;
+        int n = tx_build_frame(MODE_NORMAL, BCN_BITS_WANT, BEACON_BITS,
+                               PKT_TYP_BEACON, MOD_BPSK, CC_R13,
+                               g_samples + 700);
+        int got;
+        memset(g_samples, 0, 700 * sizeof(int16_t));
+        got = run_stream(MODE_NORMAL, g_samples, 700 + n, 0, &ev);
+        check("stream callsign beacon (typ 0, CRC-8)",
+              got == 1 && ev.type == 1 && ev.hdr.typ == PKT_TYP_BEACON &&
+              ev.pkt_bits_n == BEACON_BITS &&
+              ev.start_abs == RX_BCN_START &&
+              memcmp(ev.bits, BCN_BITS_WANT, BEACON_BITS) == 0);
+        report_cfo("beacon", ev.cfo_word, RX_BCN_CFO_WORD);
+    }
+
     /* streamed burst through the streaming receiver: one preamble, then
      * rxs_continue_burst() walks the remaining blocks */
     {

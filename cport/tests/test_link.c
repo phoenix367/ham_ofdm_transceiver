@@ -2890,6 +2890,139 @@ static void test_addr_usb(void)
     packets_set_tx_addr(0);
 }
 
+/* CALLSIGN BEACON over the host protocol (usb_modem.c): SET, the
+ * refusals, SEND reaching the firmware hook, keys 28-30, the query line,
+ * and the heard event; plus the link-turn test the firmware's beacon
+ * gate rests on (station_owes_or_awaits) */
+static int g_bcn_cb_n, g_bcn_cb_rung;
+static void bcn_cb(void *ctx, int rung)
+{
+    (void)ctx;
+    g_bcn_cb_n++;
+    g_bcn_cb_rung = rung;
+}
+
+static int uf_log_has(const char *needle)
+{
+    int i, k, n = (int)strlen(needle);
+    for (i = 0; i < g_uf_n; i++) {
+        int len = g_uf[i].len < 400 ? g_uf[i].len : 400;
+        if (g_uf[i].type != UP_EVT_LOG)
+            continue;
+        for (k = 0; k + n <= len; k++)
+            if (memcmp(g_uf[i].d + k, needle, (size_t)n) == 0)
+                return 1;
+    }
+    return 0;
+}
+
+static void test_beacon_usb(void)
+{
+    static usb_modem_t M;
+    static station_t T;
+    uint8_t uid[12], p[UP_BEACON_SET_LEN];
+    up_beacon_evt_t e;
+    double t = 100.0;
+    int i, ok;
+    static int16_t out[16];
+
+    memset(uid, 0, sizeof(uid));
+    lb_init(&g_SA, 311, 0, t);
+    usb_modem_init(&M, &g_SA, uid, 0x0102, 0);
+    check("beacon over USB: defaults off, rung 0, every 600 s, no callsign",
+          M.ident.auto_mode == IDENT_OFF && M.ident.rung == 0
+          && M.ident.every_s == 600 && !M.ident.set);
+
+    p[0] = UP_BEACON_SEND; p[1] = 0xFF;
+    uf_cmd(&M, UP_CMD_BEACON, p, 2);
+    uf_drain(&M);
+    ok = uf_log_has("no callsign set");
+    memcpy(p, "\0r9feu     lo88ca", UP_BEACON_SET_LEN);
+    p[0] = UP_BEACON_SET;
+    uf_cmd(&M, UP_CMD_BEACON, p, UP_BEACON_SET_LEN);
+    uf_drain(&M);
+    ok &= uf_log_has("callsign R9FEU qth LO88CA") && M.ident.set;
+    check("beacon over USB: SEND before SET is refused; SET upper-cases and "
+          "confirms", ok);
+
+    memcpy(p + 1, "R9_FEU    LO88CA", 16);
+    uf_cmd(&M, UP_CMD_BEACON, p, UP_BEACON_SET_LEN);
+    uf_cmd(&M, UP_CMD_BEACON, p, UP_BEACON_SET_LEN - 1);   /* short */
+    uf_drain(&M);
+    {
+        char call[BEACON_CALL_MAX + 1], qth[7];
+        ok = uf_log_has("callsign refused") && g_uf_n == 1
+             && ident_text(&M.ident, call, qth) == 0
+             && strcmp(call, "R9FEU") == 0;
+    }
+    check("beacon over USB: a bad callsign is refused, the old one kept; a "
+          "short SET is ignored", ok);
+
+    p[0] = UP_BEACON_SEND; p[1] = 0xFF;
+    uf_cmd(&M, UP_CMD_BEACON, p, 2);
+    uf_drain(&M);
+    ok = uf_log_has("no transmitter") && g_bcn_cb_n == 0;
+    M.beacon_cb = bcn_cb;
+    p[1] = 4;
+    uf_cmd(&M, UP_CMD_BEACON, p, 2);
+    ok &= g_bcn_cb_n == 1 && g_bcn_cb_rung == 4;
+    check("beacon over USB: SEND reaches the transmitter hook with its rung "
+          "(refused without one)", ok);
+
+    uf_cfg(&M, UP_CFG_BEACON_AUTO, 2);
+    uf_cfg(&M, UP_CFG_BEACON_EVERY, 10);
+    uf_cfg(&M, UP_CFG_BEACON_RUNG, 40);
+    uf_cmd(&M, UP_CMD_CONFIG, 0, 0);
+    uf_drain(&M);
+    check("beacon over USB: keys 28-30 set the timer, clamped; the query "
+          "line reports them",
+          M.ident.auto_mode == IDENT_INTERVAL && M.ident.every_s == 60
+          && M.ident.rung == ladder_n() - 1
+          && uf_log_has("callsign R9FEU  qth LO88CA  beacon_auto 2  "
+                        "beacon_every 60  beacon_rung 12"));
+
+    memset(p, ' ', sizeof(p));
+    p[0] = UP_BEACON_SET;
+    uf_cmd(&M, UP_CMD_BEACON, p, UP_BEACON_SET_LEN);
+    uf_cmd(&M, UP_CMD_CONFIG, 0, 0);
+    uf_drain(&M);
+    check("beacon over USB: an all-blank SET clears the callsign",
+          !M.ident.set && uf_log_has("callsign cleared")
+          && uf_log_has("callsign -"));
+
+    usb_modem_beacon_heard(&M, 0, 12 * 256 + 77, BEACON_MODE, "UB1ABC",
+                           "KP50AA");
+    uf_drain(&M);
+    i = uf_find(UP_EVT_BEACON);
+    check("beacon over USB: a heard beacon reaches the host as EVT_BEACON",
+          i >= 0 && g_uf[i].len == UP_BEACON_EVT_LEN
+          && up_decode_beacon_evt(g_uf[i].d, g_uf[i].len, &e) == 0
+          && e.rung == 0 && e.snr_q8 == 12 * 256 + 77
+          && strcmp(e.call, "UB1ABC") == 0 && strcmp(e.qth, "KP50AA") == 0);
+
+    /* the link turn: idle -> 0; awaiting the peer's reply -> 1; owing
+     * an ack -> 1; after the exchange -> 0 */
+    lb_init(&g_SA, 312, 0, t);
+    lb_init(&T, 313, 0, t);
+    ok = station_owes_or_awaits(&g_SA) == 0;
+    station_submit(&g_SA, (const uint8_t *)"hi", 2, QOS_INTERACTIVE);
+    i = station_poll_tx(&g_SA, t, 0, out, 16);
+    t += (double)i / 12000.0;
+    station_on_tx_end(&g_SA, t);
+    ok &= i > 0 && station_owes_or_awaits(&g_SA) == 1;      /* awaits */
+    station_on_decoded(&T, g_lb_bits, g_lb_n, 10.0, 0.0, 0, t);
+    ok &= station_owes_or_awaits(&T) == 1;                  /* owes */
+    t += 0.5;
+    i = station_poll_tx(&T, t, 0, out, 16);
+    t += (double)i / 12000.0;
+    station_on_tx_end(&T, t);
+    ok &= i > 0 && station_owes_or_awaits(&T) == 0;
+    station_on_decoded(&g_SA, g_lb_bits, g_lb_n, 10.0, 0.0, 0, t);
+    ok &= station_owes_or_awaits(&g_SA) == 0;
+    check("link turn: a frame awaiting its reply and an owed ack hold it; "
+          "a finished exchange frees it", ok);
+}
+
 int main(void)
 {
     test_lc();
@@ -2934,6 +3067,7 @@ int main(void)
     test_addr_misc();
     test_addr_phy();
     test_addr_usb();
+    test_beacon_usb();
     check("message store: no allocation refused, no slot double-freed",
           station_pool_refused() == 0 && station_pool_double_free() == 0);
     printf("  message store peak %d of %d slots\n",

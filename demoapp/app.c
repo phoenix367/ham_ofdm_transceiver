@@ -78,6 +78,7 @@
 #include "usb_host.h"
 #include "../cport/src/packets.h"
 #include "../cport/src/broadcast.h"
+#include "../cport/src/ident.h"
 
 #define FS 12000.0
 #define BUSY_WIN 480        /* 40 ms carrier-sense window */
@@ -94,6 +95,12 @@ static int16_t g_busy_ring[BUSY_WIN];
 static int g_busy_pos;
 
 static int g_txing;                 /* burst in flight */
+/* CALLSIGN BEACON (socket mode; the board's twin is usb_radio_main.c):
+ * the identity and timer, a one-shot request (-1 none, else the rung)
+ * and whether the transmission in flight is one -- not a station frame,
+ * not activity for the ID timer */
+static ident_t g_ident;
+static int g_ident_req = -1, g_tx_is_id;
 static double g_tx_end_t;
 static double g_last_snr = -99.0, g_last_cfo;
 static int g_rx_ok, g_rx_events;
@@ -737,6 +744,85 @@ static void handle_delivered(int before)
                                   * at 2048 because this cap lagged the
                                   * boards -- the INFO value is only as
                                   * useful as the buffer behind it) */
+/* ---------------- callsign beacon: what was heard (both modes) ------ */
+#define HEARD_MAX 16
+static struct {
+    char call[BEACON_CALL_MAX + 1], qth[7];
+    double snr_db;
+    int rung, count;
+    char when[16];
+} g_heard[HEARD_MAX];
+static int g_heard_n;
+
+static void heard_note(const char *call, const char *qth, double snr_db,
+                       int rung)
+{
+    int i;
+    for (i = 0; i < g_heard_n; i++)
+        if (!strcmp(g_heard[i].call, call))
+            break;
+    if (i == g_heard_n) {
+        if (g_heard_n == HEARD_MAX)
+            i = HEARD_MAX - 1;           /* full: the newest takes the last */
+        else
+            g_heard_n++;
+        memset(&g_heard[i], 0, sizeof(g_heard[i]));
+        snprintf(g_heard[i].call, sizeof(g_heard[i].call), "%s", call);
+    }
+    snprintf(g_heard[i].qth, sizeof(g_heard[i].qth), "%s", qth);
+    snprintf(g_heard[i].when, sizeof(g_heard[i].when), "%s", tstamp());
+    g_heard[i].snr_db = snr_db;
+    g_heard[i].rung = rung;
+    g_heard[i].count++;
+    printf("\n%s [%s] << heard %s %s  snr %+.1f dB  rung ", tstamp(), g_name,
+           call, qth, snr_db);
+    if (rung < 0)
+        printf("?\n> ");
+    else
+        printf("%d\n> ", rung);
+    fflush(stdout);
+}
+
+static void heard_list(void)
+{
+    int i;
+    if (!g_heard_n) {
+        printf("heard: no callsign beacon yet\n");
+        return;
+    }
+    printf("heard (%d):\n", g_heard_n);
+    for (i = 0; i < g_heard_n; i++) {
+        printf("  %-10s %s  last %s  snr %+5.1f dB  rung ", g_heard[i].call,
+               g_heard[i].qth, g_heard[i].when, g_heard[i].snr_db);
+        if (g_heard[i].rung < 0)
+            printf("?");
+        else
+            printf("%d", g_heard[i].rung);
+        printf("  x%d\n", g_heard[i].count);
+    }
+}
+
+/* "CALL QTH" (or "-") -> validated text; 0, or -1 with a message */
+static int parse_callsign(char *rest, char call[BEACON_CALL_MAX + 1],
+                          char qth[7])
+{
+    char *c = rest ? strtok(rest, " \t") : 0;
+    char *q = c ? strtok(0, " \t") : 0;
+    uint8_t b[BEACON_BITS];
+    if (c && !strcmp(c, "-") && !q) {
+        call[0] = qth[0] = 0;
+        return 0;
+    }
+    if (!c || !q || strtok(0, " \t")
+        || beacon_pack(c, q, BEACON_MODE, b) != BEACON_BITS
+        || beacon_unpack(b, call, qth, NULL) != 0) {
+        printf("callsign <CALL> <QTH>: 1-10 of A-Z 0-9 /, and a 6-character "
+               "Maidenhead locator (LO88CA); 'callsign -' clears it\n");
+        return -1;
+    }
+    return 0;
+}
+
 static int g_umsg_max = 256;     /* this board's, from INFO */
 static int usb_msg_max(void);
 #define USB_INFLIGHT 4           /* file parts allowed in q_bulk */
@@ -867,6 +953,7 @@ static void usb_submit(const uint8_t *data, int len, int qos)
 static int g_upart_dst;
 /* the sender of the next UP_EVT_MESSAGE (UP_EVT_MSG_FROM) */
 static int g_umsg_from;
+static int64_t g_ucaps = -1;     /* INFO caps; -1 = not read yet */
 
 static void usb_pump_file(void)
 {
@@ -1000,6 +1087,7 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
         up_info_t inf;
         if (up_decode_info(pl, len, &inf) == 0) {
             g_umsg_max = inf.msg_max ? inf.msg_max : 256;
+            g_ucaps = (int64_t)inf.caps;
             printf("%s [%s] modem: proto v%d fw %d.%d, %d modes @%u Hz, "
                    "messages up to %d B\n", tstamp(), g_name,
                    inf.proto_ver, inf.fw_ver >> 8, inf.fw_ver & 0xFF,
@@ -1071,6 +1159,13 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
         printf("\n%s [%s] board: %.*s\n> ", tstamp(), g_name, len, pl);
         fflush(stdout);
         break;
+    case UP_EVT_BEACON: {
+        up_beacon_evt_t b;
+        if (up_decode_beacon_evt(pl, len, &b) == 0)
+            heard_note(b.call, b.qth, b.snr_q8 / 256.0,
+                       b.rung == 0xFF ? -1 : b.rung);
+        break;
+    }
     case UP_EVT_BCAST:
         if (len < 1)
             break;
@@ -1172,6 +1267,11 @@ static const struct { const char *name; int key; } USB_CFG[] = {
      * plain send goes; `to N` is the short form of `config peer N` */
     { "station_id", 26 },
     { "peer", 27 },
+    /* callsign beacon timer: 0 off, 1 while active, 2 every
+     * beacon_every s; its default rung (0 = EXTREME, heard by all) */
+    { "beacon_auto", 28 },
+    { "beacon_every", 29 },
+    { "beacon_rung", 30 },
 };
 
 /* ---------------- console config file (--config, load) ----------------
@@ -1193,10 +1293,13 @@ static const struct { const char *name; int key; } USB_CFG[] = {
  * file applied at every attach must never transmit. */
 #define CFGF_MAX 64
 
+#define CFGF_CALLSIGN (-1)   /* not a key: "callsign CALL QTH" */
+
 typedef struct {
     int key;
     int32_t val;
     const char *name;
+    char call[BEACON_CALL_MAX + 1], qth[7];   /* CFGF_CALLSIGN */
 } cfgf_ent_t;
 
 /* Parse `path` into out[] (at most CFGF_MAX). Prints every error as
@@ -1234,6 +1337,32 @@ static int cfgf_load(const char *path, cfgf_ent_t *out, int *n_out)
             continue;                            /* blank or comment */
         if (!strcmp(key, "config"))
             key = strtok(0, " \t\r\n");
+        if (key && !strcmp(key, "callsign")) {
+            /* the beacon's identity: two words, checked like the
+             * command (the board keeps it in RAM only, so a file
+             * applied at every attach is where it belongs) */
+            char *c = strtok(0, " \t\r\n"), *q = c ? strtok(0, " \t\r\n") : 0;
+            uint8_t b[BEACON_BITS];
+            if (!c || !q || strtok(0, " \t\r\n")
+                || beacon_pack(c, q, BEACON_MODE, b) != BEACON_BITS) {
+                printf("%s:%d: expected 'callsign <CALL> <QTH>' (1-10 of "
+                       "A-Z 0-9 /, a 6-character locator)\n", path, lineno);
+                errs++;
+                continue;
+            }
+            if (n == CFGF_MAX) {
+                printf("%s:%d: more than %d settings\n", path, lineno,
+                       CFGF_MAX);
+                errs++;
+                continue;
+            }
+            out[n].key = CFGF_CALLSIGN;
+            out[n].val = 0;
+            out[n].name = "callsign";
+            beacon_unpack(b, out[n].call, out[n].qth, NULL);
+            n++;
+            continue;
+        }
         val = key ? strtok(0, " \t\r\n") : 0;
         extra = val ? strtok(0, " \t\r\n") : 0;
         if (!key || !val || extra) {
@@ -1282,6 +1411,20 @@ static int cfgf_load(const char *path, cfgf_ent_t *out, int *n_out)
     return errs;
 }
 
+/* UP_CMD_BEACON SET: call[10] qth[6], space-padded; "" clears */
+static void usb_beacon_set(const char *call, const char *qth)
+{
+    uint8_t body[UP_BEACON_SET_LEN];
+    size_t i, nc = strlen(call), nq = strlen(qth);
+    memset(body, ' ', sizeof(body));
+    body[0] = UP_BEACON_SET;
+    for (i = 0; i < nc && i < UP_BEACON_CALL_LEN; i++)
+        body[1 + i] = (uint8_t)call[i];
+    for (i = 0; i < nq && i < 6; i++)
+        body[1 + UP_BEACON_CALL_LEN + i] = (uint8_t)qth[i];
+    usb_send_frame(UP_CMD_BEACON, body, (int)sizeof(body));
+}
+
 /* send the parsed settings to the board, then ask it for its config so
  * the console shows what the board actually holds */
 static void usb_apply_cfgf(const char *path, const cfgf_ent_t *e, int n)
@@ -1289,6 +1432,12 @@ static void usb_apply_cfgf(const char *path, const cfgf_ent_t *e, int n)
     int i;
     for (i = 0; i < n; i++) {
         uint8_t body[5];
+        if (e[i].key == CFGF_CALLSIGN) {
+            usb_beacon_set(e[i].call, e[i].qth);
+            printf("%s [%s] >> callsign %s %s  (%s)\n", tstamp(), g_name,
+                   e[i].call, e[i].qth, path);
+            continue;
+        }
         body[0] = (uint8_t)e[i].key;
         memcpy(body + 1, &e[i].val, 4);
         usb_send_frame(UP_CMD_CONFIG, body, 5);
@@ -1548,6 +1697,31 @@ static int usb_command(char *line)
         printf("%s [%s] sending to station %d\n", tstamp(), g_name, id);
     } else if (!strcmp(cmd, "peers")) {
         usb_send_frame(UP_CMD_PEERS, 0, 0);
+    } else if ((!strcmp(cmd, "callsign") || !strcmp(cmd, "beacon"))
+               && g_ucaps >= 0 && !(g_ucaps & UP_CAP_BEACON)) {
+        printf("this firmware has no callsign beacon\n");
+    } else if (!strcmp(cmd, "callsign")) {
+        char call[BEACON_CALL_MAX + 1], qth[7];
+        if (!rest)
+            usb_send_frame(UP_CMD_CONFIG, 0, 0);   /* the query shows it */
+        else if (parse_callsign(rest, call, qth) == 0)
+            usb_beacon_set(call, qth);
+    } else if (!strcmp(cmd, "beacon")) {
+        /* `beacon [-r N]`: one now; without -r the board's beacon_rung */
+        uint8_t body[2] = { UP_BEACON_SEND, 0xFF };
+        int ok = 1;
+        if (rest && rest[0] == '-' && rest[1] == 'r') {
+            char *e;
+            long v = strtol(rest + 2, &e, 10);
+            ok = e != rest + 2 && v >= 0 && v <= 12;
+            body[1] = (uint8_t)v;
+        }
+        if (ok)
+            usb_send_frame(UP_CMD_BEACON, body, 2);
+        else
+            printf("beacon [-r <rung 0..12>]\n");
+    } else if (!strcmp(cmd, "heard")) {
+        heard_list();
     } else if (!strcmp(cmd, "help")) {
         printf("  send <text> | sendfile <path> | bulk <n> | "
                "bcast [-r <rung>] <text> | bcastfile [-r <rung>] "
@@ -1555,7 +1729,10 @@ static int usb_command(char *line)
                "config [<key> <val>] | load <config file> | "
                "debug [on|off] | quit\n"
                "  addressing: config station_id <1..254> | to <id> | "
-               "peers\n");
+               "peers\n"
+               "  callsign beacon: callsign <CALL> <QTH> | beacon [-r "
+               "<rung>] | heard | config beacon_auto 0|1|2, beacon_every "
+               "<s>, beacon_rung <r>\n");
     } else {
         printf("unknown command '%s' -- try help\n", cmd);
     }
@@ -1705,6 +1882,13 @@ static void show_help(void)
 "                       is dropped (default 8; 0 = retry forever)\n"
 "    compress on|off    deflate files before transmitting (default on)\n"
 "    tune <hz>          manual LO trim, through the trim budget\n"
+"\n  identification -- the callsign beacon (the article's Beacon packet)\n"
+"    callsign <CALL> <QTH>   set it (6-character locator); '-' clears\n"
+"    beacon [-r <rung>]      key one now (default rung 0, EXTREME)\n"
+"    beacon_auto 0|1|2       off / while active / every beacon_every s\n"
+"    beacon_every <s>        the interval (default 600, at least 60)\n"
+"    beacon_rung <r>         the default rung\n"
+"    heard                   the callsigns heard so far\n"
 "\n  diagnostics\n"
 "    debug on|off       live event stream: every TX/RX, timeout, rung\n"
 "                       change with the inputs that caused it, and burst\n"
@@ -2230,6 +2414,49 @@ static void handle_command(char *line)
         double d = station_freq_trim(&g_st, atof(line + 5));
         printf("%s [%s] manual LO trim: applied %+.1f Hz, total %+.1f Hz\n",
                tstamp(), g_name, d, station_freq_trim_total(&g_st));
+    } else if (!strcmp(line, "callsign") || !strncmp(line, "callsign ", 9)) {
+        char call[BEACON_CALL_MAX + 1], qth[7];
+        if (!line[8]) {
+            if (ident_text(&g_ident, call, qth) == 0)
+                printf("%s [%s] callsign %s qth %s, beacon_auto %d every "
+                       "%u s, rung %d\n", tstamp(), g_name, call, qth,
+                       g_ident.auto_mode, (unsigned)g_ident.every_s,
+                       g_ident.rung);
+            else
+                printf("%s [%s] no callsign set\n", tstamp(), g_name);
+        } else if (parse_callsign(line + 9, call, qth) == 0) {
+            if (!call[0]) {
+                ident_clear(&g_ident);
+                printf("%s [%s] callsign cleared\n", tstamp(), g_name);
+            } else {
+                ident_set(&g_ident, call, qth);
+                printf("%s [%s] callsign %s qth %s\n", tstamp(), g_name,
+                       call, qth);
+            }
+        }
+    } else if (!strcmp(line, "beacon") || !strncmp(line, "beacon -r", 9)) {
+        int r = line[6] ? atoi(line + 9) : g_ident.rung;
+        if (!g_ident.set)
+            printf("%s [%s] beacon: no callsign set (callsign CALL QTH)\n",
+                   tstamp(), g_name);
+        else if (r < 0 || r > ladder_n() - 1)
+            printf("beacon [-r <rung 0..%d>]\n", ladder_n() - 1);
+        else {
+            g_ident_req = r;
+            printf("%s [%s] callsign beacon queued at rung %d\n", tstamp(),
+                   g_name, r);
+        }
+    } else if (!strncmp(line, "beacon_auto ", 12)) {
+        printf("%s [%s] beacon_auto %d\n", tstamp(), g_name,
+               ident_set_auto(&g_ident, atoi(line + 12)));
+    } else if (!strncmp(line, "beacon_every ", 13)) {
+        printf("%s [%s] beacon_every %d s\n", tstamp(), g_name,
+               ident_set_every(&g_ident, atoi(line + 13)));
+    } else if (!strncmp(line, "beacon_rung ", 12)) {
+        printf("%s [%s] beacon_rung %d\n", tstamp(), g_name,
+               ident_set_rung(&g_ident, atoi(line + 12), ladder_n()));
+    } else if (!strcmp(line, "heard")) {
+        heard_list();
     } else if (!strcmp(line, "status")) {
         show_status();
     } else if (!strcmp(line, "stats")) {
@@ -2282,7 +2509,12 @@ int main(int argc, char **argv)
             }
             if (check) {
                 for (i = 0; i < n; i++)
-                    printf("config %s %d\n", ents[i].name, (int)ents[i].val);
+                    if (ents[i].key == CFGF_CALLSIGN)
+                        printf("callsign %s %s\n", ents[i].call,
+                               ents[i].qth);
+                    else
+                        printf("config %s %d\n", ents[i].name,
+                               (int)ents[i].val);
                 printf("%s: %d setting(s), ok\n", g_cfg_path, n);
                 return 0;
             }
@@ -2295,7 +2527,8 @@ int main(int argc, char **argv)
     }
     if (argc < 2) {
         fprintf(stderr,
-                "usage: %s <device.sock> [name] [--id N]\n"
+                "usage: %s <device.sock> [name] [--id N] [--callsign CALL QTH]\n"
+                "          [--beacon-auto 0|1|2] [--beacon-every S]\n"
                 "                                   virtual channel mode; --id turns"
                 " on addressing\n"
                 "       %s --usb [serial] [name] [--config FILE]\n"
@@ -2325,16 +2558,37 @@ int main(int argc, char **argv)
             g_name = strndup(serial, 4);
         return usb_console(serial);
     }
-    {   /* --id N (station addressing), anywhere after the socket */
+    ident_init(&g_ident);
+    {   /* --id N (station addressing), anywhere after the socket; the
+         * callsign beacon's --callsign CALL QTH, --beacon-auto N and
+         * --beacon-every S likewise */
         int i;
-        for (i = 2; i < argc; i++)
+        for (i = 2; i < argc; i++) {
+            int take = 0;
             if (!strcmp(argv[i], "--id") && i + 1 < argc) {
                 g_local_id = atoi(argv[i + 1]);
-                memmove(argv + i, argv + i + 2,
-                        (size_t)(argc - i - 1) * sizeof(*argv));
-                argc -= 2;
+                take = 2;
+            } else if (!strcmp(argv[i], "--callsign") && i + 2 < argc) {
+                if (ident_set(&g_ident, argv[i + 1], argv[i + 2]) != 0) {
+                    fprintf(stderr, "--callsign CALL QTH: 1-10 of A-Z 0-9 "
+                                    "/, a 6-character locator\n");
+                    return 2;
+                }
+                take = 3;
+            } else if (!strcmp(argv[i], "--beacon-auto") && i + 1 < argc) {
+                ident_set_auto(&g_ident, atoi(argv[i + 1]));
+                take = 2;
+            } else if (!strcmp(argv[i], "--beacon-every") && i + 1 < argc) {
+                ident_set_every(&g_ident, atoi(argv[i + 1]));
+                take = 2;
+            }
+            if (take) {
+                memmove(argv + i, argv + i + take,
+                        (size_t)(argc - i - take + 1) * sizeof(*argv));
+                argc -= take;
                 i--;
             }
+        }
     }
     if (argc >= 3)
         g_name = argv[2];
@@ -2414,6 +2668,17 @@ int main(int argc, char **argv)
                         continue;
                     }
                     g_rx_events++;
+                    if (ev.type == 1 && ev.hdr.typ == PKT_TYP_BEACON) {
+                        /* a callsign beacon: public, no link-control
+                         * word -- printed, never handed to the station
+                         * or read for a burst marker */
+                        char call[BEACON_CALL_MAX + 1], qth[7];
+                        if (beacon_unpack(ev.bits, call, qth, NULL) == 0)
+                            heard_note(call, qth, ev.snr_db,
+                                       ladder_rung_of(m, ev.hdr.mod,
+                                                      ev.hdr.spd));
+                        continue;
+                    }
                     /* A streamed burst: keep taking blocks from the
                      * deterministic offsets instead of hunting for the
                      * next preamble.
@@ -2620,8 +2885,12 @@ int main(int argc, char **argv)
                 }
             }
             if (g_txing && now_t() >= g_tx_end_t) {
-                station_on_tx_end(&g_st, g_tx_end_t);
+                if (!g_tx_is_id) {
+                    station_on_tx_end(&g_st, g_tx_end_t);
+                    ident_note_tx(&g_ident, g_tx_end_t);
+                }
                 g_txing = 0;
+                g_tx_is_id = 0;
             }
             if (!g_txing) {
                 int busy = channel_busy();
@@ -2638,7 +2907,31 @@ int main(int argc, char **argv)
                 if (now_t() - g_bc_rx_last < BC_RX_HOLD_S)
                     busy = 1;   /* hearing someone else's broadcast */
                 bc_poll_link(now_t());
-                if (!g_bc_waiting && g_bc_src_off < g_bc_src_len
+                if (!busy && (g_ident_req >= 0
+                              || ident_due(&g_ident, now_t()))
+                    && !station_owes_or_awaits(&g_st)) {
+                    /* the callsign beacon: channel idle AND the link
+                     * between turns (no reply owed or awaited) --
+                     * usb_radio_main.c explains the rule */
+                    uint8_t bb[BEACON_BITS];
+                    int r = g_ident_req >= 0 ? g_ident_req : g_ident.rung;
+                    g_ident_req = -1;
+                    if (ident_bits(&g_ident, bb) == BEACON_BITS)
+                        nf = build_streamed(r, bb, BEACON_BITS, 1,
+                                            PKT_TYP_BEACON, 0, TX_FEC_CC,
+                                            g_frame, 600000);
+                    if (nf > 0) {
+                        g_tx_is_id = 1;
+                        ident_note_id(&g_ident, now_t());
+                        printf("%s [%s] >> callsign beacon at rung %d "
+                               "(%.1f s air time)\n> ", tstamp(), g_name, r,
+                               (double)nf / FS);
+                        fflush(stdout);
+                    } else {
+                        nf = 0;
+                    }
+                }
+                if (nf == 0 && !g_bc_waiting && g_bc_src_off < g_bc_src_len
                     && !busy && !g_txing) {
                     /* Successive turns: build the next transmission only
                      * when the channel is free, so a long payload yields
@@ -2671,10 +2964,12 @@ int main(int argc, char **argv)
                     }
                     g_txing = 1;
                     g_tx_end_t = now_t() + (double)nf / FS;
-                    printf("%s [%s] >> frame at rung %d (%.1f s air time)\n> ",
-                           tstamp(), g_name, g_st.stats.last_rung,
-                           (double)nf / FS);
-                    fflush(stdout);
+                    if (!g_tx_is_id) {
+                        printf("%s [%s] >> frame at rung %d (%.1f s air "
+                               "time)\n> ", tstamp(), g_name,
+                               g_st.stats.last_rung, (double)nf / FS);
+                        fflush(stdout);
+                    }
                 }
             }
         }

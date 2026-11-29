@@ -567,3 +567,79 @@ Host side: `CMD_SUBMIT_TO`, `CMD_PEERS` / `EVT_PEERS` and `EVT_MSG_FROM`
 sets where `send`/`sendfile` go and `peers` lists the table. In the demo,
 `demoapp/driver.py --stations N` puts N stations on one simulated
 channel (`ofdm_console sK.sock name --id K`).
+
+## Identifying the station: the callsign beacon
+
+The station id above is a short local address. The identity a radio
+amateur's transmissions must carry is the CALLSIGN, and for that the
+stations send the article's **Beacon** packet (typ 0: a Base38 callsign
+and a 6-character Maidenhead locator, CRC-8; layout in
+[phy.md](phy.md#frame-structure)). It is a frame of its own, keyed by
+the board, not station traffic: no link-control word, never
+acknowledged, never handed to the ARQ or the ladder.
+
+**Public on both ends.** Its header is built under net key 0 whatever
+the sender's key, and every receiver accepts typ 0 under key 0, so
+stations on any net, addressed or not, hear it. A heard beacon goes to
+the host as `EVT_BEACON` (the console prints `<< heard R9FEU LO88CA snr
++16.2 dB rung 0`) and nowhere else -- in particular it does not steer
+which modes the receiver keeps active.
+
+**Rung 0 by default.** EXTREME is the one mode every RECEIVING board
+listens on (it is where the ladder decays to), so that is where a
+beacon meant for strangers goes: about 23 s of air (22.3 s measured in
+the demo, 22.9 s by the air-time model). `beacon -r N` or
+`beacon_rung N` sends it faster, to boards that have that mode active.
+
+**When it keys.** Only when the channel is idle **and the link is
+between turns**: no reply owed to the peer (an ack, a bitmap, the second
+CAPS leg) and none awaited from it (`station_owes_or_awaits`). An ID
+then never delays an ack the peer is timing -- it would wait 23 s behind
+an EXTREME beacon -- and never keys over a reply. In a transfer that puts
+it right after a bitmap, before the next window, on the sender; right
+after its own ack on the receiver, whose carrier the peer's carrier
+sense then holds for. A broadcast gives it the yield between two groups.
+
+**The timer** (`cport/src/ident.c`, shared by the firmware and the
+demo app; `config beacon_auto`):
+
+| mode | sends |
+|---|---|
+| 0, off (default) | only on `beacon` |
+| 1, **while active** | if the station transmitted since its last ID: `beacon_every` (600) s after that activity began, or after 60 s with nothing of its own on the air -- the ID at the end of a contact. A silent station never IDs |
+| 2, **interval** | every `beacon_every` s, traffic or not (the first at once) |
+
+Every keying of the station but an ID counts as activity: link frames,
+broadcast groups, stats replies, the test chirp. Measured in the demo
+(two stations, 18 dB, 8x time scale): with S1 on mode 1, `beacon_every
+60`, the 5000-byte file still crossed byte-exact with the same counters
+as without (6 frames each way, 0 timeouts, 0 retransmissions); S1's
+first ID went out after S2's bitmap and before its next frame, and its
+second 60 s after its last frame. On mode 2, an idle S2 heard each of
+the four beacons that ended before the run did, 60 s apart.
+
+On the two boards (the wire, 2026-11-29): rung-0 beacons were heard at
++16.2 dB 22-23 s after keying, both ways, across different net keys
+(A on 90, B on 60); a rung-4 beacon was not heard by a board listening
+on EXTREME only and was heard (+24.7 dB) once the link had NORMAL
+active; a 20 kB file crossed byte-exact with A identifying while active
+(tx 11, 0 timeouts, 0 retransmissions, the ID between two parts and
+one at the end). Of 51 rung-0 beacons over two runs, 48 were heard:
+24/24 with the receivers on EXTREME only, 24/27 with NORMAL listening
+too -- not a significant difference (p = 0.14 that three misses fall in
+one arm by chance), and a host replay of 20 beacons through both
+configurations decoded 20/20 each. The misses are under investigation;
+a missed ID is followed by the next one.
+
+**What it is not.** The identity lives in the board's RAM like every
+setting, so a host sets it at every attach (`--callsign`, or the
+settings file's `callsign` line). An IDLE board (no host, §3.7 of the
+protocol) keys nothing, and activity not yet identified when the host
+leaves is forgotten rather than identified at the next attach. A
+station sends ONE beacon packet per ID; nothing repeats it, and a
+receiver that missed it waits for the next.
+
+Host side: `CMD_BEACON` (set the identity, or key one now), `EVT_BEACON`,
+keys 28-30 and `UP_CAP_BEACON` (`docs/modem-protocol.md` §6.10, §7.11,
+§9). In the consoles: `callsign`, `beacon`, `heard`
+([console.md](console.md#commands)).

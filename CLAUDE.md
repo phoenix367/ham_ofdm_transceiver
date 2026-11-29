@@ -551,7 +551,9 @@ Cross-module invariants that are easy to break:
   costs the receiver 2.1 s and before its link-control word -- which
   carries no identity -- poisons the ARQ and ladder (measured: 25
   stranger frames/min accepted). BEACON and BCAST are public: a keyed
-  receiver re-checks those two types under key 0. One key per program
+  receiver re-checks those two types under key 0, and a BEACON is also
+  BUILT under key 0 (`hdr_seed`, Python `_crc_keyed`) -- a BCAST still
+  carries the sender's key. One key per program
   in C (a global); the sweep keys its link 0x5A and its strangers 0.
   Both ends of a link must hold the same key; there is no negotiation.
 - STATION ADDRESSING (`station.c` "station addressing", `packets.c`
@@ -615,6 +617,52 @@ Cross-module invariants that are easy to break:
     simplex_session / retry_limit / afc_netting print the same output
     line for line as before the twin -- the Python counterpart of the
     frame hash. Each of nine rules removed alone fails a check there.
+- CALLSIGN BEACON (`packets.c` `beacon_pack`/`beacon_unpack`/
+  `pkt_check_crc`, `src/ident.c`, `CMD_BEACON`/`EVT_BEACON`, keys
+  28-30; docs/link.md "Identifying the station"): the article's Beacon
+  packet (typ 0, Base38 callsign + Maidenhead locator, 90 bits, CRC-8)
+  as station identification, keyed by the board, not station traffic.
+  Invariants:
+  * The receiver picks the data block's CRC by the HEADER's type
+    (`pkt_check_crc`, all four receive sites): typ 0 = exactly 90 bits
+    + CRC-8, every other type CRC-16. It was CRC-16 everywhere, so every
+    C receiver rejected the article's own beacon as a data-CRC failure.
+    A typ-0 header announcing another `len` is refused at the header.
+  * Public on transmit too (see NET KEY), or a keyed station's ID
+    reaches only its own net.
+  * Dispatched FIRST on receive -- firmware ahead of BCSTAT/bc_advance/
+    burst_advance, app.c ahead of the streamed-burst marker test, which
+    would read a beacon's bits as a burst sub-header -- and it never
+    sets `g_last_rx_mode` (a stranger must not steer `follow_rung`).
+  * Keys only when `!station_owes_or_awaits()` -- no ack/bitmap/CAPS
+    leg owed, no reply awaited -- on top of the channel, walk and
+    stats-window gates: an EXTREME ID is 23 s, and an owed ack behind
+    it times the peer out. `g_tx_is_id` keeps its end away from
+    `station_on_tx_end` and from `ident_note_tx`; every OTHER keying
+    calls `ident_note_tx` at its end (that is what "active" means).
+  * The identity and timer live in `usb_modem_t.ident` (so the
+    emulator answers SET and the query); `UP_CAP_BEACON` means a
+    transmitter. Leaving RECEIVING drops a queued SEND and forgets
+    unidentified activity.
+  * The firmware's beacon bits are FILE-scope (`g_ident_bits`): the
+    streaming generator keeps a pointer and encodes the data block only
+    when it reaches it, ~17 s into an EXTREME frame. A block-scoped
+    array sent a correct header and a garbage data block -- every
+    receiver logged type -3 typ 0 -- and the demo app, which renders a
+    whole frame at once, could not show it. Any buffer handed to
+    `phy_build_stream` must outlive the transmission.
+  * "ident" in firmware code, never "beacon": `g_beacon` is the JTAG
+    status record.
+  * The radio image's flash went 125528 -> 130008 B of the 131072-B
+    sector 0 with this (`arm-none-eabi-size`): ~1 kB left. The next
+    feature will need the linker region widened past sector 0, which
+    changes the flashing procedure.
+  * No station frame: the `test_link` frame-hash pin is unchanged.
+  * MEASURED on the wire (2026-11-29): 48/51 rung-0 beacons heard at
+    +16.2 dB (24/24 EXTREME-only listening, 24/27 with NORMAL too, p =
+    0.14); across net keys both ways; a 20 kB file byte-exact with IDs
+    between its parts, 0 timeouts. The 3 misses are unexplained -- a
+    host replay through both receiver configurations decodes 20/20.
 - COLOURED-NOISE MODE of the C streaming receiver's tone metric
   (`rx_stream.c` `RXS_WHITEN`; `rxs_coloured()`; beacon `rx_colour`).
   An open-squelch FM radio's hiss is ~30 dB louder at 300-1000 Hz than

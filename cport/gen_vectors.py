@@ -30,7 +30,8 @@ from ofdm_phy.coding import CCLTEBPSK_13, CCLTEBPSK_12, CCLTEBPSK_23, CCLTEBPSK_
 from ofdm_phy.fixed.viterbi import viterbi_decode_int
 
 from ofdm_phy.modes import LinkMode
-from ofdm_phy.packets import Data, Header, PacketType, ModType, CCSpeed
+from ofdm_phy.packets import (Data, Header, PacketType, ModType, CCSpeed,
+                               Beacon, callsign_to_int, qth6_to_int)
 from ofdm_phy.fixed import FixedTransmitter, FixedReceiver
 
 RATES = [("R13", CCLTEBPSK_13), ("R12", CCLTEBPSK_12),
@@ -666,6 +667,26 @@ def gen_vectors():
             f"#define TX_CC2_BURST_PKT_BITS {len(sblocks[0].encode())}",
             f"#define TX_CC2_BURST_LEN {len(sbsig)}",
             f"#define TX_CC2_BURST_HASH UINT64_C({fnv64_i16(sbsig)})\n"]
+
+    # --- callsign beacon (typ 0, CRC-8): packet bits, TX hash, RX genie -----
+    # the article's own example station; NORMAL BPSK 1/3 = rung 4 (cheap to
+    # receive; rung 0 is the same packet through the EXTREME modem)
+    bpkt = Beacon(callsign="R9FEU", qth="LO88CA")
+    bsig = txs[LinkMode.NORMAL].build_frame(bpkt, mod=ModType.BPSK,
+                                            spd=CCSpeed.R13)
+    out += [carr("BCN_BITS_WANT", bpkt.encode(), "uint8_t"),
+            f"#define BCN_CALL_INT UINT64_C({callsign_to_int('R9FEU')})",
+            f"#define BCN_QTH_INT {qth6_to_int('LO88CA')}",
+            f"#define TX_BCN_LEN {len(bsig)}",
+            f"#define TX_BCN_HASH UINT64_C({fnv64_i16(bsig)})",
+            carr("TX_BCN_HEAD", bsig[:64], "int16_t")]
+    bsamp = np.concatenate([pad, bsig])
+    det = rxl._detect(*rxl.hilbert.analytic(np.asarray(bsamp, np.int64)))
+    assert det is not None
+    decb, hdrb, *_ = rxl.receive(bsamp)
+    assert hdrb.typ == PacketType.BEACON and decb == bpkt
+    out += [f"#define RX_BCN_START {det[0]}",
+            f"#define RX_BCN_CFO_WORD INT64_C({int(det[1])})\n"]
 
     # --- stationary carrier: excision, bit-exact words + decode -------------
     # A NORMAL BPSK 1/3 frame plus a CW carrier synthesised from the NCO ROM

@@ -17,6 +17,16 @@ cc_rate_t ladder_spd(int r) { return (cc_rate_t)LADDER_SPD[r]; }
 double ladder_sens_db(int r) { return LADDER_SENS[r]; }
 double ladder_rate(int r) { return LADDER_RATE[r]; }
 
+int ladder_rung_of(int mode, int mod, int spd)
+{
+    int r;
+    for (r = 0; r < ladder_n(); r++)
+        if ((int)ladder_mode(r) == mode && (int)ladder_mod(r) == mod
+            && (int)ladder_spd(r) == spd)
+            return r;
+    return -1;
+}
+
 /* python round() = round-half-even = C rint() in the default mode */
 uint32_t lc_pack(const lc_word_t *lc)
 {

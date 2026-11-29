@@ -33,6 +33,9 @@ mod_type_t ladder_mod(int rung);
 cc_rate_t ladder_spd(int rung);
 double ladder_sens_db(int rung);
 double ladder_rate(int rung);
+/* the rung a frame was sent at, from its mode and header (mod, spd);
+ * -1 when no rung has that combination (a frame not built by a ladder) */
+int ladder_rung_of(int mode, int mod, int spd);
 
 typedef struct {
     int seq, ack, req_rung, flags;

@@ -179,6 +179,46 @@ int main(void)
             printf("  ldpc: rc=%d\n", rc);
     }
 
+    /* CALLSIGN BEACON (typ 0, CRC-8): C TX hash + full C reception at
+     * rung 4, the data block checked by its own CRC; a typ-0 header that
+     * announces any other size is refused at the header (-2) */
+    {
+        rxd_t r;
+        rxd_header_t h;
+        int n = tx_build_frame(MODE_NORMAL, BCN_BITS_WANT, BEACON_BITS,
+                               PKT_TYP_BEACON, MOD_BPSK, CC_R13,
+                               g_samples + 700);
+        int rc, start = -1;
+        int64_t cfo = 0;
+        check("tx frame callsign beacon",
+              n == TX_BCN_LEN &&
+              memcmp(g_samples + 700, TX_BCN_HEAD,
+                     sizeof(TX_BCN_HEAD)) == 0 &&
+              fnv64(g_samples + 700, n) == TX_BCN_HASH);
+        memset(g_samples, 0, 700 * sizeof(int16_t));
+        rxd_init(&r, MODE_NORMAL);
+        rc = rxd_receive(&r, g_samples, 700 + n, &h, g_bits, &start, &cfo);
+        check("rx detect+decode callsign beacon",
+              rc == 0 && h.typ == PKT_TYP_BEACON && h.len == BEACON_BITS &&
+              start == RX_BCN_START && cfo == RX_BCN_CFO_WORD &&
+              memcmp(g_bits, BCN_BITS_WANT, BEACON_BITS) == 0);
+        if (rc != 0)
+            printf("  beacon: rc=%d\n", rc);
+        {
+            uint8_t b91[BEACON_BITS + 1];
+            memcpy(b91, BCN_BITS_WANT, BEACON_BITS);
+            b91[BEACON_BITS] = 1;
+            n = tx_build_frame(MODE_NORMAL, b91, BEACON_BITS + 1,
+                               PKT_TYP_BEACON, MOD_BPSK, CC_R13,
+                               g_samples + 700);
+            memset(g_samples, 0, 700 * sizeof(int16_t));
+            rxd_init(&r, MODE_NORMAL);
+            rc = rxd_receive(&r, g_samples, 700 + n, &h, g_bits, &start,
+                             &cfo);
+            check("rx refuses a typ-0 header of 91 bits", rc == -2);
+        }
+    }
+
     /* spreading-interleaver (ver=3) frame: C TX hash + full C reception,
      * and the burst builder against the fixed model's build_stream */
     {

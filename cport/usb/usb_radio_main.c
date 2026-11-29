@@ -981,6 +981,22 @@ static int g_bc_close_due;     /* emit a closing EOS group first */
  * never transmitting, and a phantom loss charged to the ladder when
  * the bogus timer finally lapsed on an idle channel). */
 static int g_tx_is_bc;
+/* CALLSIGN BEACON (ident.h; the identity and timer are g_modem.ident).
+ * g_tx_is_id marks the transmission on the air as a beacon: not a
+ * station frame (its end must not reach station_on_tx_end) and not
+ * "activity" for the ID timer. g_ident_req is a one-shot from the host
+ * (UP_BEACON_SEND): the rung to key one at, -1 = none. */
+static int g_tx_is_id;
+static int g_ident_req = -1;
+/* The beacon's packet bits, at FILE scope on purpose: txs_open keeps a
+ * POINTER to its input and encodes the data block lazily, when the
+ * generator reaches it -- ~17 s into an EXTREME frame, long after the
+ * transmit gate's block has exited. The first version kept them in a
+ * block-scoped array: the header (encoded at open) went out right, the
+ * data block was whatever had reused that stack slot, and every
+ * receiver logged type -3 typ 0 (measured on the stand, both ways). The
+ * demo app never showed it: it renders the whole frame at once. */
+static uint8_t g_ident_bits[BEACON_BITS];
 /* Block-structured stats (CAP_BC_STATS): when the peer's record says
  * it will answer, the stream is cut into ~45 s BLOCKS. Each block ends
  * with an EOB marker -- a dataless single-frame group (SYNC, dlen 0,
@@ -1056,6 +1072,20 @@ static char *bc_str(char *p, const char *s)
     while (*s)
         *p++ = *s++;
     return p;
+}
+
+/* UP_BEACON_SEND (usb_modem.c checked that an identity is set): queue
+ * one beacon; the transmit gate keys it when the channel and the link
+ * allow (see there). A rung outside the ladder means the default. */
+static void ident_cmd(void *ctx, int rung)
+{
+    char msg[48], *q = msg;
+    (void)ctx;
+    g_ident_req = (rung >= 0 && rung < ladder_n()) ? rung
+                                                   : g_modem.ident.rung;
+    q = bc_str(q, "callsign beacon queued at rung ");
+    q = bc_num(q, g_ident_req);
+    usb_modem_emit(&g_modem, UP_EVT_LOG, msg, (int)(q - msg));
 }
 
 static void bc_cmd(void *ctx, int ptype, int rung, const uint8_t *data,
@@ -1870,6 +1900,11 @@ static void rx_state_tick(void)
             tx_src_close();
         }
         g_bc_holding = 0;   /* and no silence after it */
+        /* a queued beacon goes with the traffic, and so does activity
+         * not yet identified: IDLE keys nothing, and the next session
+         * must not open with a stale ID */
+        g_ident_req = -1;
+        ident_forget_activity(&g_modem.ident);
     }
     g_rx_open = host;
 }
@@ -2109,7 +2144,7 @@ int main(void)
     g_st.burst_stream = 1;
     usb_modem_init(&g_modem, &g_st, UID, 0x0200,
                    UP_CAP_LDPC | UP_CAP_EXT_FRAMES | UP_CAP_BCAST
-                   | UP_CAP_AUDIO_TAP);
+                   | UP_CAP_AUDIO_TAP | UP_CAP_BEACON);
     chanimp_init(&g_chan, ((uint32_t)UID[0] << 24) ^ ((uint32_t)UID[5] << 8) ^ UID[11]);
     g_modem.chan = &g_chan;
     g_modem.ptt = &g_ptt;      /* config ptt_lead / ptt_tail */
@@ -2127,6 +2162,8 @@ int main(void)
     g_st.diag_ctx = &g_modem;
     g_modem.bcast_cb = bc_cmd;
     g_modem.bcast_ctx = 0;
+    g_modem.beacon_cb = ident_cmd;
+    g_modem.beacon_ctx = 0;
 
     tusb_init();
     NVIC_IPR[IRQ_OTG_FS] = 0x80;
@@ -2275,8 +2312,10 @@ int main(void)
                         rxs_set_active(g_rxs[i3], 1);
                     }
             }
-            if (!g_tx_is_bc && !g_tx_is_test)
+            if (!g_tx_is_bc && !g_tx_is_test && !g_tx_is_id)
                 station_on_tx_end(&g_st, t);
+            if (!g_tx_is_id)   /* any keying but an ID is activity */
+                ident_note_tx(&g_modem.ident, t);
             if (g_tx_is_bc && g_bc_stat_arm) {
                 g_bc_stat_arm = 0;
                 /* The reply always rides the NORMAL floor: size the
@@ -2294,6 +2333,7 @@ int main(void)
             }
             g_tx_is_bc = 0;
             g_tx_is_test = 0;
+            g_tx_is_id = 0;
         }
 
         /* ---- receive: only when not transmitting (arena, half duplex)
@@ -2342,6 +2382,23 @@ int main(void)
                             | (((uint32_t)ev.hdr.typ & 0xFFu) << 16)
                             | (g_beacon.cap_overruns & 0xFFFFu);
                         g_beacon.ev_ring[k][2] = (uint32_t)ev.start_abs;
+                    }
+                    if (ev.type == 1 && ev.hdr.typ == PKT_TYP_BEACON) {
+                        /* a callsign beacon: public, no link-control
+                         * word, not this station's business -- to the
+                         * host and nowhere else (not the walks, not the
+                         * station, not g_last_rx_mode: a stranger's
+                         * beacon must not steer which modes we keep) */
+                        char call[BEACON_CALL_MAX + 1], qth[7];
+                        int bm, br;
+                        g_led_rx_ms = g_ms ? g_ms : 1;
+                        if (beacon_unpack(ev.bits, call, qth, &bm) == 0) {
+                            br = ladder_rung_of(i, ev.hdr.mod, ev.hdr.spd);
+                            usb_modem_beacon_heard(
+                                &g_modem, br < 0 ? 0xFF : br,
+                                (int)(ev.snr_db * 256.0), bm, call, qth);
+                        }
+                        continue;
                     }
                     if (ev.type == 1 && ev.hdr.typ == PKT_TYP_BCSTAT) {
                         const uint8_t *b2 = ev.bits;
@@ -2700,6 +2757,56 @@ int main(void)
                         usb_modem_emit(&g_modem, UP_EVT_LOG, msg,
                                        (int)(q - msg));
                     }
+                }
+                if (!busy_now && !g_bc_stat_wait
+                    && (g_ident_req >= 0 || ident_due(&g_modem.ident, t))
+                    && !station_owes_or_awaits(&g_st)) {
+                    /* CALLSIGN BEACON. Keyed only when the LINK is
+                     * between turns as well as the channel idle: no
+                     * reply owed (an ack the peer is timing would wait
+                     * up to 23 s behind an EXTREME beacon) and none
+                     * awaited (we would key over it). So a bulk sender
+                     * identifies right after a bitmap, before its next
+                     * window, and a receiver right after its own ack,
+                     * which the peer's carrier sense then holds for.
+                     * Ahead of broadcast groups: it takes the yield
+                     * between two of them. */
+                    int r = g_ident_req >= 0 ? g_ident_req
+                                             : g_modem.ident.rung;
+                    char msg[64], *q = msg;
+                    g_ident_req = -1;
+                    if (ident_bits(&g_modem.ident, g_ident_bits)
+                            == BEACON_BITS
+                        && phy_build_stream(g_ident_bits, BEACON_BITS, 1,
+                                            PKT_TYP_BEACON, r, 0,
+                                            TX_FEC_CC) > 0
+                        && g_txs) {
+                        uint32_t ki = g_beacon.keyups & 3u;
+                        tx_begin();     /* FIFO, chanimp, PTT tail */
+                        tx_fill(0);
+                        g_cap_r = g_cap_w;
+                        g_beacon.keyup_ms[ki] = g_ms;
+                        g_beacon.keyup_cs[ki] = g_cs.mean;
+                        g_beacon.keyup_floor[ki] = (uint32_t)g_cs.floor_;
+                        g_beacon.keyups++;
+                        tx_key_up();   /* PTT, then g_tx_on */
+                        g_tx_is_id = 1;
+                        g_beacon.tx_frames++;
+                        ident_note_id(&g_modem.ident, t);
+                        q = bc_str(q, "callsign beacon keyed at rung ");
+                        q = bc_num(q, r);
+                        q = bc_str(q, ", ");
+                        q = bc_num(q, g_tx_total / 12000);
+                        q = bc_str(q, ".");
+                        q = bc_num(q, (g_tx_total / 1200) % 10);
+                        q = bc_str(q, " s");
+                    } else {
+                        g_txs = 0;   /* never leave a generator open */
+                        q = bc_str(q, "callsign beacon NOT keyed");
+                    }
+                    usb_modem_emit(&g_modem, UP_EVT_LOG, msg,
+                                   (int)(q - msg));
+                    goto station_done;
                 }
                 if (!busy_now && bc_group_ready()) {
                     /* one GROUP per keying; the yield between groups is

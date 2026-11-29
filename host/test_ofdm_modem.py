@@ -16,7 +16,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ofdm_modem import (OfdmModem, Parser, encode, decode_status,  # noqa
                         CMD_PING, EVT_STATUS, EVT_DIAG, RSP_PONG,
-                        UP_CAP_ADDR)
+                        UP_CAP_ADDR, UP_CAP_BEACON, CMD_BEACON,
+                        decode_beacon, encode_beacon_set)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EMU = os.path.join(ROOT, "cport", "build", "usb_modem_emu")
@@ -94,6 +95,37 @@ def main():
         check("PEERS answers with the table", isinstance(peers, list)
               and all(0 < e["id"] < 255 for e in peers), f"{peers}")
 
+        # callsign beacon: the emulator holds the identity and the timer
+        # (usb_modem.c) but has no transmitter, so it does not advertise
+        # UP_CAP_BEACON and refuses a SEND with a reason
+        if info:
+            check("the emulator does not advertise a beacon transmitter",
+                  not info["caps"] & UP_CAP_BEACON)
+        logs = []
+
+        def collect():
+            for _ in range(6):
+                for name, payload in m.events(timeout=0.2):
+                    if name == "log":
+                        logs.append(payload)
+        m.beacon_set("r9feu", "lo88ca")
+        m.config("beacon_auto", 1)
+        m.config("beacon_every", 900)
+        m.t.write(encode(0x03))          # the config query
+        collect()
+        check("beacon SET is confirmed and the query reports it",
+              any(x == "callsign R9FEU qth LO88CA" for x in logs)
+              and any("callsign R9FEU  qth LO88CA  beacon_auto 1  "
+                      "beacon_every 900  beacon_rung 0" in x for x in logs),
+              f"{logs[-2:]}")
+        logs.clear()
+        m.t.write(encode(CMD_BEACON, bytes([0]) + b"R9_FEU    LO88CA"))
+        m.beacon_send()
+        collect()
+        check("a bad callsign and a SEND without a transmitter are refused",
+              any("callsign refused" in x for x in logs)
+              and any("no transmitter" in x for x in logs), f"{logs}")
+
         check("no resyncs on a clean link", m.parser.resyncs == 0,
               f"{m.parser.resyncs}")
 
@@ -116,6 +148,21 @@ def main():
     out = p.push(b"\xa5\x5a\x86\xff\xff" + encode(CMD_PING, b"\x09\x09\x09\x09"))
     check("host parser rejects an impossible length instead of stalling",
           len(out) == 1 and p.resyncs > 0)
+
+    b = decode_beacon(bytes([0, 0x4D, 0x0C, 15]) + b"UB1ABC    KP50AA")
+    check("decode_beacon reads the 20-byte event",
+          b == {"rung": 0, "snr_db": 0x0C4D / 256.0, "mode": 15,
+                "call": "UB1ABC", "qth": "KP50AA"}, f"{b}")
+    check("decode_beacon refuses a short event, maps rung 0xFF to None",
+          decode_beacon(b"\x00" * 19) is None
+          and decode_beacon(b"\xff" + b"\x00" * 3 + b" " * 16)["rung"]
+          is None)
+    try:
+        encode_beacon_set("ABCDEFGHIJK", "LO88CA")
+        too_long = False
+    except ValueError:
+        too_long = True
+    check("encode_beacon_set refuses an 11-character callsign", too_long)
 
     print(f"\n{npass} passed, {nfail} failed")
     return 1 if nfail else 0

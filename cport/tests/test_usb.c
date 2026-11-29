@@ -310,6 +310,38 @@ int main(void)
               g_f[0].type == UP_CMD_DISCONNECT && g_f[0].len == 0);
     }
 
+    /* ---- callsign beacon: CMD_BEACON framing, EVT_BEACON round trip ---- */
+    {
+        static const uint8_t set[UP_BEACON_SET_LEN] = {
+            UP_BEACON_SET, 'R', '9', 'F', 'E', 'U', ' ', ' ', ' ', ' ', ' ',
+            'L', 'O', '8', '8', 'C', 'A' };
+        uint8_t send[2] = { UP_BEACON_SEND, 0xFF };
+        up_beacon_evt_t e = { 0, -770, 15, "R9FEU", "LO88CA" }, d;
+        int ok;
+        reset();
+        up_parser_init(&par);
+        n = up_encode(UP_CMD_BEACON, set, sizeof(set), buf, sizeof(buf));
+        up_parser_push(&par, buf, n, sink, 0);
+        n = up_encode(UP_CMD_BEACON, send, sizeof(send), buf, sizeof(buf));
+        up_parser_push(&par, buf, n, sink, 0);
+        check("BEACON (0x0A) set (17 B) and send (2 B) frame and parse",
+              g_n == 2 && g_f[0].type == UP_CMD_BEACON
+              && g_f[0].len == UP_BEACON_SET_LEN
+              && g_f[1].type == UP_CMD_BEACON && g_f[1].len == 2);
+        n = up_encode_beacon_evt(&e, buf, sizeof(buf));
+        ok = n == UP_HDR_LEN + UP_BEACON_EVT_LEN && UP_BEACON_EVT_LEN == 20
+             && buf[2] == UP_EVT_BEACON
+             && memcmp(buf + UP_HDR_LEN + 4, "R9FEU     LO88CA", 16) == 0;
+        ok &= up_decode_beacon_evt(buf + UP_HDR_LEN, UP_BEACON_EVT_LEN, &d)
+                  == 0
+              && d.rung == 0 && d.snr_q8 == -770 && d.mode == 15
+              && strcmp(d.call, "R9FEU") == 0 && strcmp(d.qth, "LO88CA") == 0;
+        ok &= up_decode_beacon_evt(buf + UP_HDR_LEN, UP_BEACON_EVT_LEN - 1,
+                                   &d) == -1;
+        check("EVT_BEACON (0x8B) is 20 B, space-padded, round-trips; "
+              "a short one is refused", ok);
+    }
+
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

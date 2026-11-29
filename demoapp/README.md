@@ -58,6 +58,17 @@ python3 driver.py --stations 3 --time-scale 8
 A station talks to one peer at a time; a call that arrives
 mid-conversation is dropped and retried by its sender's ARQ.
 
+**Identifying the station** (the callsign beacon, the article's Beacon
+packet; `docs/link.md` "Identifying the station"): give a console its
+callsign and locator, and it sends them on command or on a timer;
+every other station prints `<< heard ...`.
+
+```bash
+./build/ofdm_console /tmp/ofdmchan/s1.sock S1 --callsign R9FEU LO88CA \
+    --beacon-auto 1 --beacon-every 600     # ID while active, and at the end
+# at the prompt:  beacon  /  beacon -r 4  /  heard  /  beacon_auto 2
+```
+
 App commands: `send <text>` (interactive class), `sendfile <path>`
 (file transfer over the bulk class; files are split into 3 KB parts,
 each one burst-ARQ transfer — up to ~24 KB per file with the default
@@ -163,7 +174,8 @@ with each other:
 
 `--serial` may be omitted when exactly one board is attached. The
 commands are `app.c`'s: `send`, `sendfile`, `bulk`, `status`, `stats`,
-`quit`.
+`quit`, and the rest in `docs/console.md`; `--callsign CALL --qth QTH`
+sets the callsign beacon's identity at attach.
 
 What it shares with `app.c`, byte for byte, is the application envelope
 --- `magic "FILE:" basename NUL part n_parts data`, with `part` and

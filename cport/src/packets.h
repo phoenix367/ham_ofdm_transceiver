@@ -1,6 +1,7 @@
-/* Packet bit layouts (TX side) -- C twin of ofdm_phy/packets.py.
+/* Packet bit layouts -- C twin of ofdm_phy/packets.py.
  * Header: ver(2) typ(3) mod(2) spd(2) len(8) + CRC-8  -> 25 bits
  * Data:   reserved(20) payload(8*n) + CRC-16          -> 36 + 8*n bits
+ * Beacon: callsign(53, Base38) qth(25) mode(4) + CRC-8 -> 90 bits
  * All fields MSB-first. */
 #ifndef OFDM_PACKETS_H
 #define OFDM_PACKETS_H
@@ -29,7 +30,9 @@
  * 0xFF ^ key, so a stranger's link frame fails at the header instead of
  * feeding its link-control word to the station; key 0 is the article's
  * CRC. BEACON and BCAST frames are public: a keyed receiver still
- * accepts them under key 0. One key per program (one station). */
+ * accepts them under key 0. A BEACON is also BUILT under key 0 whatever
+ * the key, so stations on every net read it; a BCAST carries the
+ * sender's key. One key per program (one station). */
 void packets_set_net_key(uint8_t key);
 uint8_t packets_net_key(void);
 
@@ -69,5 +72,31 @@ int header_decode(const uint8_t bits[HEADER_BITS], int *ver, int *typ,
 
 /* CRC-16 check over a Data packet's bits (reserved+payload+crc) */
 int data_check_crc(const uint8_t *bits, int nbits);
+
+/* The data-block check a receiver applies, chosen by the HEADER's type:
+ * a beacon is exactly BEACON_BITS with a CRC-8, every other type is
+ * Data-shaped with a CRC-16. 0 = good. */
+int pkt_check_crc(int typ, const uint8_t *bits, int nbits);
+
+/* CALLSIGN BEACON (packets.Beacon, the article's typ 0): a 10-character
+ * Base38 callsign (alphabet " 0-9A-Z/", left-aligned, space-padded, 53
+ * bits), a 6-character Maidenhead locator (field A-R, square 0-9,
+ * subsquare A-X; 25 bits), a 4-bit mode (BEACON_MODE, the only value
+ * the article defines) and crc8_lte over the 82 bits before it -- NOT
+ * the header's keyed seed. Public on both ends (hdr_seed). Lowercase
+ * input is accepted and upper-cased; anything else outside those sets
+ * is refused (-1), and so are an empty or over-long callsign. Unpack
+ * checks the CRC, the mode and both value ranges, and returns the
+ * callsign trimmed. Not to be confused with the firmware's JTAG status
+ * record, also called "beacon". */
+#define BEACON_BITS 90
+#define BEACON_MODE 15
+#define BEACON_CALL_MAX 10
+int beacon_call_value(const char *call, uint64_t *out);
+int beacon_qth_value(const char *qth, uint32_t *out);
+int beacon_pack(const char *call, const char *qth, int mode,
+                uint8_t out[BEACON_BITS]);
+int beacon_unpack(const uint8_t bits[BEACON_BITS],
+                  char call[BEACON_CALL_MAX + 1], char qth[7], int *mode);
 
 #endif /* OFDM_PACKETS_H */

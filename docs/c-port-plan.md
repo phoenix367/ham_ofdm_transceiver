@@ -87,7 +87,7 @@ cport/
 │   ├── bits.c           CRC-8/16, scrambler, interleaver, puncturing
 │   ├── conv.c           encoder + int Viterbi (6/8-bit LLRs)
 │   ├── ldpc.c           accumulator encoder + int min-sum
-│   ├── packets.c        Header/Beacon/Data pack/unpack, LC word
+│   ├── packets.c        Header/Beacon/Data pack/unpack (the LC word is link.c)
 │   ├── tx.c             FixedTransmitter equivalent
 │   ├── rx_detect.c      streaming tone + ZC detection state machine
 │   ├── rx_demod.c       symbol demod, channel est, LLRs, SNR estimator

@@ -1397,7 +1397,7 @@ static int finish_frame(rxs_t *r, rxs_event_t *ev)
 
     rxd_decode_block(g_q64, n_llr, (cc_rate_t)r->hdr.spd, r->fec,
                      r->pkt_bits_count, ev->bits);
-    ok = data_check_crc(ev->bits, r->pkt_bits_count) == 0;
+    ok = pkt_check_crc(r->hdr.typ, ev->bits, r->pkt_bits_count) == 0;
 
     ev->hdr = r->hdr;
     ev->pkt_bits_n = r->pkt_bits_count;
@@ -1625,7 +1625,9 @@ static int advance(rxs_t *r, rxs_event_t *ev)
                 return 1;
             }
             if (r->hdr.ver < 1 || r->hdr.ver > 3   /* 3 = spreading */
-                || (r->hdr.typ == PKT_TYP_EXT_DATA && r->hdr.ver == 2)) {
+                || (r->hdr.typ == PKT_TYP_EXT_DATA && r->hdr.ver == 2)
+                || (r->hdr.typ == PKT_TYP_BEACON
+                    && r->hdr.len != BEACON_BITS)) {   /* one size only */
                 ev->type = -2;
                 rearm(r, r->start_abs + r->n_hdr * r->demod.symbol_len);
                 return 1;

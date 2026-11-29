@@ -974,6 +974,12 @@ int station_wants_tx(const station_t *st)
     return 0;
 }
 
+int station_owes_or_awaits(const station_t *st)
+{
+    return st->reply_due || st->brx.ack_due || st->caps_reply_due
+           || st->await_until >= 0;
+}
+
 /* ---- burst (selective-repeat) helpers ---- */
 
 static void pop_msg(station_t *st, int qos, st_msg_t *dst);

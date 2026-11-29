@@ -64,6 +64,8 @@ def callsign_to_int(callsign: str) -> int:
 
 
 def int_to_callsign(val: int) -> str:
+    if not 0 <= val < BASE_CALL ** MAX_CALL_LEN:
+        raise ValueError("callsign value out of range")
     chars = []
     for _ in range(MAX_CALL_LEN):
         chars.append(ALPHABET[val % BASE_CALL])
@@ -73,9 +75,16 @@ def int_to_callsign(val: int) -> str:
 
 # --- 6-character QTH locator codec (FT8-style, extended to 6 chars) --------
 
+QTH6_SPAN = 18 * 18 * 10 * 10 * 24 * 24
+
+
 def qth6_to_int(qth: str) -> int:
     q = qth.upper()
     assert len(q) == 6
+    # field A-R, square 0-9, subsquare A-X (the C twin refuses the rest)
+    if not ("A" <= q[0] <= "R" and "A" <= q[1] <= "R" and "0" <= q[2] <= "9"
+            and "0" <= q[3] <= "9" and "A" <= q[4] <= "X" and "A" <= q[5] <= "X"):
+        raise ValueError(f"not a 6-character Maidenhead locator: {qth!r}")
 
     off = ord('A')
     lon_field = ord(q[0]) - off
@@ -95,6 +104,8 @@ def qth6_to_int(qth: str) -> int:
 
 
 def int_to_qth6(val: int) -> str:
+    if not 0 <= val < QTH6_SPAN:
+        raise ValueError("locator value out of range")
     lat_sub = val % 24
     val //= 24
     lon_sub = val % 24
@@ -220,6 +231,11 @@ class Header(PacketCRC8):
     def _crc_keyed(data: npt.NDArray[np.uint8], net_key: int,
                    addr: int = 0) -> int:
         typ = Header._from_bits(data[2:5])
+        # A beacon identifies the station to every listener, so it is
+        # public on transmit too: always built (and first checked) under
+        # key 0. BCAST keeps the sender's key (cport/src/packets.c).
+        if typ == PacketType.BEACON.value:
+            net_key = 0
         seed = 0xFF ^ (int(net_key) & 0xFF)
         if typ in Header.ADDRESSED_TYPES:
             seed ^= Header.addr_hash(addr)

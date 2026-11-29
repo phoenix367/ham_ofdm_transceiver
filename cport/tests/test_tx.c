@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/bits.h"
 #include "../src/packets.h"
 #include "../src/tx.h"
 #include "../src/arena.h"
@@ -112,6 +113,84 @@ int main(void)
         check("data packet encode",
               n == (int)sizeof(DATA_BITS_WANT) &&
               memcmp(bits, DATA_BITS_WANT, (size_t)n) == 0);
+    }
+
+    /* CALLSIGN BEACON (packets.c): bit-exact against packets.Beacon, the
+     * article's R9FEU / LO88CA example, plus every refusal */
+    {
+        static const char HDR_ARTICLE[] = "0100000000101101010011110";
+        uint8_t b[BEACON_BITS], b2[BEACON_BITS], hb[HEADER_BITS];
+        char call[BEACON_CALL_MAX + 1], qth[7];
+        uint64_t cv = 0;
+        uint32_t qv = 0;
+        int mode = -1, ok = 1, i;
+        ok &= beacon_call_value("R9FEU", &cv) == 0 && cv == BCN_CALL_INT;
+        ok &= beacon_qth_value("LO88CA", &qv) == 0 && qv == BCN_QTH_INT;
+        ok &= beacon_pack("R9FEU", "LO88CA", BEACON_MODE, b) == BEACON_BITS
+              && memcmp(b, BCN_BITS_WANT, BEACON_BITS) == 0;
+        check("beacon encode (article R9FEU LO88CA)", ok);
+        ok = beacon_unpack(b, call, qth, &mode) == 0
+             && strcmp(call, "R9FEU") == 0 && strcmp(qth, "LO88CA") == 0
+             && mode == BEACON_MODE;
+        ok &= beacon_pack(" r9feu ", "lo88ca", BEACON_MODE, b2) == BEACON_BITS
+              && memcmp(b, b2, BEACON_BITS) == 0;
+        ok &= beacon_pack("R9FEU/P", "AA00AA", BEACON_MODE, b2) == BEACON_BITS
+              && beacon_unpack(b2, call, qth, NULL) == 0
+              && strcmp(call, "R9FEU/P") == 0 && strcmp(qth, "AA00AA") == 0;
+        ok &= beacon_pack("1234567890", "RR99XX", BEACON_MODE, b2)
+                  == BEACON_BITS
+              && beacon_unpack(b2, call, qth, NULL) == 0
+              && strcmp(call, "1234567890") == 0 && strcmp(qth, "RR99XX") == 0;
+        check("beacon decode round trip (trim, case, '/', 10 chars, edges)",
+              ok);
+        ok = beacon_pack("R9_FEU", "LO88CA", BEACON_MODE, b2) < 0
+             && beacon_pack("ABCDEFGHIJK", "LO88CA", BEACON_MODE, b2) < 0
+             && beacon_pack("", "LO88CA", BEACON_MODE, b2) < 0
+             && beacon_pack("   ", "LO88CA", BEACON_MODE, b2) < 0
+             && beacon_pack(NULL, "LO88CA", BEACON_MODE, b2) < 0
+             && beacon_pack("R9FEU", "SS00AA", BEACON_MODE, b2) < 0
+             && beacon_pack("R9FEU", "LO88YA", BEACON_MODE, b2) < 0
+             && beacon_pack("R9FEU", "LOX8CA", BEACON_MODE, b2) < 0
+             && beacon_pack("R9FEU", "LO88C", BEACON_MODE, b2) < 0
+             && beacon_pack("R9FEU", "LO88CAX", BEACON_MODE, b2) < 0
+             && beacon_pack("R9FEU", "LO88CA", 16, b2) < 0;
+        check("beacon encode refuses bad chars, lengths, locators, mode", ok);
+        /* the receiver's check is chosen by the header type */
+        ok = pkt_check_crc(PKT_TYP_BEACON, b, BEACON_BITS) == 0
+             && pkt_check_crc(PKT_TYP_DATA, b, BEACON_BITS) != 0
+             && pkt_check_crc(PKT_TYP_BEACON, b, BEACON_BITS + 1) != 0
+             && pkt_check_crc(PKT_TYP_DATA, DATA_BITS_WANT,
+                              (int)sizeof(DATA_BITS_WANT)) == 0
+             && pkt_check_crc(PKT_TYP_BEACON, DATA_BITS_WANT,
+                              (int)sizeof(DATA_BITS_WANT)) != 0;
+        for (i = 0; i < BEACON_BITS; i++) {   /* every single-bit error */
+            memcpy(b2, b, BEACON_BITS);
+            b2[i] ^= 1;
+            ok &= pkt_check_crc(PKT_TYP_BEACON, b2, BEACON_BITS) != 0
+                  && beacon_unpack(b2, call, qth, NULL) != 0;
+        }
+        /* a CRC-valid packet with mode 14 is still refused (the article
+         * defines only 15), as packets.Beacon.decode does */
+        memcpy(b2, b, BEACON_BITS);
+        b2[81] = 0;
+        {
+            uint8_t c = crc8_lte(b2, BEACON_BITS - 8);
+            for (i = 0; i < 8; i++)
+                b2[82 + i] = (uint8_t)((c >> (7 - i)) & 1);
+        }
+        ok &= pkt_check_crc(PKT_TYP_BEACON, b2, BEACON_BITS) == 0
+              && beacon_unpack(b2, call, qth, NULL) != 0;
+        check("beacon CRC-8 by header type; every 1-bit error and mode 14 "
+              "refused", ok);
+        /* the article's beacon header (verify_article), under ANY key:
+         * the beacon is public on transmit */
+        ok = 1;
+        packets_set_net_key(0x5A);
+        header_encode(1, PKT_TYP_BEACON, 0, 0, 90, hb);
+        packets_set_net_key(0);
+        for (i = 0; i < HEADER_BITS; i++)
+            ok &= hb[i] == (uint8_t)(HDR_ARTICLE[i] - '0');
+        check("beacon header = the article's, built under net key 0x5A", ok);
     }
 
     TX_CASE(NORM_BPSK);
@@ -237,12 +316,25 @@ int main(void)
         ok &= header_decode(hb0, &ver, &typ, &mod, &spd, &len) != 0; /* foreign */
         ok &= header_decode(bb, &ver, &typ, &mod, &spd, &len) == 0
               && typ == PKT_TYP_BEACON;                              /* public */
+        {
+            uint8_t bk[HEADER_BITS];   /* a beacon built by a KEYED station */
+            header_encode(1, PKT_TYP_BEACON, 0, 0, 90, bk);
+            ok &= memcmp(bk, bb, HEADER_BITS) == 0;
+            packets_set_net_key(0x3C);
+            ok &= header_decode(bk, &ver, &typ, &mod, &spd, &len) == 0
+                  && typ == PKT_TYP_BEACON;                     /* other net */
+            packets_set_net_key(0);
+            ok &= header_decode(bk, &ver, &typ, &mod, &spd, &len) == 0
+                  && typ == PKT_TYP_BEACON;                     /* open rx */
+            packets_set_net_key(0x5A);
+        }
         packets_set_net_key(0x3C);
         ok &= header_decode(hb, &ver, &typ, &mod, &spd, &len) != 0;   /* other net */
         packets_set_net_key(0);
         ok &= header_decode(hb, &ver, &typ, &mod, &spd, &len) != 0;   /* open rx */
         ok &= header_decode(hb0, &ver, &typ, &mod, &spd, &len) == 0;
-        check("net key: keyed header round-trips, foreign/other-net fail, beacon public", ok);
+        check("net key: keyed header round-trips, foreign/other-net fail, "
+              "beacon public on rx AND tx", ok);
     }
 
     /* STATION ADDRESSING (packets.c): the destination rides in the header

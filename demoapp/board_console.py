@@ -206,6 +206,8 @@ class Console:
         self.rx_files = 0
         self.pending_dst = None    # addressing: where the file is going
         self.rx_src = 0            # addressing: who sent the last message
+        self.caps = None           # INFO caps (None = not read)
+        self.heard = {}            # callsign -> what its beacons said
 
     # --- output ---------------------------------------------------
     def say(self, text):
@@ -290,7 +292,9 @@ class Console:
                      f"d={d['d']}")
 
     def on_log(self, text):
-        if "refused" in text:
+        # only a refused SUBMIT means a file part bounced; the callsign
+        # beacon's refusals ("callsign refused", "beacon refused") do not
+        if text.startswith("submit refused"):
             self.refused += 1
             # We paced against the queue depth and the board still said
             # no. Put the part back and let the next status retry it.
@@ -465,6 +469,65 @@ class Console:
                 self._bc_buf = bytearray()
             self._bc_buf += pl[1:]
 
+    # --- callsign beacon -------------------------------------------
+    def _has_beacon(self):
+        om = __import__("ofdm_modem")
+        if self.caps is not None and not self.caps & om.UP_CAP_BEACON:
+            self.plain("this firmware has no callsign beacon")
+            return False
+        return True
+
+    def cmd_callsign(self, rest):
+        """callsign CALL QTH | callsign - (clear). RAM only on the board:
+        --callsign/--qth set it again at every attach."""
+        if not self._has_beacon():
+            return
+        if not rest:
+            self.plain("callsign <CALL> <QTH locator, 6 chars> | callsign -"
+                       "   (config shows the current one)")
+            return
+        call, _, qth = rest.partition(" ")
+        if call == "-":
+            call, qth = "", ""
+        try:
+            self.m.beacon_set(call, qth.strip())
+        except ValueError as e:
+            self.plain(f"callsign: {e}")
+
+    def cmd_beacon(self, rest):
+        """beacon [-r N]: key one callsign beacon now (default rung:
+        config beacon_rung, EXTREME, which every listening board hears)."""
+        if not self._has_beacon():
+            return
+        rung = None
+        if rest.startswith("-r"):
+            try:
+                rung = int(rest[2:].strip())
+            except ValueError:
+                rung = -1
+            if not 0 <= rung <= 12:
+                self.plain("beacon: -r takes a rung 0..12")
+                return
+        self.m.beacon_send(rung)
+
+    def on_beacon(self, b):
+        h = self.heard.setdefault(b["call"], {"count": 0})
+        h.update(qth=b["qth"], snr_db=b["snr_db"], rung=b["rung"],
+                 when=ts(), count=h["count"] + 1)
+        rung = "?" if b["rung"] is None else b["rung"]
+        self.say(f"<< heard {b['call']} {b['qth']}  snr {b['snr_db']:+.1f} "
+                 f"dB  rung {rung}")
+
+    def cmd_heard(self):
+        if not self.heard:
+            self.plain("heard: no callsign beacon yet")
+            return
+        self.plain(f"heard ({len(self.heard)}):")
+        for call, h in sorted(self.heard.items()):
+            rung = "?" if h["rung"] is None else h["rung"]
+            self.plain(f"  {call:<10} {h['qth']}  last {h['when']}  snr "
+                       f"{h['snr_db']:+5.1f} dB  rung {rung}  x{h['count']}")
+
     def cmd_bcastfile(self, rest):
         rung = 0xFF
         if rest.startswith("-r "):
@@ -633,6 +696,12 @@ class Console:
                                f"{e['tx_rung']:2d}  rx {e['n_rx']} tx "
                                f"{e['n_tx']}"
                                + ("  (record held)" if e["record"] else ""))
+        elif cmd == "callsign":
+            self.cmd_callsign(rest)
+        elif cmd == "beacon":
+            self.cmd_beacon(rest)
+        elif cmd == "heard":
+            self.cmd_heard()
         elif cmd == "status":
             self.cmd_status()
         elif cmd == "stats":
@@ -643,7 +712,10 @@ class Console:
                        "bcastfile [-r <rung>] <path> | "
                        "config [<key> <val>] | debug [on|off] | status | "
                        "stats | quit\n  addressing: config station_id "
-                       "<1..254> | to <id> | peers")
+                       "<1..254> | to <id> | peers\n  callsign beacon: "
+                       "callsign <CALL> <QTH> | beacon [-r <rung>] | heard"
+                       " | config beacon_auto 0|1|2, beacon_every <s>, "
+                       "beacon_rung <r>")
         else:
             self.plain(f"unknown command '{line}' -- try help")
         return True
@@ -667,7 +739,14 @@ def main():
                          "cport default; not discoverable over the wire)")
     ap.add_argument("--no-compress", action="store_true",
                     help="send files without DEFLATE")
+    ap.add_argument("--callsign", metavar="CALL",
+                    help="set the callsign beacon's identity at attach "
+                         "(the board keeps it in RAM only); needs --qth")
+    ap.add_argument("--qth", metavar="LOCATOR",
+                    help="6-character Maidenhead locator, e.g. LO88CA")
     args = ap.parse_args()
+    if bool(args.callsign) != bool(args.qth):
+        ap.error("--callsign and --qth go together")
 
     if args.list:
         return list_boards()
@@ -691,6 +770,9 @@ def main():
         msg_max = args.msg_max if args.msg_max != BOARD_MSG_MAX \
             else (info or {}).get("msg_max", BOARD_MSG_MAX)
         con = Console(modem, name, msg_max, not args.no_compress)
+        con.caps = info.get("caps")
+        if args.callsign:
+            con.cmd_callsign(f"{args.callsign} {args.qth}")
         stale = getattr(modem.t, "stale", 0)
         if stale:
             con.plain(f"drained {stale} stale bytes from a previous session")
@@ -746,6 +828,8 @@ def main():
                         con.on_diag(payload)
                     elif kind == "0x88":
                         con.on_bcast(payload)
+                    elif kind == "beacon":
+                        con.on_beacon(payload)
                 if select.select([sys.stdin], [], [], 0)[0]:
                     got = os.read(0, 4096)
                     if not got:

@@ -23,9 +23,9 @@ static int txq_push(usb_modem_t *m, const uint8_t *f, int n)
 
 static void emit(usb_modem_t *m, uint8_t type, const void *p, int len)
 {
-    /* holds the config query's worst case (448, see there): at 256 the
+    /* holds the config query's worst case (512, see there): at 256 the
      * longest line was silently truncated by the clamp below */
-    uint8_t f[UP_HDR_LEN + 448];
+    uint8_t f[UP_HDR_LEN + 512];
     int n;
     if (len > (int)sizeof(f) - UP_HDR_LEN)
         len = (int)sizeof(f) - UP_HDR_LEN;
@@ -174,13 +174,16 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
              * _isatty; station_diag_format's snprintf never linked
              * because only consoles call it). */
             /* sized by the WORST case, not the typical one: 223 bytes of
-             * labels + 18 ints of up to 11 chars ("-2147483648") = 421.
+             * labels + 18 ints of up to 11 chars ("-2147483648") = 421,
+             * plus the callsign beacon's 60 bytes of labels, 16 of
+             * identity and three clamped ints (1 + 5 + 2) = 505.
              * (379 before station_id/peer.)
              * It was 224 against a 245-byte worst case before the PTT
              * fields -- unreachable only because nobody had yet set
              * burst_window (unclamped) to an 11-char value. Add a field,
              * grow this AND emit()'s frame buffer. */
-            char msg[448], *q = msg;
+            char msg[512], *q = msg;
+            char call[BEACON_CALL_MAX + 1], qth[7];
             q = um_str(q, "config: rung_ceiling ");
             q = um_num(q, m->st->my_max_rung);
             q = um_str(q, "  win_max ");
@@ -201,6 +204,20 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
             q = um_num(q, m->st->my_id);
             q = um_str(q, "  peer ");
             q = um_num(q, m->st->default_dst);
+            if (ident_text(&m->ident, call, qth) == 0) {
+                q = um_str(q, "  callsign ");
+                q = um_str(q, call);
+                q = um_str(q, "  qth ");
+                q = um_str(q, qth);
+            } else {
+                q = um_str(q, "  callsign -");
+            }
+            q = um_str(q, "  beacon_auto ");
+            q = um_num(q, m->ident.auto_mode);
+            q = um_str(q, "  beacon_every ");
+            q = um_num(q, (int)m->ident.every_s);
+            q = um_str(q, "  beacon_rung ");
+            q = um_num(q, m->ident.rung);
             if (m->chan) {
                 q = um_str(q, "  chan_snr ");
                 q = um_num(q, m->chan->snr_db);
@@ -331,6 +348,15 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
                 if (station_set_dst(m->st, (int)v) != 0)
                     emit(m, UP_EVT_LOG, "peer: 0 (none) or 1..254", 24);
                 break;
+            case UP_CFG_BEACON_AUTO:
+                ident_set_auto(&m->ident, (int)v);
+                break;
+            case UP_CFG_BEACON_EVERY:
+                ident_set_every(&m->ident, (int)v);
+                break;
+            case UP_CFG_BEACON_RUNG:
+                ident_set_rung(&m->ident, (int)v, ladder_n());
+                break;
             default: break;
             }
         }
@@ -339,6 +365,46 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
     case UP_CMD_BCAST:
         if (len >= 2 && m->bcast_cb)
             m->bcast_cb(m->bcast_ctx, p[0], p[1], p + 2, len - 2);
+        break;
+
+    case UP_CMD_BEACON:
+        if (len >= UP_BEACON_SET_LEN && p[0] == UP_BEACON_SET) {
+            char call[UP_BEACON_CALL_LEN + 1], qth[7];
+            int i, blank = 1;
+            for (i = 0; i < UP_BEACON_CALL_LEN; i++) {
+                call[i] = (char)p[1 + i];
+                blank &= call[i] == ' ' || call[i] == 0;
+            }
+            call[UP_BEACON_CALL_LEN] = 0;
+            for (i = 0; i < 6; i++)
+                qth[i] = (char)p[1 + UP_BEACON_CALL_LEN + i];
+            qth[6] = 0;
+            if (blank) {
+                ident_clear(&m->ident);
+                emit(m, UP_EVT_LOG, "callsign cleared", 16);
+            } else if (ident_set(&m->ident, call, qth) != 0) {
+                emit(m, UP_EVT_LOG, "callsign refused: a callsign is 1-10 "
+                     "of A-Z 0-9 /, the locator 6 characters like LO88CA",
+                     87);
+            } else {
+                char line[40], *q = line;
+                ident_text(&m->ident, call, qth);
+                q = um_str(q, "callsign ");
+                q = um_str(q, call);
+                q = um_str(q, " qth ");
+                q = um_str(q, qth);
+                emit(m, UP_EVT_LOG, line, (int)(q - line));
+            }
+        } else if (len >= 2 && p[0] == UP_BEACON_SEND) {
+            if (!m->ident.set)
+                emit(m, UP_EVT_LOG, "beacon refused: no callsign set "
+                     "(callsign CALL QTH)", 51);
+            else if (!m->beacon_cb)
+                emit(m, UP_EVT_LOG, "beacon refused: this device has no "
+                     "transmitter", 46);
+            else
+                m->beacon_cb(m->beacon_ctx, p[1]);
+        }
         break;
 
     case UP_CMD_RESET:
@@ -362,6 +428,7 @@ void usb_modem_init(usb_modem_t *m, station_t *st, const uint8_t uid[12],
      * no sensor (the emulator, any host build) must say "no reading"
      * rather than report a cold board. */
     m->temp_q8 = UP_TEMP_NONE;
+    ident_init(&m->ident);
     m->st = st;
     up_parser_init(&m->parser);
     m->info.proto_ver = 1;
@@ -378,6 +445,26 @@ void usb_modem_init(usb_modem_t *m, station_t *st, const uint8_t uid[12],
     st->fw_ver = fw_ver;
     if (caps & UP_CAP_BCAST)
         st->my_caps |= CAP_BCAST | CAP_BC_STATS;
+}
+
+void usb_modem_beacon_heard(usb_modem_t *m, int rung, int snr_q8, int mode,
+                            const char *call, const char *qth)
+{
+    up_beacon_evt_t e;
+    uint8_t f[UP_HDR_LEN + UP_BEACON_EVT_LEN];
+    int i, n;
+    e.rung = rung;
+    e.snr_q8 = snr_q8;
+    e.mode = mode;
+    for (i = 0; i < UP_BEACON_CALL_LEN && call[i]; i++)
+        e.call[i] = call[i];
+    e.call[i] = 0;
+    for (i = 0; i < 6 && qth[i]; i++)
+        e.qth[i] = qth[i];
+    e.qth[i] = 0;
+    n = up_encode_beacon_evt(&e, f, (int)sizeof(f));
+    if (n > 0)
+        txq_push(m, f, n);
 }
 
 void usb_modem_rx(usb_modem_t *m, const uint8_t *data, int n)

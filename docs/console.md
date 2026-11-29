@@ -68,6 +68,25 @@ Received messages then print their sender (`<< message from 3`), and
 `status` adds a line: this station's id, where it sends, and who it is
 talking to.
 
+Identification -- the **callsign beacon**, the article's Beacon packet
+(callsign + Maidenhead locator; [link.md "Identifying the
+station"](link.md#identifying-the-station-the-callsign-beacon)):
+
+| command | what it does |
+|---|---|
+| `callsign <CALL> <QTH>` | set the identity: 1-10 of `A-Z 0-9 /` and a 6-character locator (`callsign R9FEU LO88CA`); `callsign -` clears it. A board keeps it in RAM only: `--callsign CALL QTH` (socket mode, `board_console.py` takes `--callsign CALL --qth QTH`) or a `callsign` line in the settings file sets it at every attach |
+| `beacon [-r <rung>]` | key one beacon now. Default rung: `beacon_rung`, 0 = EXTREME, the one mode every listening board has |
+| `config beacon_auto 0\|1\|2` | the timer (`beacon_auto <n>` in socket mode, `--beacon-auto`): 0 off (default); 1 **while active**, every `beacon_every` s of this station's activity and once 60 s after it ends -- a silent station sends nothing; 2 **every** `beacon_every` s, traffic or not |
+| `config beacon_every <s>` | the interval, 60..86400 s (default 600) |
+| `config beacon_rung <r>` | the default rung |
+| `heard` | the callsigns heard so far: locator, last time, SNR, rung, count |
+
+A heard beacon prints `<< heard R9FEU LO88CA  snr +16.2 dB  rung 0`
+whatever the net key or station id: the packet is public. A beacon keys
+only when the channel is idle and neither station owes the other a
+reply, so it slots between a transfer's windows instead of colliding
+with them; at rung 0 each one holds the channel ~23 s.
+
 ## Behaviors worth knowing
 
 - **File parts are window-aligned.** A part is one station message,
@@ -188,10 +207,17 @@ config ptt_lead 400  # a leading "config" is accepted too
   `file:line`. A typo must not leave a radio half-configured.
 - **`chirp`** is refused. It is an action that keys the radio, not a
   setting, and a file applied at every attach must never transmit.
+- **`callsign <CALL> <QTH>`** is the one two-word line: the beacon's
+  identity, checked like the command. It is where the identity
+  belongs, since the board forgets it at every reset. (`beacon_auto` is
+  a setting: it makes the board identify on its own later, as a radio
+  station is required to, not at the moment the file is applied --
+  except interval mode, whose first beacon is due at once.)
 - **`demoapp/radio.conf`** holds the radio stand's settings (a Baofeng
   on each board).
 
-The Python `board_console.py` does not read settings files.
+The Python `board_console.py` does not read settings files; its
+`--callsign CALL --qth QTH` sets the identity at attach.
 
 ## PTT for a radio (boards only)
 

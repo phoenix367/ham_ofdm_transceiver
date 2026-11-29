@@ -111,6 +111,56 @@ int up_encode_diag(int ev, int a, int b, int c, int d, uint32_t t_ms,
     return up_encode(UP_EVT_DIAG, p, 21, out, out_cap);
 }
 
+static void put_text(uint8_t *p, const char *z, int n)
+{
+    int i = 0;
+    while (i < n && z[i]) {
+        p[i] = (uint8_t)z[i];
+        i++;
+    }
+    for (; i < n; i++)
+        p[i] = ' ';
+}
+
+static void get_text(const uint8_t *p, int n, char *z)
+{
+    int b = 0, e = n, i;
+    while (b < e && p[b] == ' ')
+        b++;
+    while (e > b && (p[e - 1] == ' ' || p[e - 1] == 0))
+        e--;
+    for (i = 0; i < e - b; i++) {
+        uint8_t c = p[b + i];
+        z[i] = (char)(c >= 0x20 && c < 0x7F ? c : '?');
+    }
+    z[e - b] = 0;
+}
+
+int up_encode_beacon_evt(const up_beacon_evt_t *e, uint8_t *out,
+                         int out_cap)
+{
+    uint8_t p[UP_BEACON_EVT_LEN];
+    p[0] = (uint8_t)e->rung;
+    put_u16(p + 1, (uint16_t)(int16_t)e->snr_q8);
+    p[3] = (uint8_t)e->mode;
+    put_text(p + 4, e->call, UP_BEACON_CALL_LEN);
+    put_text(p + 4 + UP_BEACON_CALL_LEN, e->qth, 6);
+    return up_encode(UP_EVT_BEACON, p, UP_BEACON_EVT_LEN, out, out_cap);
+}
+
+int up_decode_beacon_evt(const uint8_t *payload, int len,
+                         up_beacon_evt_t *out)
+{
+    if (len < UP_BEACON_EVT_LEN)
+        return -1;
+    out->rung = payload[0];
+    out->snr_q8 = (int16_t)get_u16(payload + 1);
+    out->mode = payload[3];
+    get_text(payload + 4, UP_BEACON_CALL_LEN, out->call);
+    get_text(payload + 4 + UP_BEACON_CALL_LEN, 6, out->qth);
+    return 0;
+}
+
 void up_parser_init(up_parser_t *p)
 {
     memset(p, 0, sizeof(*p));

@@ -66,7 +66,36 @@ Key 0 is the article's CRC. A link frame from another net fails at the
 header, 0.27 s in at NORMAL, before its data block costs the receiver
 anything and before its link-control word (which carries no identity)
 reaches the station; BEACON and BCAST frames are public and a keyed
-receiver still accepts them under key 0.
+receiver still accepts them under key 0. A BEACON is also **built**
+under key 0 whatever the sender's key, so it reaches stations on every
+net; a BCAST carries the sender's key.
+
+**Packet types** (`typ`): 0 BEACON, 4 DATA, and the C stack's 5
+EXT_DATA, 6 BCAST and 7 BCSTAT. The **Beacon** is the article's
+station-identification packet, 90 bits MSB first:
+
+```
+callsign(53) | qth(25) | mode(4) | CRC-8(8)
+```
+
+- **callsign**: 10 characters of the Base38 alphabet
+  `" 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/"`, left-aligned and
+  space-padded, as one base-38 number (38^10 < 2^53).
+- **qth**: a 6-character Maidenhead locator in mixed radix (field 18,
+  field 18, square 10, square 10, subsquare 24, subsquare 24).
+- **mode**: 15 (`BeaconMode.BEACON`), the only value the article
+  defines; a receiver refuses any other.
+- **CRC-8**: `crc8_lte` (poly 0x07, init 0xFF) over the 82 bits before
+  it -- not the header's keyed seed.
+
+Every other type is Data-shaped and ends in a CRC-16, so the receiver
+chooses the data block's check by the HEADER's type (`pkt_check_crc` in
+`cport/src/packets.c`; `PACKET_CLASSES` in the model), and a typ-0
+header announcing any `len` but 90 is refused. The worked example is
+the article's own station, `R9FEU` / `LO88CA` (`experiments/
+verify_article.py`; `BCN_BITS_WANT` in the C goldens). On the boards
+and in the demo it is the callsign beacon
+([link.md](link.md#identifying-the-station-the-callsign-beacon)).
 
 With station addressing on, the same seed also carries the DESTINATION
 of the addressed types (DATA, EXT_DATA, BCSTAT): `0xFF ^ net_key ^

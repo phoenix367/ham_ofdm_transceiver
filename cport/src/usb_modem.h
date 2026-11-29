@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "chanimp.h"
+#include "ident.h"
 #include "station.h"
 #include "usb_proto.h"
 
@@ -95,6 +96,13 @@ typedef struct {
     /* the test chirp's sweep range, Hz (UP_CFG_CHIRP_LO/HI). NULL =
      * ignored */
     volatile int *chirp_lo, *chirp_hi;
+    /* CALLSIGN BEACON: the identity and its timer live here, so the
+     * emulator answers SET and the query like the board; the firmware
+     * reads them for its transmit gate. UP_BEACON_SEND lands in
+     * beacon_cb (the firmware keys it); NULL = refused with a log line. */
+    ident_t ident;
+    void (*beacon_cb)(void *ctx, int rung);
+    void *beacon_ctx;
 } usb_modem_t;
 
 void usb_modem_init(usb_modem_t *m, station_t *st, const uint8_t uid[12],
@@ -116,6 +124,11 @@ void usb_modem_tick(usb_modem_t *m, double now, int status);
  * broadcast reception, for instance. */
 void usb_modem_emit(usb_modem_t *m, uint8_t type, const void *payload,
                     int len);
+
+/* A callsign beacon was decoded: stage UP_EVT_BEACON (room-checked like
+ * every other event; a full ring counts it in `dropped`). */
+void usb_modem_beacon_heard(usb_modem_t *m, int rung, int snr_q8, int mode,
+                            const char *call, const char *qth);
 
 /* Station diagnostic callback -- register with station_set_diag so the
  * event stream reaches the host. */

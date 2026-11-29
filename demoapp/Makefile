@@ -23,7 +23,7 @@ CSRC = $(CPORT)/src/arena.c $(CPORT)/src/fft.c $(CPORT)/src/dsp.c $(CPORT)/src/b
        $(CPORT)/src/conv.c $(CPORT)/src/ldpc.c $(CPORT)/src/packets.c \
        $(CPORT)/src/tx.c $(CPORT)/src/rx_demod.c $(CPORT)/src/rx_detect.c \
        $(CPORT)/src/rx_stream.c $(CPORT)/src/link.c $(CPORT)/src/station.c \
-       $(CPORT)/src/usb_proto.c usb_host.c
+       $(CPORT)/src/ident.c $(CPORT)/src/usb_proto.c usb_host.c
 
 all: $(BUILD)/ofdm_console
 

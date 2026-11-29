@@ -73,8 +73,21 @@ enum {
                             * named station (1..254). Refused (a log
                             * line) when addressing is off or dst is
                             * not another station. */
-    UP_CMD_PEERS   = 0x09  /* -- : answered by UP_EVT_PEERS */
+    UP_CMD_PEERS   = 0x09, /* -- : answered by UP_EVT_PEERS */
+    /* CALLSIGN BEACON (UP_CAP_BEACON; docs/link.md "Identifying the
+     * station"): op:u8, then
+     *   UP_BEACON_SET:  call[10] qth[6], ASCII, space-padded -- the
+     *                   identity; an all-blank call clears it
+     *   UP_BEACON_SEND: rung:u8 (0xFF = the beacon_rung key) -- key one
+     *                   beacon now
+     * Refusals (bad identity, none set, board IDLE) are log lines. */
+    UP_CMD_BEACON  = 0x0A
 };
+
+#define UP_BEACON_SET  0
+#define UP_BEACON_SEND 1
+#define UP_BEACON_CALL_LEN 10   /* = packets.h BEACON_CALL_MAX */
+#define UP_BEACON_SET_LEN (1 + UP_BEACON_CALL_LEN + 6)
 
 /* device -> host */
 enum {
@@ -97,6 +110,12 @@ enum {
                             * Always pushed together with that message,
                             * never alone; a host that ignores it still
                             * gets every message. */
+    UP_EVT_BEACON  = 0x8B, /* a callsign beacon was heard: rung:u8 (the
+                            * rung it was sent at, 0xFF unknown),
+                            * snr_q8:i16le, mode:u8 (the packet's mode
+                            * field, 15), call[10], qth[6] -- ASCII,
+                            * space-padded. UP_BEACON_EVT_LEN bytes;
+                            * fields are only ever appended. */
     UP_EVT_PEERS   = 0x8A  /* n:u8, then n x UP_PEER_ENTRY_LEN entries:
                             * id:u8, flags:u8 (bit0 active, bit1 its
                             * capability record held), req_rung:u8 (the
@@ -106,6 +125,7 @@ enum {
                             * never), n_rx:u16, n_tx:u16 */
 };
 
+#define UP_BEACON_EVT_LEN (4 + UP_BEACON_CALL_LEN + 6)   /* 20 */
 #define UP_PEER_ENTRY_LEN 12
 #define UP_PEERS_MAX 16        /* bound for decoders; a station has fewer */
 
@@ -209,7 +229,13 @@ enum {
     /* where a plain SUBMIT goes (and whose record the status frame's
      * peer_* fields describe): 1..254, 0 = none -- SUBMIT is then
      * refused while addressing is on */
-    UP_CFG_PEER         = 27
+    UP_CFG_PEER         = 27,
+    /* CALLSIGN BEACON timer (ident.h): 0 off (only on command), 1 while
+     * active (every beacon_every s of activity and at its end), 2 every
+     * beacon_every s regardless */
+    UP_CFG_BEACON_AUTO  = 28,
+    UP_CFG_BEACON_EVERY = 29,   /* seconds, clamped to 60..86400 */
+    UP_CFG_BEACON_RUNG  = 30    /* default rung of a beacon, 0 = EXTREME */
 };
 
 /* --- payload layouts, all little-endian, all fixed size ------------- */
@@ -234,6 +260,8 @@ typedef struct {
 #define UP_CAP_ADDR       (1u << 5)  /* station addressing: SUBMIT_TO,
                                       * PEERS, MSG_FROM, config keys
                                       * station_id / peer */
+#define UP_CAP_BEACON     (1u << 6)  /* callsign beacon: CMD_BEACON,
+                                      * EVT_BEACON, keys 28-30 */
 
 typedef struct {
     int32_t  rung;           /* current tx rung, -1 = none yet */
@@ -312,6 +340,18 @@ int up_encode_status(const up_status_t *st, uint8_t *out, int out_cap);
 int up_encode_diag(int ev, int a, int b, int c, int d, uint32_t t_ms,
                    uint8_t *out, int out_cap);
 
+/* UP_EVT_BEACON's payload: call and qth as C strings (padded with
+ * spaces on the wire, trimmed again by the decoder) */
+typedef struct {
+    int rung;                /* 0xFF = unknown */
+    int snr_q8;
+    int mode;
+    char call[UP_BEACON_CALL_LEN + 1];
+    char qth[7];
+} up_beacon_evt_t;
+int up_encode_beacon_evt(const up_beacon_evt_t *e, uint8_t *out,
+                         int out_cap);
+
 /* --- decoding ------------------------------------------------------- */
 
 /* Streaming parser: bytes arrive in whatever chunks the bus delivers,
@@ -338,5 +378,7 @@ int up_parser_push(up_parser_t *p, const uint8_t *data, int n,
  * malformed payload. */
 int up_decode_info(const uint8_t *payload, int len, up_info_t *out);
 int up_decode_status(const uint8_t *payload, int len, up_status_t *out);
+int up_decode_beacon_evt(const uint8_t *payload, int len,
+                         up_beacon_evt_t *out);
 
 #endif /* OFDM_USB_PROTO_H */
