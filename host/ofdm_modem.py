@@ -27,6 +27,7 @@ round trip exercises both ends of the real protocol.
 """
 
 import argparse
+import binascii
 import errno
 import os
 import select
@@ -40,7 +41,11 @@ from collections import deque
 VID = 0x1209          # pid.codes
 PID = 0x0001          # TEST pid -- see cport/src/usb_desc.h
 EP_OUT, EP_IN = 0x01, 0x81
-IF_PROTOCOL = 1       # bInterfaceProtocol = framing version (usb_desc.h)
+# bInterfaceProtocol = the framing version (usb_desc.h). 2: every frame
+# ends with a CRC-16 trailer; 1: the firmware before it. Both are spoken
+# (_UsbTransport.framing), so the tools work with boards not yet
+# reflashed -- they just get no protection from those.
+IF_PROTOCOLS = (1, 2)
 
 SYNC = b"\xA5\x5A"
 HDR = 5
@@ -53,6 +58,11 @@ HDR = 5
 # while encode() refused to send one -- measured, both ends of a
 # transfer the C console completed fine.
 MAX_PAYLOAD = 3336
+# Framing v2's trailer: CRC-16/CCITT-FALSE (binascii.crc_hqx, init 0xFFFF)
+# over type, len and payload, little-endian -- the twin of up_crc16. A
+# lost USB packet used to CORRUPT a frame (the parser filled the hole
+# from the next frames); with it, such a frame is refused and counted.
+CRC_LEN = 2
 
 CMD_INFO, CMD_SUBMIT, CMD_CONFIG, CMD_PING, CMD_RESET = 1, 2, 3, 4, 5
 CMD_DISCONNECT = 7     # the host program is closing; no payload
@@ -173,10 +183,27 @@ def decode_peers(p):
     return out
 
 
+def crc16(data, crc=0xFFFF):
+    return binascii.crc_hqx(data, crc)
+
+
 def encode(type_, payload=b""):
+    """One framing-v2 frame (with its CRC). For a v1 board the transport
+    strips the trailer (to_v1)."""
     if len(payload) > MAX_PAYLOAD:
         raise ValueError(f"payload {len(payload)} > {MAX_PAYLOAD}")
-    return SYNC + bytes([type_]) + struct.pack("<H", len(payload)) + payload
+    body = bytes([type_]) + struct.pack("<H", len(payload)) + payload
+    return SYNC + body + struct.pack("<H", crc16(body))
+
+
+def to_v1(data):
+    """v2 frames -> v1: each frame without its trailer (old firmware)."""
+    out, off = bytearray(), 0
+    while off + HDR <= len(data):
+        n = struct.unpack_from("<H", data, off + 3)[0]
+        out += data[off:off + HDR + n]
+        off += HDR + n + CRC_LEN
+    return bytes(out)
 
 
 class Parser:
@@ -187,9 +214,11 @@ class Parser:
     rather than assumed to arrive one per read.
     """
 
-    def __init__(self):
+    def __init__(self, framing=2):
         self.buf = bytearray()
         self.resyncs = 0
+        self.crc_errors = 0     # frames refused for their CRC (framing 2)
+        self.framing = framing
 
     def push(self, data):
         self.buf += data
@@ -204,10 +233,17 @@ class Parser:
             n = struct.unpack_from("<H", self.buf, 3)[0]
             if n > MAX_PAYLOAD:
                 del self.buf[0]; self.resyncs += 1; continue
-            if len(self.buf) < HDR + n:
+            tail = CRC_LEN if self.framing >= 2 else 0
+            if len(self.buf) < HDR + n + tail:
                 return out
+            if tail and (crc16(bytes(self.buf[2:HDR + n]))
+                         != struct.unpack_from("<H", self.buf, HDR + n)[0]):
+                # a corrupted frame or a false header: drop ONE byte and
+                # hunt on, so a real frame inside the span is still found
+                self.crc_errors += 1
+                del self.buf[0]; self.resyncs += 1; continue
             out.append((self.buf[2], bytes(self.buf[HDR:HDR + n])))
-            del self.buf[:HDR + n]
+            del self.buf[:HDR + n + tail]
 
 
 def decode_info(p):
@@ -430,10 +466,11 @@ class _UsbTransport:
         # device with another value is a stranger on the shared test
         # PID, or a modem whose framing this driver cannot parse.
         # Either is told apart HERE, not by decoding garbage.
-        strangers = [d for d in matches if _if_protocol(d) != IF_PROTOCOL]
+        strangers = [d for d in matches
+                     if _if_protocol(d) not in IF_PROTOCOLS]
         for d in strangers:
             print(f"skipping 1209:0001 device with interface protocol "
-                  f"{_if_protocol(d)} (this driver speaks {IF_PROTOCOL})",
+                  f"{_if_protocol(d)} (this driver speaks {IF_PROTOCOLS})",
                   file=sys.stderr)
         matches = [d for d in matches if d not in strangers]
         if not matches:
@@ -460,6 +497,11 @@ class _UsbTransport:
                 "(or serial= from Python). "
                 f"Found: {have}")
         self.dev = matches[0]
+        self.framing = _if_protocol(self.dev)
+        if self.framing < 2:
+            print("this board's firmware predates the frame CRC (USB "
+                  "framing v1): a lost USB packet corrupts a message "
+                  "instead of dropping it -- reflash it", file=sys.stderr)
         try:
             self.dev.set_configuration()
             usb.util.claim_interface(self.dev, 0)
@@ -572,6 +614,8 @@ class _UsbTransport:
         return n
 
     def write(self, data):
+        if self.framing < 2:
+            data = to_v1(data)          # old firmware: no trailers
         try:
             self.dev.write(EP_OUT, data, timeout=WRITE_TIMEOUT_MS)
             self.write_failed = False
@@ -637,7 +681,8 @@ class _UsbTransport:
 class OfdmModem:
     def __init__(self, serial=None, emulate=None):
         self.t = _PipeTransport(emulate) if emulate else _UsbTransport(serial)
-        self.parser = Parser()
+        # the emulator is built from the same usb_proto.c: framing 2
+        self.parser = Parser(framing=getattr(self.t, "framing", 2))
         self.q = deque()
         self.lock = threading.Lock()
 

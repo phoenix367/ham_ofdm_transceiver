@@ -34,12 +34,30 @@ static uint32_t get_u32(const uint8_t *p)
            | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+/* Bitwise, no table: the radio image has well under a kilobyte of its
+ * first flash sector left, and the rate (a few kB/s, ~25 kB/s with the
+ * audio tap on) costs a 480 MHz M7 well under 1 %. */
+uint16_t up_crc16(const uint8_t *p, int n, uint16_t crc)
+{
+    int i, b;
+    for (i = 0; i < n; i++) {
+        crc ^= (uint16_t)((uint16_t)p[i] << 8);
+        for (b = 0; b < 8; b++) {
+            if (crc & 0x8000u)
+                crc = (uint16_t)((crc << 1) ^ 0x1021u);
+            else
+                crc = (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
 int up_encode(uint8_t type, const void *payload, int len,
               uint8_t *out, int out_cap)
 {
     if (len < 0 || len > UP_MAX_PAYLOAD)
         return -1;
-    if (out_cap < UP_HDR_LEN + len)
+    if (out_cap < UP_FRAME_LEN(len))
         return -1;
     out[0] = UP_SYNC0;
     out[1] = UP_SYNC1;
@@ -47,7 +65,10 @@ int up_encode(uint8_t type, const void *payload, int len,
     put_u16(out + 3, (uint16_t)len);
     if (len)
         memcpy(out + UP_HDR_LEN, payload, (size_t)len);
-    return UP_HDR_LEN + len;
+    /* over type, len and payload: the sync bytes are constant */
+    put_u16(out + UP_HDR_LEN + len,
+            up_crc16(out + 2, UP_HDR_LEN - 2 + len, 0xFFFFu));
+    return UP_FRAME_LEN(len);
 }
 
 int up_encode_info(const up_info_t *info, uint8_t *out, int out_cap)
@@ -164,6 +185,7 @@ int up_decode_beacon_evt(const uint8_t *payload, int len,
 void up_parser_init(up_parser_t *p)
 {
     memset(p, 0, sizeof(*p));
+    p->framing = UP_FRAMING_V2;
 }
 
 /* Drop one byte from the front and re-examine. Only reached when the
@@ -214,13 +236,27 @@ int up_parser_push(up_parser_t *p, const uint8_t *data, int n,
                     slip(p);
                     continue;
                 }
-                p->want = UP_HDR_LEN + len;
+                p->want = UP_HDR_LEN + len
+                          + (p->framing == UP_FRAMING_V1 ? 0 : UP_CRC_LEN);
             }
             if (p->have < p->want)
                 break;                      /* payload incomplete */
+            if (p->framing != UP_FRAMING_V1) {
+                /* A bad CRC is a corrupted frame or a false header (the
+                 * sync pair inside some payload): drop ONE byte and hunt
+                 * on, so a real frame inside the span is still found */
+                int n = p->want - UP_CRC_LEN;
+                if (up_crc16(p->buf + 2, n - 2, 0xFFFFu)
+                    != get_u16(p->buf + n)) {
+                    p->crc_errors++;
+                    slip(p);
+                    continue;
+                }
+            }
             if (cb)
                 cb(ctx, p->buf[2], p->buf + UP_HDR_LEN,
-                   p->want - UP_HDR_LEN);
+                   p->want - UP_HDR_LEN
+                   - (p->framing == UP_FRAMING_V1 ? 0 : UP_CRC_LEN));
             delivered++;
             if (p->have > p->want)
                 memmove(p->buf, p->buf + p->want,

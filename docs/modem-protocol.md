@@ -279,26 +279,46 @@ minute.
 
 ### 4.1 Frame format
 
-Both directions carry an identical, self-delimiting byte stream:
+Both directions carry an identical, self-delimiting byte stream. This is
+framing **version 2** (`bInterfaceProtocol` 2, `proto_ver` 2):
 
 ```
-  0      1      2        3        4        5
-  +------+------+--------+--------+--------+-----------------+
-  | 0xA5 | 0x5A | type   | len_lo | len_hi | payload[len]    |
-  +------+------+--------+--------+--------+-----------------+
-  UP_SYNC0 UP_SYNC1  u8      u16le (len)      len bytes
+  0      1      2        3        4        5                  5+len   6+len
+  +------+------+--------+--------+--------+-----------------+--------+--------+
+  | 0xA5 | 0x5A | type   | len_lo | len_hi | payload[len]    | crc_lo | crc_hi |
+  +------+------+--------+--------+--------+-----------------+--------+--------+
+  UP_SYNC0 UP_SYNC1  u8      u16le (len)      len bytes         u16le CRC
 ```
 
-- `UP_HDR_LEN` = 5.
+- `UP_HDR_LEN` = 5, `UP_CRC_LEN` = 2. A frame is `UP_FRAME_LEN(len)` =
+  5 + `len` + 2 bytes. Size every buffer with that macro: `UP_HDR_LEN +
+  len` is one CRC short.
 - `len` MUST be ≤ `UP_MAX_PAYLOAD` = 3336, sized so one station message
   (`ST_MSG_MAX` = 3328 on the boards) plus its QoS byte crosses in one
-  frame. A frame that would exceed `UP_MAX_FRAME` = 3341 MUST be refused
+  frame. A frame that would exceed `UP_MAX_FRAME` = 3343 MUST be refused
   by the encoder, never truncated.
-- There is **no checksum**. USB CRCs and retries every packet, so the bus
-  itself does not lose data. A host that cancels a partially filled
-  read can lose data, though, and then a frame is delivered CORRUPTED,
-  not dropped: the parser fills the hole from the next frames' bytes.
-  §4.2 makes not cancelling a requirement.
+- **The CRC** is CRC-16/CCITT-FALSE: polynomial 0x1021, initial value
+  0xFFFF, no reflection, no final XOR. It covers `type`, `len` and the
+  payload (not the constant sync bytes), and is sent low byte first.
+  - Check value: "123456789" gives 0x29B1.
+  - In Python it is `binascii.crc_hqx(data, 0xFFFF)`; in C,
+    `up_crc16()`.
+  - The goodbye frame (`CMD_DISCONNECT`, empty) is therefore
+    `A5 5A 07 00 00 0C 49`. Both test suites pin those bytes.
+- **Why there is a CRC.** USB CRCs and retries every packet, so the bus
+  itself loses nothing. A host that cancels a partially filled read can,
+  though (§4.2). Under version 1, which had no CRC, such a frame was
+  delivered CORRUPTED: the parser filled the hole from the next frames'
+  bytes. Under version 2 it is refused and counted, and the frames after
+  it still arrive. Measured on the boards with the old cancelling readers
+  put back on purpose: the C one at 5 ms lost data as 510 resyncs and 1
+  refused frame, the Python one as 124 refused frames. Not one frame was
+  delivered corrupted.
+- **Version 1** (`bInterfaceProtocol` 1, the firmware before the CRC) is
+  the same frame without its two trailer bytes. The reference hosts
+  speak both: they read the interface's version at open, strip the
+  trailer from what they send to a v1 board, and set their parser to
+  match. A v1 board gets no protection from this.
 
 Two sync bytes rather than one make resynchronisation after a truncated
 transfer cheap and, in practice, unambiguous.
@@ -315,11 +335,18 @@ chunks the bus delivers and frames come out whole. The reference parser:
    `0x5A`, drop **one** byte, count a `resync`, and re-examine.
 2. With a complete header, if `len` > `UP_MAX_PAYLOAD`, treat the header
    as false: drop one byte, count a resync.
-3. Deliver each complete frame; carry any remainder forward.
+3. With the whole frame in (version 2: trailer included), check the CRC.
+   On a mismatch, count a `crc_error`, then drop **one** byte (counting a
+   resync) and re-examine. Never skip the whole declared length: the
+   header may be false (the sync pair inside some payload), and a real
+   frame inside that span must still be found.
+4. Deliver each frame that passed; carry any remainder forward.
 
-`resyncs` is a **fault counter**, not a statistic: it is 0 on a healthy
-link, and a rising count means the stream lost alignment. A receiver MUST
-tolerate frames coalesced into one read and frames split across reads.
+`resyncs` and `crc_errors` are **fault counters**, not statistics: both
+are 0 on a healthy link. A rising `resyncs` means the stream lost
+alignment. Each `crc_error` is a frame a version-1 parser would have
+delivered corrupted. A receiver MUST tolerate frames coalesced into one
+read and frames split across reads.
 
 **Reading the IN endpoint.** A host MUST NOT cancel a bulk IN transfer
 that may hold data. A synchronous read with a timeout does exactly that
@@ -1245,8 +1272,13 @@ use it.
 
 ### 14.1 Protocol version
 
-`proto_ver` in `RSP_INFO` is **1** and has not changed since the first
-revision. Appending fields to a structure does **not** bump it.
+`proto_ver` in `RSP_INFO` equals the interface's `bInterfaceProtocol`.
+- It was **1** from the first revision.
+- It is **2** since frames carry a CRC trailer (§4.1).
+
+Only a framing change an old host cannot parse bumps it; appending fields
+to a structure does **not**. Hosts read the version from the descriptor,
+before the first frame, and the reference hosts speak 1 and 2.
 
 ### 14.2 Grow-only structures
 
@@ -1267,7 +1299,8 @@ This is the same contract as the over-the-air capability record (§12).
 ### 14.3 Buffer sizing
 
 Every buffer that holds a structure MUST be sized from the structure's
-length constant (`UP_STATUS_LEN`, `UP_MAX_FRAME`), never from a literal.
+length constant (`UP_STATUS_LEN`, `UP_MAX_FRAME`, and `UP_FRAME_LEN(n)`
+for a whole frame), never from a literal.
 Appending `temp_q8` once left a caller at `UP_HDR_LEN + 40`; `up_encode`
 refused the too-large frame, and the board stopped pushing status
 **entirely** while enumeration and every command still worked -- it

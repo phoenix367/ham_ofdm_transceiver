@@ -23,6 +23,8 @@ int usbh_read(usbh_t *u, void *buf, int cap, int timeout_ms); /* 0 = quiet */
 int usbh_write(usbh_t *u, const void *buf, int n);
 const char *usbh_serial(usbh_t *u);
 int usbh_stale(usbh_t *u);           /* bytes drained at open */
+int usbh_framing(usbh_t *u);         /* 2: CRC framing; 1: firmware that
+                                      * predates it (usb_proto.h) */
 long usbh_overflow(usbh_t *u);       /* bytes dropped: the caller fell
                                       * 128 kB behind (0 when healthy) */
 void usbh_close(usbh_t *u);

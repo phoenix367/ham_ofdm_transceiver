@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ofdm_modem  # noqa: E402
 from ofdm_modem import (_read_serial, Parser, encode, MAX_PAYLOAD,  # noqa: E402
                         OfdmModem, CMD_DISCONNECT, _UsbTransport,
-                        USBTimeoutError, READER_TIMEOUT_MS, EP_IN)
+                        USBTimeoutError, READER_TIMEOUT_MS, EP_IN, crc16,
+                        to_v1, HDR, CRC_LEN, EVT_STATUS, EVT_MESSAGE)
 
 PASS = FAIL = 0
 
@@ -126,8 +127,8 @@ def test_disconnect():
     m.close()
     check("close() sends one CMD_DISCONNECT and releases the device",
           m.t.writes == [encode(CMD_DISCONNECT)] and m.t.closed)
-    check("the goodbye frame is the 5-byte empty 0x07",
-          encode(CMD_DISCONNECT) == b"\xa5\x5a\x07\x00\x00")
+    check("the goodbye frame is the 7-byte empty 0x07 (CRC 0x490C)",
+          encode(CMD_DISCONNECT) == b"\xa5\x5a\x07\x00\x00\x0c\x49")
     m = OfdmModem.__new__(OfdmModem)
     m.t = RecordingTransport(fail=True)
     m.close()
@@ -228,11 +229,66 @@ def test_reader():
         ofdm_modem.RX_QUEUE_MAX = old
 
 
+def test_crc():
+    """Framing v2 (usb_proto.h): a CRC-16 trailer turns a frame that lost
+    bytes on the way from CORRUPTED into REFUSED. The goodbye bytes are
+    pinned in cport/tests/test_usb.c as well: both languages, one wire."""
+    check("CRC-16/CCITT-FALSE check value: 123456789 -> 0x29B1",
+          crc16(b"123456789") == 0x29B1)
+    a = bytearray(encode(0x85, b"corrupt me"))
+    a[HDR + 3] ^= 0x10
+    p = Parser()
+    out = p.push(bytes(a) + encode(0x81, b"ok"))
+    check("a corrupted frame is refused and counted; the next arrives",
+          out == [(0x81, b"ok")] and p.crc_errors == 1)
+
+    # THE FIELD FAILURE: 128 bytes (two 64-byte packets) lost at frame
+    # offset 64 of a 2172-byte file part, between status frames
+    msg = bytes((i * 131 + 7) & 0xFF for i in range(2172))
+    st = bytes(49)
+    frames = [encode(EVT_STATUS, st), encode(EVT_MESSAGE, msg)] + \
+        [encode(EVT_STATUS, st)] * 4
+    def holed(fr):
+        s = b"".join(fr)
+        at = len(fr[0]) + 64
+        return s[:at] + s[at + 128:]
+    p = Parser()
+    out = p.push(holed(frames))
+    check("v2: the holed file part is dropped, all 5 status frames arrive",
+          [t for t, _ in out] == [EVT_STATUS] * 5 and p.crc_errors >= 1)
+    p = Parser(framing=1)
+    out = p.push(holed([to_v1(f) for f in frames]))
+    check("control, v1: the same hole is delivered as a full-length, "
+          "CORRUPTED part",
+          any(t == EVT_MESSAGE and len(d) == 2172 and d != msg
+              for t, d in out))
+
+    old = encode(0x85, b"legacy") + encode(0x81, b"ok")
+    p = Parser(framing=1)
+    check("framing v1 (old firmware): trailers stripped, frames parse",
+          p.push(to_v1(old)) == [(0x85, b"legacy"), (0x81, b"ok")]
+          and len(to_v1(old)) == len(old) - 2 * CRC_LEN and p.resyncs == 0)
+
+    class WriteDev:
+        def __init__(self):
+            self.out = []
+
+        def write(self, ep, data, timeout):
+            self.out.append(bytes(data))
+    for framing, want in ((2, old), (1, to_v1(old))):
+        t = _UsbTransport.__new__(_UsbTransport)
+        t.dev, t.framing = WriteDev(), framing
+        t.write(old)
+        check(f"the transport writes framing-v{framing} bytes to a "
+              f"v{framing} board", t.dev.out == [want])
+
+
 def main():
     test_serial_read()
     test_framing()
     test_disconnect()
     test_reader()
+    test_crc()
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

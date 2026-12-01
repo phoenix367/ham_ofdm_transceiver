@@ -89,7 +89,7 @@ Confirmed on a live STM32H743 with the image running from RAM:
       iSerial                 3 240041000551333438363436
       bInterfaceClass       255 Vendor Specific Class
       bInterfaceSubClass     79 (0x4F)
-      bInterfaceProtocol      1
+      bInterfaceProtocol      1   (2 since the frame CRC, usb_proto.h)
         bEndpointAddress     0x01  EP 1 OUT
         bEndpointAddress     0x81  EP 1 IN
 

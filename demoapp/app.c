@@ -948,6 +948,8 @@ static void usb_send_frame(uint8_t type, const void *payload, int len)
 {
     uint8_t out[UP_MAX_FRAME];
     int n = up_encode(type, payload, len, out, (int)sizeof(out));
+    if (n > 0 && usbh_framing(g_usb) < UP_FRAMING_V2)
+        n -= UP_CRC_LEN;   /* firmware before the CRC: no trailer */
     if (n > 0 && usbh_write(g_usb, out, n) != n)
         tprintf(TUI_ERR, "%s [%s] usb write failed\n", tstamp(), g_name);
 }
@@ -1678,6 +1680,9 @@ static int usb_command(char *line)
             printf("sending '%s': %d/%d parts handed over\n", g_upfile,
                    g_upart_sent, g_upart_n);
         printf("usb resyncs %u (0 on a healthy link)\n", g_up.resyncs);
+        printf("usb crc errors %u (framing v%d%s)\n", g_up.crc_errors,
+               usbh_framing(g_usb), usbh_framing(g_usb) < UP_FRAMING_V2
+               ? ": no CRC, so none can be counted -- reflash" : "");
     } else if (!strcmp(cmd, "config")) {
         char *key = rest ? strtok(rest, " \t") : 0;
         char *val = key ? strtok(0, " \t") : 0;
@@ -1986,12 +1991,16 @@ static void status_usb(void)
         snprintf(b[n++], sizeof(b[0]), TUI_L "frames  tx " TUI_V "%u" TUI_L
                  "  rx " TUI_V "%u" TUI_L "  timeouts %s%u" TUI_L
                  "  retransmissions %s%u" TUI_L "  dropped %s%u" TUI_L
-                 "   usb resyncs %u   callsigns heard %d",
+                 "   usb resyncs %u  crc errors %s%u%s" TUI_L
+                 "   callsigns heard %d",
                  g_ust.tx_frames, g_ust.rx_frames,
                  g_ust.timeouts ? TUI_W : TUI_V, g_ust.timeouts,
                  g_ust.retransmissions ? TUI_W : TUI_V,
                  g_ust.retransmissions, g_ust.dropped ? TUI_E : TUI_V,
-                 g_ust.dropped, g_up.resyncs, g_heard_n);
+                 g_ust.dropped, g_up.resyncs,
+                 g_up.crc_errors ? TUI_E : TUI_V, g_up.crc_errors,
+                 usbh_framing(g_usb) < UP_FRAMING_V2
+                 ? TUI_W " (no CRC: reflash)" : "", g_heard_n);
     }
     for (i = 0; i < n; i++)
         lines[i] = b[i];
@@ -2013,6 +2022,7 @@ static int usb_console(const char *serial)
     sigaction(SIGINT, &sa, 0);
     sigaction(SIGTERM, &sa, 0);
     up_parser_init(&g_up);
+    g_up.framing = usbh_framing(g_usb);
     if (want_tui()) {
         char where[96];
         snprintf(where, sizeof(where), "board %s", usbh_serial(g_usb));
@@ -2024,6 +2034,10 @@ static int usb_console(const char *serial)
     printf("[%s] attached to board %s -- the station runs ON the board; "
            "this is a terminal onto it. 'help' for commands.\n", g_name,
            usbh_serial(g_usb));
+    if (usbh_framing(g_usb) < UP_FRAMING_V2)
+        tprintf(TUI_ERR, "[%s] this board's firmware predates the frame "
+                "CRC (USB framing v1): a lost USB packet corrupts a "
+                "message instead of dropping it -- reflash it\n", g_name);
     usb_send_frame(UP_CMD_INFO, 0, 0);
     if (g_cfg_path)
         usb_load_cfgf(g_cfg_path);   /* checked in main: it applies */

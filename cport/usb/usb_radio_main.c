@@ -1978,10 +1978,10 @@ static void follow_rung(double now)
  * room is lost -- usb_modem_tick does not retry -- so the tap must never
  * be the reason. Waiting costs the tap nothing, since its samples stay in
  * the ring until the ISR laps them. */
-#define TAP_FRAME (UP_HDR_LEN + AUDTAP_HDR + 2 * AUDTAP_MAX)
-#define TAP_ROOM (UM_TXQ - (UP_HDR_LEN + 1 + ST_MSG_MAX) \
-                  - (UP_HDR_LEN + 1)   /* its UP_EVT_MSG_FROM */ \
-                  - (UP_HDR_LEN + UP_STATUS_LEN))
+#define TAP_FRAME UP_FRAME_LEN(AUDTAP_HDR + 2 * AUDTAP_MAX)
+#define TAP_ROOM (UM_TXQ - UP_FRAME_LEN(1 + ST_MSG_MAX) \
+                  - UP_FRAME_LEN(1)   /* its UP_EVT_MSG_FROM */ \
+                  - UP_FRAME_LEN(UP_STATUS_LEN))
 typedef char tap_room_fits_a_frame[(TAP_ROOM >= TAP_FRAME) ? 1 : -1];
 static volatile int g_audio_tap;
 static audtap_t g_tap;

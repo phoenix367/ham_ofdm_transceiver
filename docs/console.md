@@ -115,7 +115,7 @@ Configuration and diagnostics:
 | `config <key> <val>` | set one, e.g. `rung_ceiling`, `burst_window`, `win_max`, `max_tries` (sends before a message is dropped; 0 = never); every key is in [modem-protocol.md §9](modem-protocol.md) |
 | `debug [on\|off]` | the board's diagnostic event stream + printing (one command does both) |
 | `status` | rung (the next frame's; `last tx N` when it differs), SNR, die temperature, queues, peer capabilities, broadcastfile feed progress |
-| `stats` | frame counters: tx, rx, timeouts, retransmissions, messages dropped at the limit |
+| `stats` | frame counters: tx, rx, timeouts, retransmissions, messages dropped at the limit; the USB link's `resyncs` and `crc errors` (both 0 when healthy; a board on framing v1 has no CRC and says so) |
 
 Station addressing (several stations on one channel; [link.md
 "Addressing"](link.md#addressing-several-stations-on-one-channel)):

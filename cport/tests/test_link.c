@@ -2739,7 +2739,7 @@ static void uf_sink(void *ctx, uint8_t type, const uint8_t *p, int len)
 
 static void uf_cmd(usb_modem_t *M, uint8_t type, const uint8_t *p, int n)
 {
-    uint8_t f[UP_HDR_LEN + 300];
+    uint8_t f[UP_FRAME_LEN(300)];
     int k = up_encode(type, p, n, f, (int)sizeof(f));
     usb_modem_rx(M, f, k);
 }

@@ -7,8 +7,10 @@
 The twin of demoapp/usb_soak.c: attach, turn the board's receive audio
 tap on (a continuous stream of large frames, so most reads land
 mid-frame), pull events with the given per-call timeout for --secs, and
-report what the frame parser saw. The framing has no checksum, so lost
-bytes show as RESYNCS; a healthy stream reads 0.
+report what the frame parser saw. Lost bytes show as RESYNCS and, on
+framing-v2 firmware, as CRC ERRORS
+(frames refused whole rather than delivered corrupted); a healthy stream
+reads 0 and 0.
 
 OFDM_USB_SYNC_READ=1 selects the old reader (one 4096-byte read with the
 caller's timeout, whose partial data pyusb discards): the A/B behind
@@ -49,7 +51,8 @@ def main():
               if os.environ.get("OFDM_USB_SYNC_READ") else "queued (thread)")
     print(f"{reader} reader, {a.timeout * 1000:.0f} ms calls, "
           f"{a.secs:.0f} s: frames {dict(sorted(counts.items()))}; "
-          f"RESYNCS {m.parser.resyncs}")
+          f"RESYNCS {m.parser.resyncs}; CRC ERRORS {m.parser.crc_errors} "
+          f"(framing v{m.parser.framing})")
 
 
 if __name__ == "__main__":

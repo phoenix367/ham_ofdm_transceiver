@@ -1809,9 +1809,34 @@ Cross-module invariants that are easy to break:
   what made it look like a board-side problem. Same rule for
   `USB_MSG_CAP` in `demoapp/app.c` vs `ST_MSG_MAX`.
 - The host must NEVER CANCEL A BULK IN TRANSFER THAT MAY HOLD DATA
-  (`demoapp/usb_host.c`, modem-protocol.md §4.2). The framing has no
-  checksum, so lost bytes do not drop a frame, they CORRUPT one: the
-  parser fills the hole from the following frames.
+  (`demoapp/usb_host.c`, modem-protocol.md §4.2). Framing v1 had no
+  checksum, so lost bytes did not drop a frame, they CORRUPTED one: the
+  parser filled the hole from the following frames. FRAMING v2
+  (`bInterfaceProtocol` = INFO `proto_ver` = 2) appends a CRC-16/CCITT-FALSE
+  (`up_crc16`, Python `crc16` = `binascii.crc_hqx(.., 0xFFFF)`) over type,
+  len and payload. Invariants:
+  * A bad CRC slips ONE byte, never the declared length. The header may
+    be false, and a real frame inside the span must still be found.
+    `crc_errors` counts the refusals.
+  * Size every frame buffer with `UP_FRAME_LEN(n)`. `UP_HDR_LEN + n` is
+    two bytes short (the status-frame lesson again).
+  * The hosts speak v1 AND v2, chosen by the descriptor at open. They
+    always encode v2 and strip the trailer for a v1 board: the C console
+    and `usb_soak` in `usb_send_frame`, Python in `_UsbTransport.write`
+    (`to_v1`), so the bridges' raw `t.write(encode(..))` work unchanged.
+  * Both suites pin the goodbye `A5 5A 07 00 00 0C 49` and re-enact the
+    field failure: v2 drops the holed part and delivers every status
+    frame, and v1, as the control, delivers it corrupted.
+  * Cost: +64 B of the radio image (130304 of the 131072-B sector 0).
+  * The frame hash pin is unchanged.
+  * ON THE BOARDS (flashed 2026-12-01, both report `framing v2`): the
+    audio tap at 5 ms reads gave 0 resyncs and 0 CRC errors on both new
+    readers. The OLD readers' losses now arrive as REFUSED frames:
+    C 510 resyncs and 1 CRC error (2 frames gone, none corrupted),
+    Python 45386 and 124. End to end on v2: a 30 kB B->A file through
+    the C consoles arrived byte-identical (0 resyncs, 0 CRC errors on
+    both consoles), and `board_bench.py --quick` passed every scenario
+    but speech, which needs the webvoice server.
   * Measured: a 4-part file arrived as "corrupt compressed stream" with
     `usb resyncs 43`. Inflating the original with exactly 128 bytes (two
     64-byte packets) removed at frame offset 64 of part 4 reproduces all

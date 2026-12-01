@@ -46,7 +46,7 @@ int main(void)
         up_parser_init(&par);
         up_parser_push(&par, buf, n, sink, 0);
         check("round trip: one frame in, one out",
-              n == UP_HDR_LEN + (int)strlen(msg) && g_n == 1 &&
+              n == UP_FRAME_LEN((int)strlen(msg)) && g_n == 1 &&
               g_f[0].type == UP_EVT_LOG &&
               g_f[0].len == (int)strlen(msg) &&
               memcmp(g_f[0].data, msg, strlen(msg)) == 0);
@@ -55,17 +55,17 @@ int main(void)
     /* ---- the capacity check is exact ----
      * up_encode must refuse a buffer one byte short and accept one that
      * is exactly right. An off-by-one here writes past the caller's
-     * buffer, and the header length is easy to get wrong: it is FIVE
-     * bytes, not four. */
+     * buffer, and the frame length is easy to get wrong: a FIVE-byte
+     * header and a TWO-byte CRC trailer (UP_FRAME_LEN). */
     {
         uint8_t small[16];
         int payload = 8;
         int exact = up_encode(UP_CMD_PING, "abcdefgh", payload, small,
-                              UP_HDR_LEN + payload);
+                              UP_FRAME_LEN(payload));
         int over = up_encode(UP_CMD_PING, "abcdefgh", payload, small,
-                             UP_HDR_LEN + payload - 1);
+                             UP_FRAME_LEN(payload) - 1);
         check("encode: exact capacity accepted, one short refused",
-              exact == UP_HDR_LEN + payload && over == -1);
+              exact == UP_FRAME_LEN(payload) && over == -1);
     }
 
     /* ---- frames split across arbitrary chunk boundaries ----
@@ -147,7 +147,7 @@ int main(void)
               up_encode(UP_EVT_MESSAGE, huge, UP_MAX_PAYLOAD + 1, buf,
                         sizeof(buf)) == -1 &&
               up_encode(UP_EVT_MESSAGE, huge, UP_MAX_PAYLOAD, buf,
-                        sizeof(buf)) == UP_HDR_LEN + UP_MAX_PAYLOAD);
+                        sizeof(buf)) == UP_MAX_FRAME);
     }
 
     /* ---- zero-length payloads are legal (UP_CMD_INFO has none) ---- */
@@ -157,7 +157,7 @@ int main(void)
         up_parser_init(&par);
         up_parser_push(&par, buf, n, sink, 0);
         check("zero-length frame round trips",
-              n == UP_HDR_LEN && g_n == 1 && g_f[0].len == 0 &&
+              n == UP_FRAME_LEN(0) && g_n == 1 && g_f[0].len == 0 &&
               g_f[0].type == UP_CMD_INFO);
     }
 
@@ -214,8 +214,8 @@ int main(void)
      * refused, and the board stopped pushing status altogether. ---- */
     {
         up_status_t in;
-        uint8_t exact[UP_HDR_LEN + UP_STATUS_LEN];
-        uint8_t tight[UP_HDR_LEN + UP_STATUS_LEN - 1];
+        uint8_t exact[UP_FRAME_LEN(UP_STATUS_LEN)];
+        uint8_t tight[UP_FRAME_LEN(UP_STATUS_LEN) - 1];
         up_status_t out3;
         memset(&in, 0, sizeof(in));
         in.temp_q8 = (int16_t)(37 * 256);
@@ -226,7 +226,7 @@ int main(void)
         in.active = 9;
         n = up_encode_status(&in, exact, (int)sizeof(exact));
         memset(&out3, 0, sizeof(out3));
-        check("status encodes into UP_HDR_LEN + UP_STATUS_LEN exactly",
+        check("status encodes into UP_FRAME_LEN(UP_STATUS_LEN) exactly",
               n == (int)sizeof(exact));
         check("a status frame one byte short is refused, not truncated",
               up_encode_status(&in, tight, (int)sizeof(tight)) < 0);
@@ -305,8 +305,8 @@ int main(void)
         reset();
         up_parser_init(&par);
         up_parser_push(&par, buf, n, sink, 0);
-        check("DISCONNECT (0x07, empty) frames in 5 bytes and parses",
-              n == UP_HDR_LEN && g_n == 1 &&
+        check("DISCONNECT (0x07, empty) frames in 7 bytes and parses",
+              n == UP_FRAME_LEN(0) && g_n == 1 &&
               g_f[0].type == UP_CMD_DISCONNECT && g_f[0].len == 0);
     }
 
@@ -329,7 +329,7 @@ int main(void)
               && g_f[0].len == UP_BEACON_SET_LEN
               && g_f[1].type == UP_CMD_BEACON && g_f[1].len == 2);
         n = up_encode_beacon_evt(&e, buf, sizeof(buf));
-        ok = n == UP_HDR_LEN + UP_BEACON_EVT_LEN && UP_BEACON_EVT_LEN == 20
+        ok = n == UP_FRAME_LEN(UP_BEACON_EVT_LEN) && UP_BEACON_EVT_LEN == 20
              && buf[2] == UP_EVT_BEACON
              && memcmp(buf + UP_HDR_LEN + 4, "R9FEU     LO88CA", 16) == 0;
         ok &= up_decode_beacon_evt(buf + UP_HDR_LEN, UP_BEACON_EVT_LEN, &d)
@@ -340,6 +340,97 @@ int main(void)
                                    &d) == -1;
         check("EVT_BEACON (0x8B) is 20 B, space-padded, round-trips; "
               "a short one is refused", ok);
+    }
+
+    /* ---- framing v2: the CRC trailer ---- */
+    {
+        static const uint8_t goodbye[7] = {
+            UP_SYNC0, UP_SYNC1, UP_CMD_DISCONNECT, 0x00, 0x00, 0x0C, 0x49 };
+        check("CRC-16/CCITT-FALSE check value: \"123456789\" -> 0x29B1",
+              up_crc16((const uint8_t *)"123456789", 9, 0xFFFFu) == 0x29B1);
+        n = up_encode(UP_CMD_DISCONNECT, "", 0, buf, sizeof(buf));
+        check("the goodbye is A5 5A 07 00 00 0C 49 (pinned in "
+              "host/test_modem.py too)",
+              n == 7 && memcmp(buf, goodbye, 7) == 0);
+    }
+    {   /* one flipped payload bit: refused and counted, the next frame
+         * still arrives */
+        int a = up_encode(UP_EVT_LOG, "corrupt me", 10, buf, sizeof(buf));
+        int b = up_encode(UP_RSP_PONG, "ok", 2, buf + a,
+                          (int)sizeof(buf) - a);
+        buf[UP_HDR_LEN + 3] ^= 0x10;
+        reset();
+        up_parser_init(&par);
+        up_parser_push(&par, buf, a + b, sink, 0);
+        check("a corrupted frame is refused and counted; the next arrives",
+              g_n == 1 && g_f[0].type == UP_RSP_PONG && par.crc_errors == 1);
+    }
+    {   /* THE FIELD FAILURE: a host lost 128 bytes (two 64-byte packets)
+         * at frame offset 64 of a 2172-byte file part, between status
+         * frames. Framing v1 filled the hole from the next frames and
+         * delivered the part corrupted; v2 must drop it and deliver every
+         * status frame. */
+        static uint8_t msg[2172], stream[8192], v1[8192];
+        static const uint8_t st[UP_STATUS_LEN] = { 0 };
+        int i, pos = 0, len_m, ok1, k, statuses, p1 = 0, frames[8], nf = 0;
+        for (i = 0; i < (int)sizeof(msg); i++)
+            msg[i] = (uint8_t)(i * 131 + 7);
+        for (k = 0; k < 6; k++) {               /* S M S S S S */
+            int at = pos;
+            if (k == 1)
+                pos += up_encode(UP_EVT_MESSAGE, msg, sizeof(msg),
+                                 stream + pos, (int)sizeof(stream) - pos);
+            else
+                pos += up_encode(UP_EVT_STATUS, st, UP_STATUS_LEN,
+                                 stream + pos, (int)sizeof(stream) - pos);
+            frames[nf++] = at;
+        }
+        frames[nf] = pos;
+        /* v1 copy of the same frames, each without its trailer */
+        for (k = 0; k < nf; k++) {
+            int fl = frames[k + 1] - frames[k] - UP_CRC_LEN;
+            memcpy(v1 + p1, stream + frames[k], (size_t)fl);
+            p1 += fl;
+        }
+        /* the hole: 128 bytes at offset 64 of the message frame, in both */
+        len_m = frames[1];
+        memmove(stream + len_m + 64, stream + len_m + 192,
+                (size_t)(pos - len_m - 192));
+        pos -= 128;
+        memmove(v1 + len_m + 64, v1 + len_m + 192,
+                (size_t)(p1 - len_m - 192));
+        p1 -= 128;
+
+        reset();
+        up_parser_init(&par);
+        up_parser_push(&par, stream, pos, sink, 0);
+        for (k = 0, statuses = 0, ok1 = 1; k < g_n; k++) {
+            statuses += g_f[k].type == UP_EVT_STATUS;
+            ok1 &= g_f[k].type != UP_EVT_MESSAGE;
+        }
+        check("v2: the holed file part is dropped, all 5 status frames "
+              "arrive", ok1 && statuses == 5 && par.crc_errors >= 1);
+
+        reset();
+        up_parser_init(&par);
+        par.framing = UP_FRAMING_V1;
+        up_parser_push(&par, v1, p1, sink, 0);
+        for (k = 0, ok1 = 0; k < g_n; k++)
+            if (g_f[k].type == UP_EVT_MESSAGE && g_f[k].len == 2172
+                && memcmp(g_f[k].data, msg, sizeof(msg)) != 0)
+                ok1 = 1;
+        check("control, v1: the same hole is delivered as a full-length, "
+              "CORRUPTED part", ok1);
+    }
+    {   /* old firmware: a v1 frame is the v2 frame without its trailer */
+        n = up_encode(UP_EVT_LOG, "legacy", 6, buf, sizeof(buf));
+        reset();
+        up_parser_init(&par);
+        par.framing = UP_FRAMING_V1;
+        up_parser_push(&par, buf, n - UP_CRC_LEN, sink, 0);
+        check("framing v1 (old firmware) still parses",
+              g_n == 1 && g_f[0].len == 6
+              && memcmp(g_f[0].data, "legacy", 6) == 0 && par.resyncs == 0);
     }
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);

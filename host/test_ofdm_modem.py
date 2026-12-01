@@ -45,7 +45,7 @@ def main():
         check("CMD_INFO answered", info is not None)
         if info:
             check("info fields are sane",
-                  info["proto_ver"] == 1 and info["n_modes"] == 3
+                  info["proto_ver"] == 2 and info["n_modes"] == 3
                   and info["sample_rate"] == 12000 and len(info["serial"]) == 24,
                   f"fw {info['fw']} serial {info['serial']}")
             # 24 uppercase hex characters. Not .isupper(): a UID that
