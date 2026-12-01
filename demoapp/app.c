@@ -992,8 +992,98 @@ static struct {
     double snr_db;
     int rung, count;
     char when[16];
+    double t;                        /* mono_s() of the last one */
 } g_heard[HEARD_MAX];
 static int g_heard_n;
+
+/* ---- where the peer is: Maidenhead locators -> distance, bearing -----
+ * The beacon carries the far station's locator; with ours known the
+ * console says how far and which way. Ours: socket mode holds it
+ * (g_ident), a board reports it only in its config line, so USB mode
+ * learns it from that line (a silent query at attach, and every SET). */
+static char g_my_call[BEACON_CALL_MAX + 1], g_my_qth[7];
+
+static int loc_upper(int c)
+{
+    return c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
+}
+
+/* the centre of a 6-character locator's subsquare; -1 if malformed */
+static int loc_ll(const char *l, double *lat, double *lon)
+{
+    int a, b, c, d, e, f;
+    if (strlen(l) < 6)
+        return -1;
+    a = loc_upper(l[0]) - 'A';
+    b = loc_upper(l[1]) - 'A';
+    c = l[2] - '0';
+    d = l[3] - '0';
+    e = loc_upper(l[4]) - 'A';
+    f = loc_upper(l[5]) - 'A';
+    if (a < 0 || a > 17 || b < 0 || b > 17 || c < 0 || c > 9 || d < 0
+        || d > 9 || e < 0 || e > 23 || f < 0 || f > 23)
+        return -1;
+    *lon = -180.0 + a * 20.0 + c * 2.0 + (e + 0.5) * (2.0 / 24.0);
+    *lat = -90.0 + b * 10.0 + d * 1.0 + (f + 0.5) * (1.0 / 24.0);
+    return 0;
+}
+
+/* great-circle distance (km) and initial bearing (degrees from north) */
+static int qth_path(const char *from, const char *to, double *km,
+                    double *deg)
+{
+    const double r = 3.14159265358979323846 / 180.0;
+    double la1, lo1, la2, lo2, p1, p2, dl, h;
+    if (loc_ll(from, &la1, &lo1) || loc_ll(to, &la2, &lo2))
+        return -1;
+    p1 = la1 * r;
+    p2 = la2 * r;
+    dl = (lo2 - lo1) * r;
+    h = sin((p2 - p1) / 2) * sin((p2 - p1) / 2)
+        + cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2);
+    *km = 2.0 * 6371.0 * asin(sqrt(h > 1.0 ? 1.0 : h));
+    *deg = atan2(sin(dl) * cos(p2),
+                 cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)) / r;
+    if (*deg < 0.0)
+        *deg += 360.0;
+    return 0;
+}
+
+static const char *own_qth(void)
+{
+    static char call[BEACON_CALL_MAX + 1], qth[7];
+    if (g_my_qth[0])
+        return g_my_qth;                 /* USB: what the board holds */
+    if (ident_text(&g_ident, call, qth) == 0)
+        return qth;                      /* socket mode: our own */
+    return "";
+}
+
+/* "312 km, bearing 45 deg" from here to `qth`; "" when either end is
+ * unknown. The degree sign only where the locale can print it. */
+static void path_str(char *b, size_t n, const char *qth)
+{
+    double km, deg;
+    b[0] = 0;
+    if (!own_qth()[0] || qth_path(own_qth(), qth, &km, &deg) != 0)
+        return;
+    if (km < 0.5)
+        snprintf(b, n, "same locator");
+    else
+        snprintf(b, n, "%.0f km, bearing %.0f%s", km, deg,
+                 MB_CUR_MAX > 1 ? "\xc2\xb0" : " deg");
+}
+
+/* "4 s", "12 min", "3 h" */
+static void ago_str(char *b, size_t n, double s)
+{
+    if (s < 90.0)
+        snprintf(b, n, "%.0f s", s < 0.0 ? 0.0 : s);
+    else if (s < 5400.0)
+        snprintf(b, n, "%.0f min", s / 60.0);
+    else
+        snprintf(b, n, "%.0f h", s / 3600.0);
+}
 
 static void heard_note(const char *call, const char *qth, double snr_db,
                        int rung)
@@ -1015,13 +1105,52 @@ static void heard_note(const char *call, const char *qth, double snr_db,
     g_heard[i].snr_db = snr_db;
     g_heard[i].rung = rung;
     g_heard[i].count++;
-    tprintf(TUI_RX, "\n%s [%s] << heard %s %s  snr %+.1f dB  rung ", tstamp(), g_name,
-           call, qth, snr_db);
-    if (rung < 0)
-        printf("?\n> ");
-    else
-        printf("%d\n> ", rung);
+    g_heard[i].t = mono_s();
+    {
+        char path[64];
+        path_str(path, sizeof(path), qth);
+        tprintf(TUI_RX, "\n%s [%s] << heard %s %s  snr %+.1f dB  rung ", tstamp(), g_name,
+               call, qth, snr_db);
+        if (rung < 0)
+            printf("?");
+        else
+            printf("%d", rung);
+        printf("%s%s%s\n> ", path[0] ? "  (" : "", path, path[0] ? ")" : "");
+    }
     fflush(stdout);
+}
+
+/* the newest beacon heard, -1 = none */
+static int heard_latest(void)
+{
+    int i, best = -1;
+    for (i = 0; i < g_heard_n; i++)
+        if (best < 0 || g_heard[i].t > g_heard[best].t)
+            best = i;
+    return best;
+}
+
+/* Who the peer is, for the status pane: the callsign beacon heard last,
+ * its locator, distance and bearing. A beacon carries no station id, so
+ * with several stations on the channel this is the LATEST callsign, and
+ * the line says how many others there are. */
+static void peer_ident(char *b, size_t n)
+{
+    char path[64], ago[24], more[48] = "";
+    int i = heard_latest();
+    if (i < 0) {        /* learned only from a beacon heard this session */
+        snprintf(b, n, TUI_L "callsign " TUI_W "unknown" TUI_L
+                 ": no beacon heard since this console started");
+        return;
+    }
+    path_str(path, sizeof(path), g_heard[i].qth);
+    ago_str(ago, sizeof(ago), mono_s() - g_heard[i].t);
+    if (g_heard_n > 1)
+        snprintf(more, sizeof(more), TUI_W "  +%d other callsign%s (heard)",
+                 g_heard_n - 1, g_heard_n == 2 ? "" : "s");
+    snprintf(b, n, TUI_G "%s" TUI_L " " TUI_V "%s" TUI_L "%s%s   beacon %s "
+             "ago at " TUI_V "%+.1f dB%s", g_heard[i].call, g_heard[i].qth,
+             path[0] ? "  " : "", path, ago, g_heard[i].snr_db, more);
 }
 
 static void heard_list(void)
@@ -1033,13 +1162,15 @@ static void heard_list(void)
     }
     printf("heard (%d):\n", g_heard_n);
     for (i = 0; i < g_heard_n; i++) {
+        char path[64];
+        path_str(path, sizeof(path), g_heard[i].qth);
         printf("  %-10s %s  last %s  snr %+5.1f dB  rung ", g_heard[i].call,
                g_heard[i].qth, g_heard[i].when, g_heard[i].snr_db);
         if (g_heard[i].rung < 0)
             printf("?");
         else
             printf("%d", g_heard[i].rung);
-        printf("  x%d\n", g_heard[i].count);
+        printf("  x%d%s%s\n", g_heard[i].count, path[0] ? "  " : "", path);
     }
 }
 
@@ -1197,6 +1328,51 @@ static int g_upart_dst;
 /* the sender of the next UP_EVT_MESSAGE (UP_EVT_MSG_FROM) */
 static int g_umsg_from;
 static int64_t g_ucaps = -1;     /* INFO caps; -1 = not read yet */
+/* the attach-time config query whose reply is read, not printed: the
+ * board reports its own callsign only in that line (own_qth) */
+static int g_cfg_quiet;
+/* the peer's frames: when the status frame's rx count last moved */
+static uint32_t g_urx_seen;
+static double g_urx_t;           /* mono_s(); 0 = none since attach */
+static int g_urx_valid;
+
+/* Our own identity, from a board log line: the config reply ("config:
+ * ...  callsign X  qth Y ..." or "callsign -") or a SET's confirmation
+ * ("callsign X qth Y", "callsign cleared"). Refusals mention the word
+ * too and change nothing. */
+static void usb_note_identity(const uint8_t *pl, int len)
+{
+    char t[600], *c, *q;
+    int n = len < (int)sizeof(t) - 1 ? len : (int)sizeof(t) - 1;
+    memcpy(t, pl, (size_t)n);
+    t[n] = 0;
+    if (strstr(t, "refused"))
+        return;
+    if (!strcmp(t, "callsign cleared")) {
+        g_my_call[0] = g_my_qth[0] = 0;
+        return;
+    }
+    if (!strncmp(t, "config:", 7)) {
+        c = strstr(t, "  callsign ");
+        if (!c)
+            return;                      /* a firmware without beacons */
+        c += 11;
+    } else if (!strncmp(t, "callsign ", 9)) {
+        c = t + 9;
+    } else {
+        return;
+    }
+    if (*c == '-') {
+        g_my_call[0] = g_my_qth[0] = 0;
+        return;
+    }
+    q = strstr(c, " qth ");
+    if (!q)
+        return;
+    snprintf(g_my_call, sizeof(g_my_call), "%.*s", (int)strcspn(c, " "),
+             c);
+    snprintf(g_my_qth, sizeof(g_my_qth), "%.6s", q + 5);
+}
 static up_info_t g_uinfo;        /* the INFO reply, for the status panel */
 static int g_uinfo_valid;
 
@@ -1366,6 +1542,10 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
     case UP_EVT_STATUS:
         if (up_decode_status(pl, len, &g_ust) == 0) {
             g_ust_valid = 1;
+            if (g_urx_valid && g_ust.rx_frames != g_urx_seen)
+                g_urx_t = mono_s();
+            g_urx_seen = g_ust.rx_frames;
+            g_urx_valid = 1;
             xfer_report(g_ust.xfer, g_ust.bulk_acked, g_ust.bulk_dropped,
                         g_ust.tx_done, g_ust.tx_len, g_ust.rx_done,
                         g_ust.rx_len);
@@ -1432,6 +1612,11 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
         fflush(stdout);
         break;
     case UP_EVT_LOG:
+        usb_note_identity(pl, len);
+        if (g_cfg_quiet && len >= 7 && !memcmp(pl, "config:", 7)) {
+            g_cfg_quiet = 0;         /* our own query: read, not shown */
+            break;
+        }
         tprintf(TUI_EVENT, "\n%s [%s] board: %.*s\n> ", tstamp(), g_name, len, pl);
         fflush(stdout);
         break;
@@ -2267,18 +2452,54 @@ static int xfer_recv_line(char *b, size_t n)
     return 1;
 }
 
+/* The peer's station id (addressing): the default destination, and the
+ * station actually being talked to when that differs. "unaddressed"
+ * when addressing is off -- then no id goes on the air at all. */
+static void peer_station(char *b, size_t n, int me, int dst, int active)
+{
+    if (!me)
+        snprintf(b, n, TUI_L "unaddressed");
+    else if (!dst && !active)
+        snprintf(b, n, TUI_L "station " TUI_W "none set" TUI_L
+                 " (to <id>)");
+    else if (active && dst && active != dst)
+        snprintf(b, n, TUI_L "station " TUI_V "#%d" TUI_L " (talking to "
+                 TUI_V "#%d" TUI_L " now)", dst, active);
+    else
+        snprintf(b, n, TUI_L "station " TUI_V "#%d", active ? active : dst);
+}
+
+/* this station's identity for the first status line: "" or text */
+static void own_ident(char *b, size_t n, int id)
+{
+    char call[BEACON_CALL_MAX + 1], qth[7], st[24] = "";
+    const char *c = g_my_call, *q = g_my_qth;
+    if (!g_my_call[0] && ident_text(&g_ident, call, qth) == 0) {
+        c = call;                        /* socket mode */
+        q = qth;
+    }
+    if (id)
+        snprintf(st, sizeof(st), TUI_L "   station " TUI_V "#%d", id);
+    if (c[0])
+        snprintf(b, n, TUI_L "   callsign " TUI_V "%s %s%s", c, q, st);
+    else         /* a board forgets it at every reset: say how to set it */
+        snprintf(b, n, TUI_L "   callsign " TUI_W "not set" TUI_L
+                 " (/callsign CALL QTH)%s", st);
+}
+
 static void status_usb(void)
 {
-    static char b[8][800];
-    const char *lines[8];
-    char t1[48], t2[32], t3[16];
+    static char b[10][800];
+    const char *lines[10];
+    char t1[48], t2[32], t3[16], me[96];
     int n = 0, i;
 
+    own_ident(me, sizeof(me), g_ust_valid ? g_ust.station_id : 0);
     if (g_uinfo_valid)
-        snprintf(b[n], sizeof(b[n]), TUI_L "board   " TUI_V "%s" TUI_L
-                 "  serial %s   firmware " TUI_V "%d.%d" TUI_L
+        snprintf(b[n], sizeof(b[n]), TUI_L "board   " TUI_V "%s%s" TUI_L
+                 "   firmware " TUI_V "%d.%d" TUI_L
                  "  protocol v%d   messages up to " TUI_V "%d B" TUI_L
-                 "   debug %s%s", g_name, usbh_serial(g_usb),
+                 "   debug %s%s", g_name, me,
                  g_uinfo.fw_ver >> 8, g_uinfo.fw_ver & 0xFF,
                  g_uinfo.proto_ver, g_umsg_max,
                  g_debug ? TUI_W : TUI_V, g_debug ? "on" : "off");
@@ -2300,19 +2521,19 @@ static void status_usb(void)
                  g_ust.pending ? TUI_W "   awaiting ack" : "",
                  temp_str(t3, sizeof(t3), g_ust.temp_q8));
         {
-            char who[160] = "", caps[300];
-            if (g_ust.station_id) {
-                if (g_ust.active)
-                    snprintf(who, sizeof(who), TUI_L "station " TUI_V "%d"
-                             TUI_L " sends to " TUI_V "%d" TUI_L
-                             ", talking to " TUI_V "%d" TUI_L "   ",
-                             g_ust.station_id, g_ust.dst, g_ust.active);
-                else
-                    snprintf(who, sizeof(who), TUI_L "station " TUI_V "%d"
-                             TUI_L " sends to " TUI_V "%d" TUI_L
-                             ", talking to nobody yet   ",
-                             g_ust.station_id, g_ust.dst);
+            char who[200], id[96], heard[48], caps[300];
+            peer_ident(who, sizeof(who));
+            peer_station(id, sizeof(id), g_ust.station_id, g_ust.dst,
+                         g_ust.active);
+            if (g_urx_t > 0.0) {
+                ago_str(t3, sizeof(t3), mono_s() - g_urx_t);
+                snprintf(heard, sizeof(heard), TUI_L "   last frame "
+                         TUI_V "%s" TUI_L " ago", t3);
+            } else {
+                snprintf(heard, sizeof(heard), TUI_L "   no frame yet");
             }
+            snprintf(b[n++], sizeof(b[0]), TUI_L "peer    %s   %s%s", who,
+                     id, heard);
             if (g_ust.peer_state >= 2) {
                 char mr[16];
                 if (g_ust.peer_max_rung1)
@@ -2339,7 +2560,7 @@ static void status_usb(void)
                          : "capabilities unknown until the first bulk "
                            "transfer");
             }
-            snprintf(b[n++], sizeof(b[0]), TUI_L "peer    %s%s", who, caps);
+            snprintf(b[n++], sizeof(b[0]), TUI_L "caps    %s", caps);
         }
         snprintf(b[n++], sizeof(b[0]), TUI_L "queues  ctl " TUI_V "%u"
                  TUI_L "  inter " TUI_V "%u" TUI_L "  bulk " TUI_V "%u",
@@ -2402,6 +2623,8 @@ static int usb_console(const char *serial)
                 "CRC (USB framing v1): a lost USB packet corrupts a "
                 "message instead of dropping it -- reflash it\n", g_name);
     usb_send_frame(UP_CMD_INFO, 0, 0);
+    g_cfg_quiet = 1;                 /* our callsign, for distances */
+    usb_send_frame(UP_CMD_CONFIG, 0, 0);
     if (g_cfg_path)
         usb_load_cfgf(g_cfg_path);   /* checked in main: it applies */
     if (tui_active())
@@ -3136,9 +3359,9 @@ static void handle_command(char *line)
 
 static void status_socket(void)
 {
-    static char b[8][800];
-    const char *lines[8];
-    char t1[32], t2[32], t3[32], t4[16], t5[16], rf[300];
+    static char b[10][800];
+    const char *lines[10];
+    char t1[32], t2[32], t3[32], t4[16], t5[16], rf[300], me[96];
     link_diag_t ld;
     double t = now_t(), p = g_busy_acc / BUSY_WIN;
     int n = 0, i, busy = p > BUSY_RATIO * BUSY_RATIO * g_noise_floor;
@@ -3146,20 +3369,11 @@ static void status_socket(void)
      * counts calls, and a display must not move it) */
 
     ctl_diag(&g_st.ctl, t, &ld);
-    if (g_st.my_id)
-        snprintf(t5, sizeof(t5), "%d", g_st.peer_id);
-    snprintf(b[n++], sizeof(b[0]), TUI_L "station " TUI_V "%s" TUI_L
-             "   audio clock " TUI_V "%.1f s" TUI_L "   %s%s%s%s" TUI_L
-             "   debug %s%s",
-             g_name, t,
-             g_st.my_id ? "id " TUI_V : "addressing off",
-             g_st.my_id ? (snprintf(t4, sizeof(t4), "%d", g_st.my_id), t4)
-                        : "",
-             g_st.my_id ? TUI_L " sends to " TUI_V : "",
-             g_st.my_id ? (snprintf(t3, sizeof(t3), "%d, talking to %s",
-                                    g_st.default_dst,
-                                    g_st.peer_id ? t5 : "nobody yet"), t3)
-                        : "",
+    own_ident(me, sizeof(me), g_st.my_id);
+    snprintf(b[n++], sizeof(b[0]), TUI_L "station " TUI_V "%s%s" TUI_L
+             "   audio clock " TUI_V "%.1f s" TUI_L "%s" TUI_L
+             "   debug %s%s", g_name, me, t,
+             g_st.my_id ? "" : "   addressing off",
              g_debug ? TUI_W : TUI_V, g_debug ? "on" : "off");
     if (g_txing)
         snprintf(t1, sizeof(t1), TUI_E "TRANSMITTING" TUI_L " %.1f s left",
@@ -3176,7 +3390,7 @@ static void status_socket(void)
              "%s  peer asks " TUI_V "%d" TUI_L "  we ask " TUI_V "%d"
              TUI_L "  cap " TUI_V "%s" TUI_L "  losses %s%d" TUI_L
              "  SNR peer " TUI_V "%s" TUI_L " ours " TUI_V "%s" TUI_L
-             "  heard %s ago",
+             "  heard %s%s",
              ld.rung < 0 ? "none yet"
                          : (snprintf(t4, sizeof(t4), "%d", ld.rung), t4),
              ld.rung < 0 ? ""
@@ -3186,7 +3400,15 @@ static void status_socket(void)
              ld.losses ? TUI_W : TUI_V, ld.losses,
              snr_str(t1, sizeof(t1), ld.peer_report_db, "--"),
              snr_str(t2, sizeof(t2), ld.filtered_snr, "--"),
-             age_str(rf, sizeof(rf), ld.rx_age_s));
+             age_str(rf, sizeof(rf), ld.rx_age_s),
+             ld.rx_age_s >= 1e8 ? "" : " ago");
+    {
+        char who[200], id[96];
+        peer_ident(who, sizeof(who));
+        peer_station(id, sizeof(id), g_st.my_id, g_st.default_dst,
+                     g_st.peer_id);
+        snprintf(b[n++], sizeof(b[0]), TUI_L "peer    %s   %s", who, id);
+    }
     snprintf(b[n++], sizeof(b[0]), TUI_L "queues  ctl " TUI_V "%d" TUI_L
              "  inter " TUI_V "%d" TUI_L "  bulk " TUI_V "%d" TUI_L "%s"
              "   delivered " TUI_V "%d" TUI_L "   store " TUI_V "%d/%d",
@@ -3216,12 +3438,6 @@ static void status_socket(void)
         i += snprintf(b[n] + i, sizeof(b[0]) - (size_t)i, TUI_L
                       "   broadcast in " TUI_G "%d frames" TUI_L ", %d lost",
                       g_bc_frames, g_bc_lost);
-    if (g_ident.set && i < (int)sizeof(b[0])) {
-        char call[BEACON_CALL_MAX + 1], qth[7];
-        if (ident_text(&g_ident, call, qth) == 0)
-            i += snprintf(b[n] + i, sizeof(b[0]) - (size_t)i, TUI_L
-                          "   callsign " TUI_V "%s %s", call, qth);
-    }
     if (!strcmp(b[n], TUI_L "transit")) {
         if (!g_xtx.active && !g_rxfile.f)
             snprintf(b[n], sizeof(b[0]), TUI_L "transit nothing in flight");

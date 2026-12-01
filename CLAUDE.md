@@ -784,6 +784,10 @@ Cross-module invariants that are easy to break:
     sanitising: a control character would drive the operator's terminal.
   * Status lines must not call `channel_busy()`: its floor tracker counts
     calls.
+  * USB attach sends ONE config query and swallows its reply
+    (`g_cfg_quiet`): a board reports its own callsign only in that line,
+    and the peer line's distance needs it. A second query (a settings
+    file's, a typed `config`) prints as before.
   * The status markup (`TUI_L`, `TUI_C`, ...) is `"\001x"`, OCTAL. A hex
     escape eats every hex digit after it, so `"\x01c"` and `"\x01e"` were
     single bytes (0x1C, 0x1E): cyan and red drew as `?` from the start.

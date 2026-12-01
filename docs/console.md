@@ -31,9 +31,10 @@ same layout:
 
 ```
  ofdm_console · S1 · socket /tmp/ofdmchan/s1.sock               18:12:43   title, clock
- station S1   audio clock 142.6 s   addressing off   debug on              status: live,
+ station S1   callsign R9FEU LO88CA   audio clock 142.6 s   debug on     status: live,
  channel idle   level +1.2 dB over the floor   last frame SNR +22.5 dB     redrawn as it
  link    rung 12 (1059 bit/s)  peer asks 12  we ask 12  cap 12  losses 0   changes
+ peer    UB1ABC KP50AA  1504 km, bearing 290°  beacon 26 s ago  unaddressed
  ...
 ── events ───────────────────────────────────────────── F2/Ctrl-T: size ─
 18:12:41 >> frame at rung 7 (0.8 s air time)                               frames keyed,
@@ -47,7 +48,33 @@ same layout:
 - **Status.** USB mode shows the board, link, peer, queues and frame
   counters from the status frame the board pushes every 0.5 s. Socket
   mode shows the same from this process's own station, plus carrier
-  sense. A file in transit gets a line per direction, for as long as it
+  sense.
+  - The first line carries THIS station's identity: callsign, locator
+    and, with addressing on, its station id.
+  - `peer` is the far station:
+    - its callsign and locator, from the newest callsign beacon heard
+      (several heard: the newest, plus a count -- `heard` lists them);
+    - distance and great-circle bearing, once both locators are known;
+    - when its beacon arrived and at what SNR;
+    - its station id: the destination, and the station actually being
+      talked to when that differs; `unaddressed` when addressing is
+      off;
+    - on a board, when its last frame arrived.
+
+    A beacon carries no station id, so on a channel with several
+    stations the callsign is the newest one heard, not proven to be the
+    station the link talks to. Until a beacon arrives the line says
+    "unknown": the far station IDs when its operator types `/beacon`,
+    or by itself every `beacon_every` (600 s) only if its `beacon_auto`
+    is on (default off), and it cannot ID at all without a callsign of
+    its own. The first line says "not
+    set" for a station without one -- a board forgets its callsign at
+    every reset, so put a `callsign` line in the settings file.
+  - `caps` is the peer's capability record.
+  - A board reports its own callsign only in its config line, so the
+    console asks for it once at attach and reads the reply without
+    printing it (piped output is unchanged). A `callsign` SET
+    updates it. A file in transit gets a line per direction, for as long as it
   lasts: `send` / `receive`, the part in flight, a progress bar, bytes,
   B/s and, on the sending side, the time left.
 
@@ -161,9 +188,10 @@ station"](link.md#identifying-the-station-the-callsign-beacon)):
 | `config beacon_auto 0\|1\|2` | the timer (`beacon_auto <n>` in socket mode, `--beacon-auto`): 0 off (default); 1 **while active**, every `beacon_every` s of this station's activity and once 60 s after it ends -- a silent station sends nothing; 2 **every** `beacon_every` s, traffic or not |
 | `config beacon_every <s>` | the interval, 60..86400 s (default 600) |
 | `config beacon_rung <r>` | the default rung |
-| `heard` | the callsigns heard so far: locator, last time, SNR, rung, count |
+| `heard` | the callsigns heard so far: locator, last time, SNR, rung, count, and the distance and bearing once our own locator is known |
 
 A heard beacon prints `<< heard R9FEU LO88CA  snr +16.2 dB  rung 0`
+(plus `(1504 km, bearing 87°)` once our own locator is known)
 whatever the net key or station id: the packet is public. A beacon keys
 only when the channel is idle and neither station owes the other a
 reply, so it slots between a transfer's windows instead of colliding
