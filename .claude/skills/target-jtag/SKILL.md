@@ -7,8 +7,8 @@ description: Run a RAM-resident image on the real STM32H743 over the ESP32 JTAG 
 
 Everything runs from RAM. OpenOCD loads the ELF at its link addresses,
 sets SP/PC, resumes; the board's flash is never written. Images that
-support this: `build/armbench.elf` (`make` in bench), `build/usb_bringup.elf`
-(`make usbfw`), `build/analog_loop.elf` (`make analogfw`) -- all linked
+support this: `build/armbench.elf` (`make` in bench),
+`build/analog_loop.elf` (`make analogfw`) -- all linked
 with `target/stm32h743_usb.ld` and reporting through a **beacon struct at
 0x20000000** (DTCM) read back with `mdw`.
 
@@ -20,7 +20,8 @@ bridge is up:
 ```bash
 make bridge            # start the JTAG bridge (autodetects the tty)
 make reset             # SYSRESETREQ -- reboots whatever is flashed
-make flash-usb         # build + flash the USB modem (survives reset)
+make flash-radio-a     # build + flash the radio firmware on one board (prefer
+                       # the watched bench/flash_boards.py, skill flash-boards)
 make flash-heartbeat   # build + flash the cold-boot proof
 make run-armbench      # reset, load a RAM image, run, dump the beacon
 make backup-flash / restore-flash

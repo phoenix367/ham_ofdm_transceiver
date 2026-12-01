@@ -1895,7 +1895,10 @@ Cross-module invariants that are easy to break:
   exists, and the resulting failure lands deep inside TinyUSB looking
   like a broken port. Verified at the switch: the three images
   (`radiofw`, `usbflash`, `usbfw`) are BYTE-IDENTICAL built from the
-  submodules and from the old `/tmp` trees.
+  submodules and from the old `/tmp` trees. The two stub-PHY bring-up
+  images (`usbflash`, `usbfw`, with `make flash-usb*` and `make beacons`)
+  were removed on 2026-12-01. They had not linked since the channel
+  debug mode, and `radiofw` is the only firmware the stand runs.
 
 Known intentional deviations from the article (normalized ZC detection metric,
 tone-contrast Newman metric, preamble gain, Wiener estimator model) are listed

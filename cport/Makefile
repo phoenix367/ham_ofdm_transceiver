@@ -233,26 +233,6 @@ check-deps:
 	    exit 1; \
 	 fi
 
-USBFW_SRC = target/start.c usb/usb_main.c usb/usb_descriptors.c \
-            usb/bsp_stm32h7.c src/usb_proto.c src/usb_modem.c src/ident.c \
-            src/arena.c src/station.c src/link.c src/packets.c \
-            src/bits.c src/conv.c src/ldpc.c src/tx.c src/fft.c \
-            $(TINYUSB)/src/tusb.c $(TINYUSB)/src/common/tusb_fifo.c \
-            $(TINYUSB)/src/device/usbd.c \
-            $(TINYUSB)/src/class/vendor/vendor_device.c \
-            $(TINYUSB)/src/portable/synopsys/dwc2/dcd_dwc2.c \
-            $(TINYUSB)/src/portable/synopsys/dwc2/dwc2_common.c
-
-usbfw: check-deps | $(BUILD)
-	$(QEMUCC) -std=c99 -O2 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 \
-	    -mfloat-abi=hard -ffunction-sections -fdata-sections \
-	    -Isrc -Iusb -I$(TINYUSB)/src -I$(CMSIS_H7)/Include \
-	    -I$(CMSIS5)/CMSIS/Core/Include -DSTM32H743xx \
-	    -DOFDM_USB_RHPORT=$(USB_RHPORT) \
-	    -nostartfiles -specs=nano.specs -T target/stm32h743_usb.ld \
-	    -Wl,--gc-sections $(USBFW_SRC) -o $(BUILD)/usb_bringup.elf
-	@$(QEMUSIZE) $(BUILD)/usb_bringup.elf
-
 # Analog loopback test stand: DAC1_OUT1 (PA4) -> wire -> ADC1 ch3 (PA6),
 # one board, a NORMAL frame through a real analog path. RAM-resident.
 ANALOG_SRC = target/start.c target/vectors.c bench/analog_loop.c \
@@ -498,9 +478,11 @@ heartbeat: | $(BUILD)
 	    -o $(BUILD)/heartbeat_flash.elf
 	@$(QEMUSIZE) $(BUILD)/heartbeat_flash.elf
 
-# Flash-resident USB modem: enumerates on power-up, station behind it,
-# SysTick clock (DWT is debugger-gated). Fetched trees, like usbfw.
-USBFLASH_SRC = target/startup_flash.c usb/usb_flash_main.c \
+# The flash-resident USB modem's common part: enumerates on power-up,
+# station behind it, SysTick clock (DWT is debugger-gated). The stub-PHY
+# images built on it (usbfw from RAM, usbflash in flash) were the USB
+# bring-up; they were removed on 2026-12-01, superseded by radiofw.
+USBRADIO_BASE = target/startup_flash.c usb/usb_radio_main.c \
                usb/usb_descriptors.c usb/bsp_stm32h7.c src/usb_proto.c \
                src/usb_modem.c src/ident.c src/arena.c src/station.c src/link.c \
                src/packets.c src/bits.c src/conv.c src/ldpc.c src/tx.c \
@@ -528,7 +510,7 @@ RXMODES ?= 7
 # ZC resync period inside a streamed burst, in blocks. 0 = open loop.
 RESYNC ?= 4
 
-USBRADIO_SRC = $(subst usb/usb_flash_main.c,usb/usb_radio_main.c,$(USBFLASH_SRC)) \
+USBRADIO_SRC = $(USBRADIO_BASE) \
                src/rx_stream.c src/rx_detect.c src/rx_demod.c src/csense.c src/broadcast.c \
                src/chanimp.c src/audtap.c
 
@@ -540,12 +522,6 @@ radiofw: $(GEN) check-deps | $(BUILD)
 	    $(USBRADIO_SRC) -lm -o $(BUILD)/usb_radio.elf
 	@$(QEMUSIZE) $(BUILD)/usb_radio.elf
 
-usbflash: $(GEN) check-deps | $(BUILD)
-	$(FLASHCC) $(FLASHFLAGS) -Iusb -I$(TINYUSB)/src -I$(CMSIS_H7)/Include \
-	    -I$(CMSIS5)/CMSIS/Core/Include -DSTM32H743xx \
-	    $(USBFLASH_SRC) -lm -o $(BUILD)/usb_flash.elf
-	@$(QEMUSIZE) $(BUILD)/usb_flash.elf
-
 # --- programming and running on the board over the ESP32 JTAG probe ---
 #
 # These assume the bridge is up (`make bridge`). The board's flash holds
@@ -553,7 +529,8 @@ usbflash: $(GEN) check-deps | $(BUILD)
 # Every value the images need at reset is in target/startup_flash.c.
 #
 #   make bridge            start the JTAG bridge (autodetects the tty)
-#   make flash-usb         build + flash the USB modem (survives reset)
+#   make flash-radio-a/-b  build + flash the radio firmware (prefer the
+#                          watched bench/flash_boards.py)
 #   make flash-heartbeat   build + flash the cold-boot proof
 #   make run-armbench      reset, load a RAM image, run it, dump the beacon
 #   make reset             SYSRESETREQ (re-boots whatever is flashed)
@@ -605,10 +582,6 @@ endef
 flash-heartbeat: heartbeat
 	$(call do_flash,$(BUILD)/heartbeat_flash.elf)
 
-flash-usb: usbflash
-	$(call do_flash,$(BUILD)/usb_flash.elf)
-	@echo "reset the board (make reset, or replug USB) to boot it"
-
 # load a RAM image, run to its bkpt, dump the beacon. make run-armbench etc.
 # clean reset first: RAM images inherit the resident clock and a stale
 # peripheral/MPU state from the previous run wedges them.
@@ -640,8 +613,7 @@ restore-flash:
 # chip's UID in USB-serial form, which is how a label maps to a board.
 #
 #   make ids           which label is which physical board
-#   make beacons       USB-modem beacon from both
-#   make flash-usb-a / flash-usb-b    flash one, leave the other running
+#   make flash-radio-a / flash-radio-b    flash one, leave the other running
 
 DUAL_CFG ?= ../tools/esp32-probe/stm32h7-rbb-dual.cfg
 OCD2      = openocd -f $(DUAL_CFG)
@@ -649,21 +621,10 @@ OCD2      = openocd -f $(DUAL_CFG)
 ids:
 	@$(OCD2) -c init -c ab_ids -c exit $(OCD_QUIET) | grep -a 'uid/serial'
 
-beacons:
-	@$(OCD2) -c init -c ab_beacons -c exit $(OCD_QUIET) | grep -aE 'stmA|stmB'
-
 # ab_flash uses verify_image, whose success is silent -- it throws on a
 # mismatch, so reaching "flashed and reset" IS the verification. Do not
 # grep for "Verified OK": that is `program`'s wording, it never appears
 # here, and an empty grep fails the target on a successful flash.
-flash-usb-a: usbflash
-	@$(OCD2) -c init -c "ab_flash stmA build/usb_flash.elf" -c exit $(OCD_QUIET) \
-	  | grep -aE 'flashed and reset|Error'
-
-flash-usb-b: usbflash
-	@$(OCD2) -c init -c "ab_flash stmB build/usb_flash.elf" -c exit $(OCD_QUIET) \
-	  | grep -aE 'flashed and reset|Error'
-
 flash-radio-a: radiofw
 	@$(OCD2) -c init -c "ab_flash stmA build/usb_radio.elf" -c exit $(OCD_QUIET) \
 	  | grep -aE 'flashed and reset|Error'
@@ -702,4 +663,4 @@ flash-probe: test-probe
 	 $(ARDUINO_CLI) compile --fqbn esp32:esp32:esp32 -u -p $(PROBE_PORT) \
 	   $(PROBE_DIR)/esp32_rbb | tail -3
 
-.PHONY: deps check-deps sanitize-ship bench armsize qemu armmeas zcab usbfw analogfw sanitize heartbeat usbflash bridge bridge-stop reset flash-heartbeat flash-usb backup-flash restore-flash ids beacons flash-usb-a flash-usb-b test-probe probe-fw flash-probe linkfw link-run link-read radiofw flash-radio-a flash-radio-b burstrepro bcrepro cstest robust ledtest run-led
+.PHONY: deps check-deps sanitize-ship bench armsize qemu armmeas zcab analogfw sanitize heartbeat bridge bridge-stop reset flash-heartbeat backup-flash restore-flash ids test-probe probe-fw flash-probe linkfw link-run link-read radiofw flash-radio-a flash-radio-b burstrepro bcrepro cstest robust ledtest run-led

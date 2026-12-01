@@ -1,8 +1,9 @@
 /* Flash-resident USB modem WITH A RADIO: the station behind the USB
  * endpoints transmits and receives through the board's own converters.
  *
- * usb_flash_main.c binds a stub PHY -- everything above the PHY is real
- * but nothing reaches the air. analog_link.c proved the opposite half:
+ * The USB bring-up image (usb_flash_main.c, removed 2026-12-01) bound a
+ * stub PHY -- everything above the PHY was real but nothing reached the
+ * air. analog_link.c proved the opposite half:
  * frames cross a wire between two boards' converters, but with no link
  * layer and no host. This image is the two of them in one, which makes a
  * board a complete station a host can drive over USB and a peer can hear

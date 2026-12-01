@@ -65,8 +65,9 @@ delimit, USB's CRC and retry protect, and there is one host per board.
 ### 1.3 Applicability statement
 
 This binding applies to any host that opens the modem's interface and
-to any firmware image that enumerates as it (`usbfw`, `usbflash`,
-`radiofw`). It assumes a full-speed USB 2.0 device with a 64-byte bulk
+to any firmware image that enumerates as it: today `radiofw`. The
+stub-PHY bring-up images, `usbfw` and `usbflash`, were removed on
+2026-12-01. It assumes a full-speed USB 2.0 device with a 64-byte bulk
 packet size. It is a **development** binding in one respect stated in
 §10: the product ID is pid.codes' shared test ID, and a shipped unit
 needs its own.
