@@ -11,8 +11,9 @@
  *
  *   DAC1_OUT1 (PA4) --- wire ---> ADC1_INP3 (PA6) on the peer, and back
  *   TIM6 at 12 kHz drives both directions; a common ground is required.
- *   `config rx_input 1` samples ADC1_INP16 (PA0) instead -- a radio's
- *   audio through an RC front end -- with the wire left on PA6.
+ *   The board BOOTS on the radio instead (DEF_RX_INPUT: ADC1_INP16, PA0,
+ *   a radio's audio through an RC front end; a 400-ms PTT lead; mic_gain
+ *   -6): the wire is for debugging, `config rx_input 0` (wire.conf).
  *   DAC1_OUT2 (PA5) carries the SAME samples to a radio's microphone
  *   through an AIOC-style network, whose attenuator leg ends on PA3
  *   (open-drain, LOW = mic level by default; `config mic_boost 1`
@@ -378,13 +379,23 @@ static int16_t g_txf[TXF_N];
 static chanimp_t g_chan;
 /* PTT on PB14 (ptt.h): keyed from key-up until the FIFO drains, with an
  * optional lead (mid-rail before the frame, for a radio to come up) and
- * tail, both 0 by default; released by the ISR if the DAC starves for
+ * tail, DEF_PTT_LEAD_MS / DEF_PTT_TAIL_MS by default; released by the ISR if the DAC starves for
  * 1 s while keyed, and by fault_safe_state() on any fault. */
 static ptt_t g_ptt;
+/* BOOT DEFAULTS ARE THE RADIO LINK'S (2026-12-02): each board keys its
+ * own Baofeng and the stand has no wire between the boards -- the
+ * values demoapp/radio.conf measured (docs/radio.md). The board-to-board
+ * wire is a DEBUGGING setup: demoapp/wire.conf puts a board back on it
+ * (rx_input 0, ptt_lead 0, mic_gain 0). A reset returns these. */
+#define DEF_RX_INPUT 1          /* PA0: the radio's audio, RC front end */
+#define DEF_PTT_LEAD_MS 400     /* TX radio's attack + RX radio's squelch */
+#define DEF_PTT_TAIL_MS 0       /* the peer's lead covers our release */
+#define DEF_MIC_GAIN_DB (-6)    /* under a Wide channel's limiter */
 /* Receive input (UP_CFG_RX_INPUT): 0 = PA6, 1 = PA0. Written by the
  * USB config path, applied by the tick between two conversions; the
- * channel the converter is actually set to is g_adc_ch. */
-static volatile int g_rx_input;
+ * channel the converter is actually set to is g_adc_ch (PA6 out of
+ * adc_init, so the tick makes the first switch). */
+static volatile int g_rx_input = DEF_RX_INPUT;
 static uint32_t g_adc_ch = ADC_CHANNEL;
 /* Mic output level (UP_CFG_MIC_BOOST): written by the USB config path,
  * driven onto PA3 by the main loop when it differs from g_mic_applied. */
@@ -395,8 +406,9 @@ static int g_mic_applied;
  * applies to channel 2 only (one 32-bit store, so the tick never sees
  * half an update). Digital, so it costs resolution: at -12 dB the frame
  * still spans ~+-385 of the 12-bit DAC's codes. */
-static volatile int g_mic_gain;
-static int g_mic_gain_applied;
+static volatile int g_mic_gain = DEF_MIC_GAIN_DB;
+static int g_mic_gain_applied;   /* 0 = g_mic_q15's unity: the main loop
+                                  * applies the default on its first pass */
 static volatile int32_t g_mic_q15 = 32768;
 static volatile uint32_t g_txf_w, g_txf_r;
 static volatile int g_tx_on;      /* ISR: 1 = drive DAC, 0 = sample ADC */
@@ -2023,6 +2035,7 @@ int main(void)
      * a radio's PTT driver should see the released level as early as
      * the firmware can give it one */
     ptt_init(&g_ptt);
+    ptt_config(&g_ptt, DEF_PTT_LEAD_MS, DEF_PTT_TAIL_MS);
     ptt_pin_init();
 
     SYST_RVR = 400000u - 1u;

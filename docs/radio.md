@@ -12,7 +12,10 @@ Everything here was measured on 2026-11-15/17 unless dated otherwise.
 Since 2026-11-27 there is a second stand: **each board keys its own
 Baofeng** through the same pins, both radios at squelch 0 (open), and
 the two boards talk only over the air -- see "The two-radio stand"
-below. The settings are described for operators in
+below. Since 2026-12-01 that is the ONLY stand: the wire between the
+boards is disconnected, the firmware boots with the radio settings
+(2026-12-02), and the wire comes back only for debugging
+(`demoapp/wire.conf`). The settings are described for operators in
 [console.md](console.md) and specified in
 [modem-protocol.md](modem-protocol.md) (CONFIG keys 15–25);
 `demoapp/radio.conf` holds the stand's values (`ofdm_console --config`).
@@ -80,20 +83,25 @@ it there.
 
 ## Settings
 
-| Key | Default | For this radio | What it does |
+| Key | Default (= this radio) | On the wire (debug) | What it does |
 |---|---|---|---|
-| `ptt_lead` (15) | 0 | ~400 ms, both stations | mid-rail after keying, before the frame: the TX radio's attack AND the RX radio's squelch (see the preamble trap below) |
+| `ptt_lead` (15) | 400 ms, both stations | 0 | mid-rail after keying, before the frame: the TX radio's attack AND the RX radio's squelch (see the preamble trap below) |
 | `ptt_tail` (16) | 0 | 0 | mid-rail after the frame — only safe if the peer's lead covers it |
-| `rx_input` (17) | 0 = PA6 | 1 = PA0 | the receiver's input; switched between two conversions |
+| `rx_input` (17) | 1 = PA0 | 0 = PA6 | the receiver's input; switched between two conversions |
 | `mic_boost` (18) | 0 = mic | 0 | 1 releases PA3: line level |
-| `mic_gain` (19) | 0 dB | **−6 dB** (Wide channel) | digital gain on PA5 only, −40..0 dB |
+| `mic_gain` (19) | **−6 dB** (Wide channel) | 0 dB | digital gain on PA5 only, −40..0 dB |
 | `chirp` (20) | — | — | action: one linear test sweep of N ms, `chirp_lo` → `chirp_hi` |
 | `rx_gate` (22) | 1 | 1; 0 on an SSB radio | the receive gate: a frame starts only where carrier sense saw a carrier ([phy.md](phy.md)) |
 | `bc_hold` (23) | 1 | 1 | broadcast PTT hold: a stream keeps the carrier up between its groups |
 | `chirp_lo`, `chirp_hi` (24, 25) | 280, 2700 Hz | 100, 4500 to find the path's edges | the test chirp's range |
 
-None of them persist across a reset: a reflash returns the board to
-PA6, mic_gain 0 and no lead.
+None of them persist across a reset, and since 2026-12-02 a reset
+returns the RADIO values: the firmware boots on PA0 with a 400-ms lead
+and mic_gain −6 (`DEF_*` in `usb_radio_main.c`). The board-to-board
+wire is a debugging setup: `demoapp/wire.conf` puts both boards on it
+(PA6, no lead, mic_gain 0). Before that date the boot values were the
+wire's, and every radio run had to attach with `radio.conf`. A run
+that forgot it heard nothing, and that looks exactly like a dead link.
 
 ## Tools (`tools/baofeng/`)
 

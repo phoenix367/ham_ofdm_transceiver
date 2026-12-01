@@ -33,6 +33,15 @@ its output; foreground `sleep` is blocked in this harness, so waits go
 
 ## Rules, each one earned
 
+- **The boards talk over their RADIOS; the wire is for debugging.**
+  Since 2026-12-01 there is no wire between the boards, and since
+  2026-12-02 the firmware boots with the radio settings (`rx_input 1`,
+  `ptt_lead 400`, `mic_gain -6`). A run needs no settings file, but a
+  board on older firmware boots on the wire: check `config` (or the
+  first line) shows `rx_input 1` before trusting a silent run. Before
+  that, one 10-minute run logged no receiver event at all. Only a
+  debugging session the operator wires up uses `--config
+  demoapp/wire.conf`, on both boards.
 - **Kill every console before attaching or flashing.** A stale process
   still holds the interface: "cannot claim the modem interface", and
   `make flash-radio-*` fails the same way.

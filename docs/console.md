@@ -321,12 +321,14 @@ measurable without a real channel.
 ## Settings file (USB mode)
 
 A board's settings live in its RAM. A reset or power cycle puts it back
-on the wire input (`rx_input 0`) with no PTT lead, and a radio link then
-fails silently, so a radio station should attach with its settings
-file:
+on its boot values, which are the RADIO link's (PA0, a 400-ms PTT lead,
+`mic_gain -6`). A settings file carries the rest -- the callsign, a
+different radio's levels -- and `wire.conf` moves a board onto the
+board-to-board wire for debugging:
 
 ```bash
-./ofdm_console --usb 3200...3436 A --config radio.conf
+./ofdm_console --usb 3200...3436 A --config radio.conf   # callsign etc.
+./ofdm_console --usb 3200...3436 A --config wire.conf    # debug: the wire
 ```
 
 The file is applied right after attach. The console then asks the board
@@ -398,11 +400,11 @@ tested by `make test` (`test_ptt`).
 
 ### Receive input
 
-The receiver samples **PA6** by default -- the board-to-board wire.
-`config rx_input 1` switches it to **PA0**, where a radio's audio
-arrives through an RC front end (`tools/baofeng/kicad/`: J2 pin 2 to
-PA0, pin 1 to 3.3 V, pin 3 to GND), and `config rx_input 0` switches
-back, so the wire can stay connected while a radio is tried. The switch
+The receiver samples **PA0** by default, where a radio's audio arrives
+through an RC front end (`tools/baofeng/kicad/`: J2 pin 2 to PA0, pin 1
+to 3.3 V, pin 3 to GND). `config rx_input 0` switches it to **PA6**,
+the board-to-board wire, for debugging (`wire.conf` sets it with the
+wire's other values), and `config rx_input 1` switches back. The switch
 happens between two converter samples; the DC blocker and carrier sense
 then settle (~0.1 s). It shows in `config`, and the beacon's
 `rx_input` reports the input the converter is actually set to.

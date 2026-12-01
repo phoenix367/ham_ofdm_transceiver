@@ -675,8 +675,9 @@ Cross-module invariants that are easy to break:
     status record.
   * The radio image's flash went 125528 -> 130240 B of the 131072-B
     sector 0 with this and the finder fix (`arm-none-eabi-size`):
-    832 B left then, 256 B since the frame CRC and the bulk delivery
-    report (130816 B). The next feature will need the linker region
+    832 B left then, 256 B after the frame CRC and the bulk delivery
+    report (130816 B), 232 B since the radio boot defaults (130840 B).
+    The next feature will need the linker region
     widened past sector 0, which changes the flashing procedure.
   * No station frame: the `test_link` frame-hash pin is unchanged.
   * MEASURED on the wire (2026-11-29): rung-0 beacons at +16.2 dB
@@ -1139,8 +1140,9 @@ Cross-module invariants that are easy to break:
   (`test_ptt` pins this; arming at key-up drops the tail). The lead is
   served by the ISR as mid-rail WITHOUT consuming the FIFO -- the frame
   starts later, it is never cut -- and is not an underrun. `ptt_lead`/
-  `ptt_tail` (UP_CFG 15/16) default to 0 so cable-stand timing and the
-  bench record are unchanged; a radio needs a lead. Two releases if
+  `ptt_tail` (UP_CFG 15/16) boot at 400 / 0 ms, the two-radio stand's
+  values (`DEF_PTT_LEAD_MS`; the wire's 0 is `demoapp/wire.conf`, and
+  the bench record was taken at 0). Two releases if
   the firmware stops: the ISR drops the pin after 1 s of starved DAC
   while keyed (`ptt_cuts`), and `startup_flash.c`'s Default_Handler
   calls the weak `fault_safe_state()`. Keep both: a keyed radio behind
@@ -1157,10 +1159,15 @@ Cross-module invariants that are easy to break:
   reads 16.2 dB whole, 7.4 dB missing its first 0.4 s, -5.7 dB at
   0.6 s, no decode at 0.8 s. A late-starting recording looks exactly
   like a bad channel (it cost an evening of radio-path suspects).
-- The receive input is SELECTABLE (`config rx_input`, UP_CFG 17): 0 =
-  PA6 (the board-to-board wire, default), 1 = PA0 (ADC1_INP16, a
-  radio's audio through `tools/baofeng/kicad`'s RC front end), so a
-  radio can be tried with the wire left on PA6. PA0 because it is
+- The receive input is SELECTABLE (`config rx_input`, UP_CFG 17): 1 =
+  PA0 (ADC1_INP16, a radio's audio through `tools/baofeng/kicad`'s RC
+  front end; the boot default since 2026-12-02), 0 = PA6 (the
+  board-to-board wire, a DEBUGGING setup -- `demoapp/wire.conf`). The
+  stand has had no wire since 2026-12-01, and a board booting on PA6
+  heard nothing at all: a run without `radio.conf` read as a dead link.
+  The boot values (`DEF_RX_INPUT`, `DEF_PTT_LEAD_MS`,
+  `DEF_MIC_GAIN_DB` in `usb_radio_main.c`) are `radio.conf`'s, so a
+  reset or flash leaves a board on the radio. PA0 because it is
   MEASURED free on these boards (the LED hunt found it following the
   internal pull both ways). Both channels are preselected (PCSEL) and
   timed (SMPR1/SMPR2) at init, and the tick switches SQR1 between
@@ -1177,7 +1184,8 @@ Cross-module invariants that are easy to break:
   holding a stale sample. PA3 is the AIOC network's attenuator leg:
   open-drain, driven LOW before it becomes an output (never a line-
   level glitch), `config mic_boost` (UP_CFG 18) releases it.
-  `config mic_gain` (UP_CFG 19, whole dB -40..0) scales channel 2
+  `config mic_gain` (UP_CFG 19, whole dB -40..0, boot -6 for a Wide
+  channel's limiter; 0 on the debug wire) scales channel 2
   ONLY, in the tick, by a Q15 factor the main loop computes (no libm)
   -- the sample site writes the two channels separately for that;
   every other site (lead, underrun, park) is mid-rail on both.

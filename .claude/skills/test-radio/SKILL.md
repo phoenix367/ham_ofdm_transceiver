@@ -1,13 +1,16 @@
 ---
 name: test-radio
-description: Diagnose the two-board radio link (STM32 DAC->wire->ADC, USB modem firmware) - run a transfer between the boards, read both beacons with named fields and failure verdicts, and triage with the host burst harness BEFORE blaming hardware. Use when messages, files or streamed bursts fail between the boards, or after changing rx_stream/station/usb_radio_main.
+description: Diagnose the two-board radio link (STM32 -> Baofeng -> Baofeng -> STM32; a DAC->ADC wire only when debugging; USB modem firmware) - run a transfer between the boards, read both beacons with named fields and failure verdicts, and triage with the host burst harness BEFORE blaming hardware. Use when messages, files or streamed bursts fail between the boards, or after changing rx_stream/station/usb_radio_main.
 ---
 
 # Two-board radio diagnostics
 
-The stand: two STM32H743s cross-wired PA4(DAC)->PA6(ADC) both ways,
-one ESP32 JTAG probe daisy-chained through both, both running the
-flash-resident radio firmware (`usb/usb_radio_main.c`).
+The stand: two STM32H743s, each keying its own Baofeng (PB14 PTT, PA5
+mic, PA0 receive -- the firmware's boot values since 2026-12-02), one
+ESP32 JTAG probe daisy-chained through both, both running the
+flash-resident radio firmware (`usb/usb_radio_main.c`). The PA4->PA6
+cross-wire of the first stand is gone (2026-12-01); a debugging session
+that reconnects it attaches with `--config demoapp/wire.conf`.
 
 ## The triage ladder -- in this order
 
