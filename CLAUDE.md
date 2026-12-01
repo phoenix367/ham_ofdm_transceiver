@@ -768,6 +768,29 @@ Cross-module invariants that are easy to break:
   group delay. It cancels inside `FixedReceiver.receive()` but any
   caller that detects in one space and slices/advances in the other
   accumulates 31 samples per step.
+- The console's FULL-SCREEN mode (`demoapp/tui.c`, ncursesw) engages
+  only when stdin AND stdout are TTYs. Piped (`smoke_test.sh`, the
+  drive-boards runs, every script) or with `--plain`, the output must
+  stay byte-identical, because scripts parse it. So the app keeps
+  printing as before, and the full-screen side swaps `stdout`/`stderr`
+  for streams that cut the output into lines, filed by the kind set when
+  each line's first character was printed. Rules:
+  * Tag new event/debug/notice prints with `tprintf(TUI_*, ...)`. It is
+    plain `printf` when inactive. An untagged line lands in the chat as
+    a command reply.
+  * Chat messages go through `tui_msg`, with the plain `printf` kept in
+    the else branch.
+  * Text from the peer reaches the screen only through `to_wcs`'s
+    sanitising: a control character would drive the operator's terminal.
+  * Status lines must not call `channel_busy()`: its floor tracker counts
+    calls.
+  * `LC_CTYPE` only, never `LC_ALL`. A ru_RU `LC_NUMERIC` turns `%.1f`
+    into `1,5` and breaks `atof("1.5")`.
+  * The socket loop's `select()` and `usbh_read`/`usbh_write` treat
+    EINTR as harmless, because ncurses' SIGWINCH handler interrupts
+    them on every resize.
+  Verify with a real pty and a terminal emulator, not by reading the
+  code (pyte; it needs CSI S/T added, which ncurses uses to scroll).
 - `demoapp` at `--time-scale 25` outruns an 8-core host: protocol time is
   sample-derived, so the two stations' clocks drift APART (the mostly-
   transmitting side stays current, the decoding side lags) and the

@@ -18,11 +18,16 @@
  *            quit
  *
  * Received files are stored as rx_<basename> in the working directory.
+ *
+ * On a terminal the console is full-screen (tui.c): live status and an
+ * events pane above a chat where plain text is a message and /cmd a
+ * command. Piped, or with --plain, it is exactly the line console above.
  */
 #define _POSIX_C_SOURCE 200809L /* strnlen, localtime_r */
 
 #include <errno.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -76,6 +81,7 @@
 #include "../cport/src/rx_stream.h"
 #include "../cport/src/usb_proto.h"
 #include "usb_host.h"
+#include "tui.h"
 #include "../cport/src/packets.h"
 #include "../cport/src/broadcast.h"
 #include "../cport/src/ident.h"
@@ -275,6 +281,23 @@ static const char *tstamp(void)
     return buf;
 }
 
+/* printf that files what it prints under a full-screen kind (tui.h: the
+ * chat or the events pane, and a colour). In plain mode it IS printf, byte
+ * for byte -- scripts parse that output. */
+static void tprintf(int kind, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+static void tprintf(int kind, const char *fmt, ...)
+{
+    va_list ap;
+    tui_kind(kind);
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    tui_kind(TUI_SYS);
+}
+
+static void tui_help(void);   /* the full-screen keys, ahead of `help` */
+
 /* link.c reports -99.0 dB for "no measurement": ctl_filtered_snr returns
  * it once every sample has aged past SNR_MAX_AGE_S (60 s), and
  * peer_report_db sits there until the peer has reported at all.  Printed
@@ -357,7 +380,7 @@ static void bc_sink_open(void)
         return;
     g_bc_file = fopen(BC_RX_PATH, "wb");
     if (!g_bc_file) {
-        printf("\n%s [%s] broadcast: cannot open %s for writing: %s\n> ",
+        tprintf(TUI_ERR, "\n%s [%s] broadcast: cannot open %s for writing: %s\n> ",
                tstamp(), g_name, BC_RX_PATH, strerror(errno));
         fflush(stdout);
         return;
@@ -431,6 +454,7 @@ static void diag_print(void *ctx, int ev, int a, int b, int c, int d,
     (void)ctx;
     if (!g_debug)
         return;
+    tui_kind(TUI_DEBUG);
     printf("%s [%s] dbg t=%.1f %-12s", tstamp(), g_name, t,
            station_diag_name(ev));
     switch (ev) {
@@ -476,6 +500,7 @@ static void diag_print(void *ctx, int ev, int a, int b, int c, int d,
         printf(" a=%d b=%d c=%d d=%d", a, b, c, d);
     }
     printf("\n");
+    tui_kind(TUI_SYS);
     fflush(stdout);
 }
 
@@ -579,7 +604,7 @@ static void store_file(const uint8_t *msg, int len, int zipped)
     meta = (const uint8_t *)name + name_len + 1;
     data_len = len - (int)(meta + (wide ? 4 : 2) - msg);
     if (data_len < 0) {
-        printf("\n%s [%s] << malformed file envelope\n> ", tstamp(), g_name);
+        tprintf(TUI_ERR, "\n%s [%s] << malformed file envelope\n> ", tstamp(), g_name);
         return;
     }
     if (wide) {
@@ -612,7 +637,7 @@ static void store_file(const uint8_t *msg, int len, int zipped)
         if (zipped) {
             memset(&g_rxfile.z, 0, sizeof(g_rxfile.z));
             if (inflateInit(&g_rxfile.z) != Z_OK) {
-                printf("\n%s [%s] << file '%s': inflateInit failed\n> ",
+                tprintf(TUI_ERR, "\n%s [%s] << file '%s': inflateInit failed\n> ",
                        tstamp(), g_name, name);
                 fclose(g_rxfile.f);
                 g_rxfile.f = 0;
@@ -621,14 +646,14 @@ static void store_file(const uint8_t *msg, int len, int zipped)
             }
         }
         if (!g_rxfile.f) {
-            printf("\n%s [%s] << file '%s': cannot write %s\n> ", tstamp(),
+            tprintf(TUI_ERR, "\n%s [%s] << file '%s': cannot write %s\n> ", tstamp(),
                    g_name, name, g_rxfile.path);
             return;
         }
     }
     if (!g_rxfile.f || part != g_rxfile.next_part
         || n_parts != g_rxfile.n_parts) {
-        printf("\n%s [%s] << file '%s': part %d/%d out of order, "
+        tprintf(TUI_ERR, "\n%s [%s] << file '%s': part %d/%d out of order, "
                "transfer dropped\n> ", tstamp(), g_name, name, part + 1,
                n_parts);
         if (g_rxfile.f) {
@@ -641,7 +666,7 @@ static void store_file(const uint8_t *msg, int len, int zipped)
     if (g_rxfile.zipped) {
         int rc = inflate_part(meta + (wide ? 4 : 2), data_len);
         if (rc < 0) {
-            printf("\n%s [%s] << file '%s': corrupt compressed stream, "
+            tprintf(TUI_ERR, "\n%s [%s] << file '%s': corrupt compressed stream, "
                    "transfer dropped\n> ", tstamp(), g_name, name);
             inflateEnd(&g_rxfile.z);
             g_rxfile.zipped = 0;
@@ -663,21 +688,21 @@ static void store_file(const uint8_t *msg, int len, int zipped)
         fclose(g_rxfile.f);
         g_rxfile.f = 0;
         if (g_rxfile.total != g_rxfile.out_total)
-            printf("\n%s [%s] << file '%s' (%d bytes, %d parts, %d B on "
+            tprintf(TUI_RX, "\n%s [%s] << file '%s' (%d bytes, %d parts, %d B on "
                    "air = %.2fx compression) stored as %s\n> ", tstamp(),
                    g_name, name, g_rxfile.out_total, n_parts,
                    g_rxfile.total,
                    (double)g_rxfile.out_total / (double)g_rxfile.total,
                    g_rxfile.path);
         else
-            printf("\n%s [%s] << file '%s' (%d bytes, %d parts) stored as "
+            tprintf(TUI_RX, "\n%s [%s] << file '%s' (%d bytes, %d parts) stored as "
                    "%s\n> ", tstamp(), g_name, name, g_rxfile.out_total,
                    n_parts, g_rxfile.path);
         if (g_rx_from)
-            printf("%s [%s]    (from station %d)\n> ", tstamp(), g_name,
+            tprintf(TUI_RX, "%s [%s]    (from station %d)\n> ", tstamp(), g_name,
                    g_rx_from);
     } else {
-        printf("\n%s [%s] << file '%s': part %d/%d (%d bytes so far)\n> ",
+        tprintf(TUI_EVENT, "\n%s [%s] << file '%s': part %d/%d (%d bytes so far)\n> ",
                tstamp(), g_name, name, part + 1, n_parts,
                g_rxfile.out_total);
     }
@@ -694,6 +719,11 @@ static void handle_delivered(int before)
             && FILE_IS_MAGIC(m[0])
             && !memcmp(m + 1, FILE_TAG, strlen(FILE_TAG))) {
             store_file(m, len, FILE_IS_ZIPPED(m[0]));
+        } else if (tui_active()) {
+            char who[16];
+            snprintf(who, sizeof(who), g_rx_from ? "#%d" : "peer",
+                     g_rx_from);
+            tui_msg(TUI_RXMSG, who, m, len);
         } else {
             if (g_rx_from)
                 printf("\n%s [%s] << message from %d (%d bytes): ",
@@ -774,7 +804,7 @@ static void heard_note(const char *call, const char *qth, double snr_db,
     g_heard[i].snr_db = snr_db;
     g_heard[i].rung = rung;
     g_heard[i].count++;
-    printf("\n%s [%s] << heard %s %s  snr %+.1f dB  rung ", tstamp(), g_name,
+    tprintf(TUI_RX, "\n%s [%s] << heard %s %s  snr %+.1f dB  rung ", tstamp(), g_name,
            call, qth, snr_db);
     if (rung < 0)
         printf("?\n> ");
@@ -870,7 +900,7 @@ static void usb_pump_bcfile(void)
              * broadcast cleanly rather than leave the board waiting
              * for chunks forever -- the stream is truncated, and says
              * so */
-            printf("%s [%s] broadcastfile: read failed at %ld/%ld -- "
+            tprintf(TUI_ERR, "%s [%s] broadcastfile: read failed at %ld/%ld -- "
                    "broadcast truncated\n", tstamp(), g_name, g_ubcf_off,
                    g_ubcf_len);
             body[0] = (uint8_t)(0x0F | 0x40);
@@ -889,7 +919,7 @@ static void usb_pump_bcfile(void)
         g_ust.bc_free = (uint16_t)(g_ust.bc_free - n); /* until the next
                                                         * status frame */
         if (!more) {
-            printf("%s [%s] broadcastfile: all %ld bytes handed to the "
+            tprintf(TUI_TX, "%s [%s] broadcastfile: all %ld bytes handed to the "
                    "board (no delivery guarantee)\n", tstamp(), g_name,
                    g_ubcf_len);
             fclose(g_ubcf_f);
@@ -919,7 +949,7 @@ static void usb_send_frame(uint8_t type, const void *payload, int len)
     uint8_t out[UP_MAX_FRAME];
     int n = up_encode(type, payload, len, out, (int)sizeof(out));
     if (n > 0 && usbh_write(g_usb, out, n) != n)
-        printf("%s [%s] usb write failed\n", tstamp(), g_name);
+        tprintf(TUI_ERR, "%s [%s] usb write failed\n", tstamp(), g_name);
 }
 
 /* to a named station (SUBMIT_TO) when dst > 0, else the board's peer */
@@ -927,7 +957,7 @@ static void usb_submit_to(int dst, const uint8_t *data, int len, int qos)
 {
     static uint8_t body[2 + USB_MSG_CAP];
     if (len > usb_msg_max()) {
-        printf("%s [%s] message exceeds the board's %d-byte limit\n",
+        tprintf(TUI_ERR, "%s [%s] message exceeds the board's %d-byte limit\n",
                tstamp(), g_name, usb_msg_max());
         return;
     }
@@ -954,6 +984,8 @@ static int g_upart_dst;
 /* the sender of the next UP_EVT_MESSAGE (UP_EVT_MSG_FROM) */
 static int g_umsg_from;
 static int64_t g_ucaps = -1;     /* INFO caps; -1 = not read yet */
+static up_info_t g_uinfo;        /* the INFO reply, for the status panel */
+static int g_uinfo_valid;
 
 static void usb_pump_file(void)
 {
@@ -966,7 +998,7 @@ static void usb_pump_file(void)
         g_upart_sent++;
     }
     if (g_upart_sent >= g_upart_n) {
-        printf("\n%s [%s] file '%s': all %d part(s) handed to the board\n> ",
+        tprintf(TUI_TX, "\n%s [%s] file '%s': all %d part(s) handed to the board\n> ",
                tstamp(), g_name, g_upfile, g_upart_n);
         fflush(stdout);
         g_upart_n = g_upart_sent = 0;
@@ -985,14 +1017,14 @@ static void usb_sendfile(const char *path)
 
     base = base ? base + 1 : path;
     if (g_upart_n) {
-        printf("%s [%s] sendfile: a transfer is already in progress\n",
+        tprintf(TUI_ERR, "%s [%s] sendfile: a transfer is already in progress\n",
                tstamp(), g_name);
         if (f)
             fclose(f);
         return;
     }
     if (!f) {
-        printf("%s [%s] sendfile: cannot open %s\n", tstamp(), g_name, path);
+        tprintf(TUI_ERR, "%s [%s] sendfile: cannot open %s\n", tstamp(), g_name, path);
         return;
     }
     fseek(f, 0, SEEK_END);
@@ -1000,7 +1032,7 @@ static void usb_sendfile(const char *path)
     fseek(f, 0, SEEK_SET);
     if (fsz < 0 || fsz > FILE_MAX_SRC
         || (fsz > 0 && fread(src, 1, (size_t)fsz, f) != (size_t)fsz)) {
-        printf("%s [%s] sendfile: read failed or over the %d-byte cap\n",
+        tprintf(TUI_ERR, "%s [%s] sendfile: read failed or over the %d-byte cap\n",
                tstamp(), g_name, FILE_MAX_SRC);
         fclose(f);
         return;
@@ -1034,13 +1066,13 @@ static void usb_sendfile(const char *path)
             part_data = target;
     }
     if (part_data <= 0) {
-        printf("%s [%s] sendfile: name too long for a %d-byte message\n",
+        tprintf(TUI_ERR, "%s [%s] sendfile: name too long for a %d-byte message\n",
                tstamp(), g_name, usb_msg_max());
         return;
     }
     n_parts = body_len <= 0 ? 1 : (body_len + part_data - 1) / part_data;
     if (n_parts > USB_PARTS_MAX) {
-        printf("%s [%s] sendfile: %d bytes on air needs %d parts, cap is "
+        tprintf(TUI_ERR, "%s [%s] sendfile: %d bytes on air needs %d parts, cap is "
                "%d\n", tstamp(), g_name, body_len, n_parts, USB_PARTS_MAX);
         return;
     }
@@ -1068,12 +1100,12 @@ static void usb_sendfile(const char *path)
     g_upart_sent = 0;
     snprintf(g_upfile, sizeof(g_upfile), "%s", base);
     if (magic == FILE_MAGIC_WZ)
-        printf("%s [%s] queued file '%s' (%ld bytes -> %d on air, %.2fx, "
+        tprintf(TUI_TX, "%s [%s] queued file '%s' (%ld bytes -> %d on air, %.2fx, "
                "%d part(s), paced against the board's queue)\n", tstamp(),
                g_name, base, fsz, body_len, (double)fsz / (double)body_len,
                n_parts);
     else
-        printf("%s [%s] queued file '%s' (%ld bytes, %d part(s), paced "
+        tprintf(TUI_TX, "%s [%s] queued file '%s' (%ld bytes, %d part(s), paced "
                "against the board's queue)\n", tstamp(), g_name, base, fsz,
                n_parts);
     usb_pump_file();
@@ -1088,7 +1120,9 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
         if (up_decode_info(pl, len, &inf) == 0) {
             g_umsg_max = inf.msg_max ? inf.msg_max : 256;
             g_ucaps = (int64_t)inf.caps;
-            printf("%s [%s] modem: proto v%d fw %d.%d, %d modes @%u Hz, "
+            g_uinfo = inf;
+            g_uinfo_valid = 1;
+            tprintf(TUI_EVENT, "%s [%s] modem: proto v%d fw %d.%d, %d modes @%u Hz, "
                    "messages up to %d B\n", tstamp(), g_name,
                    inf.proto_ver, inf.fw_ver >> 8, inf.fw_ver & 0xFF,
                    inf.n_modes, inf.sample_rate, g_umsg_max);
@@ -1142,6 +1176,11 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             && FILE_IS_MAGIC(pl[1])
             && !memcmp(pl + 2, FILE_TAG, strlen(FILE_TAG))) {
             store_file(pl + 1, len - 1, FILE_IS_ZIPPED(pl[1]));
+        } else if (tui_active()) {
+            char who[16];
+            snprintf(who, sizeof(who), g_rx_from ? "#%d" : "peer",
+                     g_rx_from);
+            tui_msg(TUI_RXMSG, who, pl + 1, len - 1);
         } else {
             if (g_rx_from)
                 printf("\n%s [%s] << message from %d (%d bytes): ",
@@ -1156,7 +1195,7 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
         fflush(stdout);
         break;
     case UP_EVT_LOG:
-        printf("\n%s [%s] board: %.*s\n> ", tstamp(), g_name, len, pl);
+        tprintf(TUI_EVENT, "\n%s [%s] board: %.*s\n> ", tstamp(), g_name, len, pl);
         fflush(stdout);
         break;
     case UP_EVT_BEACON: {
@@ -1183,7 +1222,7 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             g_ubc_len = 0;
             if (g_ubc_ptype == BC_PT_OPAQUE)
                 g_ubc_file = fopen(BC_RX_PATH, "wb");
-            printf("\n%s [%s] << broadcast starting (ptype %d%s)\n> ",
+            tprintf(TUI_RX, "\n%s [%s] << broadcast starting (ptype %d%s)\n> ",
                    tstamp(), g_name, g_ubc_ptype,
                    g_ubc_ptype == BC_PT_OPAQUE ? ", storing" : "");
         } else if (pl[0] & BC_EOS) {
@@ -1191,17 +1230,17 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             int lo = len >= 5 ? pl[3] | (pl[4] << 8) : 0;
             double snr = len >= 7
                 ? (int16_t)(pl[5] | (pl[6] << 8)) / 256.0 : 0.0;
-            printf("\n%s [%s] << broadcast ended: %d frame(s), %d lost, "
+            tprintf(TUI_RX, "\n%s [%s] << broadcast ended: %d frame(s), %d lost, "
                    "snr %+.1f dB (gaps are NOT repaired)\n", tstamp(),
                    g_name, fo, lo, snr);
             if (g_ubc_file) {
                 fclose(g_ubc_file);
                 g_ubc_file = 0;
-                printf("    stored %ld bytes as %s\n", g_ubc_written,
+                tprintf(TUI_RX, "    stored %ld bytes as %s\n", g_ubc_written,
                        BC_RX_PATH);
                 g_ubc_written = 0;
             } else if (g_ubc_len) {
-                printf("    \"%.*s\"\n", g_ubc_len, g_ubc_text);
+                tprintf(TUI_RX, "    \"%.*s\"\n", g_ubc_len, g_ubc_text);
                 g_ubc_len = 0;
             }
             printf("> ");
@@ -1226,7 +1265,7 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             memcpy(&c, pl + 9, 4); memcpy(&d, pl + 13, 4);
             station_diag_format(pl[0], a, b, c, d, line,
                                 (int)sizeof(line));
-            printf("\n%s [%s] . %s\n> ", tstamp(), g_name, line);
+            tprintf(TUI_DEBUG, "\n%s [%s] . %s\n> ", tstamp(), g_name, line);
             fflush(stdout);
         }
         break;
@@ -1473,22 +1512,25 @@ static int usb_command(char *line)
     if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit"))
         return 0;
     if (!strcmp(cmd, "send") && rest) {
-        usb_submit((const uint8_t *)rest, (int)strlen(rest),
-                   QOS_INTERACTIVE);
-        printf("%s [%s] >> queued %d bytes (interactive)\n", tstamp(),
-               g_name, (int)strlen(rest));
+        int n = (int)strlen(rest);
+        usb_submit((const uint8_t *)rest, n, QOS_INTERACTIVE);
+        if (!tui_active())
+            printf("%s [%s] >> queued %d bytes (interactive)\n", tstamp(),
+                   g_name, n);
+        else if (n <= usb_msg_max())    /* else usb_submit said why not */
+            tui_msg(TUI_TXMSG, g_name, (const uint8_t *)rest, n);
     } else if (!strcmp(cmd, "sendfile") && rest) {
         usb_sendfile(rest);
     } else if (!strcmp(cmd, "bulk") && rest) {
         int n = atoi(rest), i;
         static uint8_t pat[USB_MSG_CAP];
         if (n < 1 || n > usb_msg_max()) {
-            printf("bulk: 1..%d\n", usb_msg_max());
+            tprintf(TUI_ERR, "bulk: 1..%d\n", usb_msg_max());
         } else {
             for (i = 0; i < n; i++)
                 pat[i] = (uint8_t)i;
             usb_submit(pat, n, QOS_BULK);
-            printf("%s [%s] >> queued %d-byte pattern (bulk)\n", tstamp(),
+            tprintf(TUI_TX, "%s [%s] >> queued %d-byte pattern (bulk)\n", tstamp(),
                    g_name, n);
         }
     } else if (!strcmp(cmd, "bcastfile") && rest) {
@@ -1506,16 +1548,16 @@ static int usb_command(char *line)
             }
         }
         if (g_ubcf_f) {
-            printf("bcastfile: a broadcast is already streaming to the "
+            tprintf(TUI_ERR, "bcastfile: a broadcast is already streaming to the "
                    "board\n");
         } else if (!(f = fopen(rest, "rb"))) {
-            printf("bcastfile: cannot open %s\n", rest);
+            tprintf(TUI_ERR, "bcastfile: cannot open %s\n", rest);
         } else {
             fseek(f, 0, SEEK_END);
             sz = ftell(f);
             fseek(f, 0, SEEK_SET);
             if (sz <= 0) {
-                printf("bcastfile: %s is empty\n", rest);
+                tprintf(TUI_ERR, "bcastfile: %s is empty\n", rest);
                 fclose(f);
             } else {
                 if (g_ust_valid && g_ust.peer_state >= 2
@@ -1528,7 +1570,7 @@ static int usb_command(char *line)
                 g_ubcf_len = sz;
                 g_ubcf_off = 0;
                 g_ubcf_rung = rung;
-                printf("%s [%s] broadcasting %s (%ld bytes, raw, no "
+                tprintf(TUI_TX, "%s [%s] broadcasting %s (%ld bytes, raw, no "
                        "delivery guarantee)\n", tstamp(), g_name, rest,
                        sz);
                 usb_pump_bcfile();
@@ -1553,10 +1595,10 @@ static int usb_command(char *line)
         }
         n = (int)strlen(rest);
         if (n > 1022) {
-            printf("bcast: %d bytes exceeds the %d-byte broadcast cap\n",
+            tprintf(TUI_ERR, "bcast: %d bytes exceeds the %d-byte broadcast cap\n",
                    n, 1022);
         } else if (n == 0) {
-            printf("bcast: nothing to send\n");
+            tprintf(TUI_ERR, "bcast: nothing to send\n");
         } else {
             body[0] = BC_PT_TELEMETRY;
             body[1] = (uint8_t)rung;
@@ -1567,7 +1609,7 @@ static int usb_command(char *line)
                 snprintf(rb, sizeof(rb), "the link's own rung");
             else
                 snprintf(rb, sizeof(rb), "rung %d", rung);
-            printf("%s [%s] >> broadcast queued, %d bytes at %s (non-ARQ: "
+            tprintf(TUI_TX, "%s [%s] >> broadcast queued, %d bytes at %s (non-ARQ: "
                    "nothing will be repeated)\n", tstamp(), g_name, n, rb);
         }
     } else if (!strcmp(cmd, "status")) {
@@ -1723,6 +1765,7 @@ static int usb_command(char *line)
     } else if (!strcmp(cmd, "heard")) {
         heard_list();
     } else if (!strcmp(cmd, "help")) {
+        tui_help();
         printf("  send <text> | sendfile <path> | bulk <n> | "
                "bcast [-r <rung>] <text> | bcastfile [-r <rung>] "
                "<path>\n  status | stats | "
@@ -1734,7 +1777,7 @@ static int usb_command(char *line)
                "<rung>] | heard | config beacon_auto 0|1|2, beacon_every "
                "<s>, beacon_rung <r>\n");
     } else {
-        printf("unknown command '%s' -- try help\n", cmd);
+        tprintf(TUI_ERR, "unknown command '%s' -- try help\n", cmd);
     }
     return 1;
 }
@@ -1760,6 +1803,201 @@ static void usb_goodbye(void)
 
 static const char *g_cfg_path;   /* --config: applied at attach */
 
+/* ---------------- full-screen mode (tui.h) ---------------- */
+
+static int g_plain;              /* --plain: never take over the terminal */
+static const char *g_log_path;   /* --log FILE: full-screen transcript */
+
+static const char *const USB_CMDS[] = {
+    "send", "sendfile", "bulk", "bcast", "bcastfile", "status", "stats",
+    "config", "load", "debug", "to", "peers", "callsign", "beacon", "heard",
+    "help", "quit", 0 };
+static const char *const SOCK_CMDS[] = {
+    "send", "sendfile", "bulk", "broadcast", "broadcastfile", "stream",
+    "window", "tries", "compress", "tune", "callsign", "beacon",
+    "beacon_auto", "beacon_every", "beacon_rung", "heard", "to", "peers",
+    "debug", "status", "stats", "help", "quit", 0 };
+
+/* Full-screen only on a terminal, both ways: scripts pipe the console and
+ * parse its plain output. */
+static int want_tui(void)
+{
+    const char *term = getenv("TERM");
+    return !g_plain && isatty(0) && isatty(1) && term && strcmp(term, "dumb");
+}
+
+/* What the user typed, as a command: "/cmd ..." is one, anything else is
+ * a chat message ("send <text>"). 0 = nothing to do. */
+static int tui_to_command(const char *in, char *out, size_t cap)
+{
+    if (in[0] == '/')
+        snprintf(out, cap, "%s", in + 1);
+    else if (in[0])
+        snprintf(out, cap, "send %s", in);
+    else
+        return 0;
+    return 1;
+}
+
+static void tui_help(void)
+{
+    if (!tui_active())
+        return;
+    printf("  full-screen console: type a message and press Enter to send "
+           "it; commands start\n"
+           "  with '/' (/status, /sendfile <path>, /quit).\n"
+           "  keys: Up/Down  history (only lines starting with what is "
+           "typed)\n"
+           "        Tab      completes a /command\n"
+           "        PgUp/PgDn scroll the chat; Home/End on an empty line: "
+           "top/bottom\n"
+           "        F2 or Ctrl-T  events pane: small, large, hidden\n"
+           "        Ctrl-C   clears the line; on an empty line it quits "
+           "(so does Ctrl-D)\n"
+           "  the commands (with a '/' in front):\n");
+}
+
+/* the status panel: every 250 ms, built by the mode's own function */
+static void status_usb(void);
+static void status_socket(void);
+
+static double mono_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+static void tui_status_tick(int usb)
+{
+    static double last;
+    double now;
+    if (!tui_active())
+        return;
+    now = mono_s();
+    if (now - last < 0.25)
+        return;
+    last = now;
+    if (usb)
+        status_usb();
+    else
+        status_socket();
+}
+
+/* the file arriving now, if any (both modes): "" or a status fragment */
+static void rxfile_status(char *b, size_t n)
+{
+    b[0] = 0;
+    if (g_rxfile.f)
+        snprintf(b, n, TUI_L "   receiving " TUI_G "%.120s" TUI_L " part "
+                 TUI_V "%d/%d" TUI_L " (%d B)", g_rxfile.path,
+                 g_rxfile.next_part, g_rxfile.n_parts, g_rxfile.out_total);
+}
+
+static void status_usb(void)
+{
+    static char b[6][600];
+    const char *lines[6];
+    char t1[48], t2[32], t3[16], rf[300];
+    int n = 0, i;
+
+    if (g_uinfo_valid)
+        snprintf(b[n], sizeof(b[n]), TUI_L "board   " TUI_V "%s" TUI_L
+                 "  serial %s   firmware " TUI_V "%d.%d" TUI_L
+                 "  protocol v%d   messages up to " TUI_V "%d B" TUI_L
+                 "   debug %s%s", g_name, usbh_serial(g_usb),
+                 g_uinfo.fw_ver >> 8, g_uinfo.fw_ver & 0xFF,
+                 g_uinfo.proto_ver, g_umsg_max,
+                 g_debug ? TUI_W : TUI_V, g_debug ? "on" : "off");
+    else
+        snprintf(b[n], sizeof(b[n]), TUI_L "board   " TUI_V "%s" TUI_L
+                 "  serial %s   waiting for INFO", g_name,
+                 usbh_serial(g_usb));
+    n++;
+    if (!g_ust_valid) {
+        snprintf(b[n++], sizeof(b[0]), TUI_W "waiting for the board's "
+                 "first status frame (one every 0.5 s)");
+    } else {
+        snprintf(b[n++], sizeof(b[0]), TUI_L "link    " TUI_V "%s" TUI_L
+                 "   SNR " TUI_V "%s" TUI_L "   channel %s%s" TUI_L
+                 "   die " TUI_V "%s",
+                 rung_str(t1, sizeof(t1), g_ust.rung_now, g_ust.rung),
+                 snr_str(t2, sizeof(t2), g_ust.snr_q8 / 256.0, "--"),
+                 g_ust.busy ? TUI_W "BUSY" : TUI_G "idle",
+                 g_ust.pending ? TUI_W "   awaiting ack" : "",
+                 temp_str(t3, sizeof(t3), g_ust.temp_q8));
+        {
+            char who[160] = "", caps[300];
+            if (g_ust.station_id) {
+                if (g_ust.active)
+                    snprintf(who, sizeof(who), TUI_L "station " TUI_V "%d"
+                             TUI_L " sends to " TUI_V "%d" TUI_L
+                             ", talking to " TUI_V "%d" TUI_L "   ",
+                             g_ust.station_id, g_ust.dst, g_ust.active);
+                else
+                    snprintf(who, sizeof(who), TUI_L "station " TUI_V "%d"
+                             TUI_L " sends to " TUI_V "%d" TUI_L
+                             ", talking to nobody yet   ",
+                             g_ust.station_id, g_ust.dst);
+            }
+            if (g_ust.peer_state >= 2) {
+                char mr[16];
+                if (g_ust.peer_max_rung1)
+                    snprintf(mr, sizeof(mr), "%d", g_ust.peer_max_rung1 - 1);
+                else
+                    snprintf(mr, sizeof(mr), "-");
+                snprintf(caps, sizeof(caps), TUI_V "%s%s%s%s%s%s" TUI_L
+                         " messages " TUI_V "%u B" TUI_L "  window "
+                         TUI_V "%u" TUI_L "  ceiling " TUI_V "%s" TUI_L
+                         "%s",
+                         (g_ust.peer_caps & 1) ? "stream " : "",
+                         (g_ust.peer_caps & 2) ? "ext " : "",
+                         (g_ust.peer_caps & 4) ? "ldpc " : "",
+                         (g_ust.peer_caps & 8) ? "burst " : "",
+                         (g_ust.peer_caps & 16) ? "bcast " : "",
+                         (g_ust.peer_caps & 32) ? "bcstats " : "",
+                         g_ust.peer_msg_max, g_ust.peer_win_max, mr,
+                         g_ust.peer_state == 3 ? "  (handshake complete)"
+                                               : "  (awaiting our reply)");
+            } else {
+                snprintf(caps, sizeof(caps), TUI_L "%s",
+                         g_ust.peer_state == 1
+                         ? "did not answer the capability probe: legacy"
+                         : "capabilities unknown until the first bulk "
+                           "transfer");
+            }
+            snprintf(b[n++], sizeof(b[0]), TUI_L "peer    %s%s", who, caps);
+        }
+        snprintf(b[n++], sizeof(b[0]), TUI_L "queues  ctl " TUI_V "%u"
+                 TUI_L "  inter " TUI_V "%u" TUI_L "  bulk " TUI_V "%u",
+                 g_ust.q_ctl, g_ust.q_inter, g_ust.q_bulk);
+        i = (int)strlen(b[n - 1]);
+        if (g_upart_n)
+            i += snprintf(b[n - 1] + i, sizeof(b[0]) - (size_t)i,
+                          TUI_L "   sending " TUI_C "%s" TUI_L " part "
+                          TUI_V "%d/%d", g_upfile, g_upart_sent, g_upart_n);
+        if (g_ubcf_f && i < (int)sizeof(b[0]))
+            i += snprintf(b[n - 1] + i, sizeof(b[0]) - (size_t)i,
+                          TUI_L "   broadcast " TUI_C "%ld/%ld B", g_ubcf_off,
+                          g_ubcf_len);
+        rxfile_status(rf, sizeof(rf));
+        if (i < (int)sizeof(b[0]))
+            snprintf(b[n - 1] + i, sizeof(b[0]) - (size_t)i, "%s", rf);
+        snprintf(b[n++], sizeof(b[0]), TUI_L "frames  tx " TUI_V "%u" TUI_L
+                 "  rx " TUI_V "%u" TUI_L "  timeouts %s%u" TUI_L
+                 "  retransmissions %s%u" TUI_L "  dropped %s%u" TUI_L
+                 "   usb resyncs %u   callsigns heard %d",
+                 g_ust.tx_frames, g_ust.rx_frames,
+                 g_ust.timeouts ? TUI_W : TUI_V, g_ust.timeouts,
+                 g_ust.retransmissions ? TUI_W : TUI_V,
+                 g_ust.retransmissions, g_ust.dropped ? TUI_E : TUI_V,
+                 g_ust.dropped, g_up.resyncs, g_heard_n);
+    }
+    for (i = 0; i < n; i++)
+        lines[i] = b[i];
+    tui_status(lines, n);
+}
+
 static int usb_console(const char *serial)
 {
     uint8_t buf[512];
@@ -1775,6 +2013,11 @@ static int usb_console(const char *serial)
     sigaction(SIGINT, &sa, 0);
     sigaction(SIGTERM, &sa, 0);
     up_parser_init(&g_up);
+    if (want_tui()) {
+        char where[96];
+        snprintf(where, sizeof(where), "board %s", usbh_serial(g_usb));
+        tui_init(g_name, where, g_log_path, USB_CMDS);
+    }
     if (usbh_stale(g_usb))
         printf("[%s] drained %d stale bytes from a previous session\n",
                g_name, usbh_stale(g_usb));
@@ -1784,6 +2027,9 @@ static int usb_console(const char *serial)
     usb_send_frame(UP_CMD_INFO, 0, 0);
     if (g_cfg_path)
         usb_load_cfgf(g_cfg_path);   /* checked in main: it applies */
+    if (tui_active())
+        printf("type a message and press Enter to send it; commands start "
+               "with '/' (/help)\n");
     printf("> ");
     fflush(stdout);
 
@@ -1808,7 +2054,7 @@ static int usb_console(const char *serial)
         }
         n = usbh_read(g_usb, buf, (int)sizeof(buf), 50);
         if (n < 0) {
-            printf("\n[%s] usb read failed -- board unplugged?\n", g_name);
+            tprintf(TUI_ERR, "\n[%s] usb read failed -- board unplugged?\n", g_name);
             usbh_close(g_usb);       /* no goodbye: nobody to say it to */
             g_usb = 0;
             return 0;
@@ -1816,6 +2062,18 @@ static int usb_console(const char *serial)
         if (n > 0)
             up_parser_push(&g_up, buf, n, usb_on_frame, 0);
 
+        if (tui_active()) {
+            char in[1100], cmd[1200];
+            tui_status_tick(1);
+            tui_poll();
+            while (tui_line(in, (int)sizeof(in)))
+                if (tui_to_command(in, cmd, sizeof(cmd))
+                    && !usb_command(cmd)) {
+                    usb_goodbye();
+                    return 0;
+                }
+            continue;
+        }
         FD_ZERO(&rf);
         FD_SET(0, &rf);
         if (select(1, &rf, 0, 0, &tv) > 0) {
@@ -2025,7 +2283,7 @@ static int bc_build_next(void)
                            (int)(sizeof(g_bc_air) / sizeof(g_bc_air[0]))
                                - g_bc_pending);
         if (n <= 0) {
-            printf("%s [%s] broadcast: PHY refused a group at rung %d\n",
+            tprintf(TUI_ERR, "%s [%s] broadcast: PHY refused a group at rung %d\n",
                    tstamp(), g_name, g_bc_rung);
             g_bc_src_off = g_bc_src_len;
             break;
@@ -2059,7 +2317,7 @@ static int bc_start(int rung)
     g_bc_pending = g_bc_sent = 0;
     g_bc_waiting = 0;
     n_tx = (g_bc_src_len + per_tx - 1) / per_tx;
-    printf("\n%s [%s] broadcast starting: %d bytes at rung %d, %d frame(s) "
+    tprintf(TUI_TX, "\n%s [%s] broadcast starting: %d bytes at rung %d, %d frame(s) "
            "per group, ~%d transmission(s), ~%.0f s of air in total "
            "(non-ARQ, nothing will be repeated)\n> ", tstamp(), g_name,
            g_bc_src_len, rung, g_bc_group, n_tx,
@@ -2081,7 +2339,7 @@ static void bc_poll_link(double now)
     if (rung >= BURST_MIN_RUNG && bc_start(rung))
         return;
     if (now > g_bc_deadline) {
-        printf("\n%s [%s] broadcast: gave up after %.0f s -- the link is "
+        tprintf(TUI_ERR, "\n%s [%s] broadcast: gave up after %.0f s -- the link is "
                "still at rung %d, which cannot carry a broadcast\n> ",
                tstamp(), g_name, BC_LINK_TIMEOUT_S, rung);
         fflush(stdout);
@@ -2095,7 +2353,7 @@ static void bc_poll_link(double now)
          * which is what moves the ladder */
         if (station_submit(&g_st, probe, (int)sizeof(probe) - 1,
                            QOS_CONTROL) == 0) {
-            printf("\n%s [%s] broadcast: link at rung %d, probing to bring "
+            tprintf(TUI_EVENT, "\n%s [%s] broadcast: link at rung %d, probing to bring "
                    "it up...\n> ", tstamp(), g_name, rung);
             fflush(stdout);
         }
@@ -2108,7 +2366,7 @@ static void cmd_broadcast_bytes(const uint8_t *data, int len, int rung,
     if (len <= 0)
         return;
     if (len > (int)sizeof(g_bc_src)) {
-        printf("%s [%s] broadcast: %d bytes exceeds the %zu-byte cap\n",
+        tprintf(TUI_ERR, "%s [%s] broadcast: %d bytes exceeds the %zu-byte cap\n",
                tstamp(), g_name, len, sizeof(g_bc_src));
         return;
     }
@@ -2125,7 +2383,7 @@ static void cmd_broadcast_bytes(const uint8_t *data, int len, int rung,
     g_bc_waiting = 1;
     g_bc_deadline = now_t() + BC_LINK_TIMEOUT_S;
     g_bc_next_probe = 0.0;
-    printf("%s [%s] broadcast held: %d bytes waiting for the link (rung %d "
+    tprintf(TUI_TX, "%s [%s] broadcast held: %d bytes waiting for the link (rung %d "
            "cannot carry it); probing the peer, giving up after %.0f s\n",
            tstamp(), g_name, len, rung, BC_LINK_TIMEOUT_S);
 }
@@ -2148,7 +2406,7 @@ static void cmd_broadcastfile(const char *path, int rung)
     size_t got;
 
     if (!f) {
-        printf("%s [%s] broadcastfile: cannot open %s\n", tstamp(), g_name,
+        tprintf(TUI_ERR, "%s [%s] broadcastfile: cannot open %s\n", tstamp(), g_name,
                path);
         return;
     }
@@ -2156,7 +2414,7 @@ static void cmd_broadcastfile(const char *path, int rung)
     sz = ftell(f);
     fseek(f, 0, SEEK_SET);
     if (sz <= 0 || sz > (long)sizeof(buf)) {
-        printf("%s [%s] broadcastfile: %s is %ld bytes, cap is %zu\n",
+        tprintf(TUI_ERR, "%s [%s] broadcastfile: %s is %ld bytes, cap is %zu\n",
                tstamp(), g_name, path, sz, sizeof(buf));
         fclose(f);
         return;
@@ -2164,10 +2422,10 @@ static void cmd_broadcastfile(const char *path, int rung)
     got = fread(buf, 1, (size_t)sz, f);
     fclose(f);
     if (got != (size_t)sz) {
-        printf("%s [%s] broadcastfile: read error\n", tstamp(), g_name);
+        tprintf(TUI_ERR, "%s [%s] broadcastfile: read error\n", tstamp(), g_name);
         return;
     }
-    printf("%s [%s] broadcasting %s (%ld bytes, no delivery guarantee)\n",
+    tprintf(TUI_TX, "%s [%s] broadcasting %s (%ld bytes, no delivery guarantee)\n",
            tstamp(), g_name, path, sz);
     cmd_broadcast_bytes(buf, (int)sz, rung, BC_PT_OPAQUE);
 }
@@ -2188,20 +2446,20 @@ static void cmd_sendfile(const char *path)
 
     base = base ? base + 1 : path;
     if (!f) {
-        printf("%s [%s] sendfile: cannot open %s\n", tstamp(), g_name, path);
+        tprintf(TUI_ERR, "%s [%s] sendfile: cannot open %s\n", tstamp(), g_name, path);
         return;
     }
     fseek(f, 0, SEEK_END);
     fsz = ftell(f);
     fseek(f, 0, SEEK_SET);
     if (fsz < 0 || fsz > FILE_MAX_SRC) {
-        printf("%s [%s] sendfile: %s is %ld bytes, cap is %d\n", tstamp(),
+        tprintf(TUI_ERR, "%s [%s] sendfile: %s is %ld bytes, cap is %d\n", tstamp(),
                g_name, path, fsz, FILE_MAX_SRC);
         fclose(f);
         return;
     }
     if (fsz > 0 && fread(src, 1, (size_t)fsz, f) != (size_t)fsz) {
-        printf("%s [%s] sendfile: read error\n", tstamp(), g_name);
+        tprintf(TUI_ERR, "%s [%s] sendfile: read error\n", tstamp(), g_name);
         fclose(f);
         return;
     }
@@ -2264,7 +2522,7 @@ static void cmd_sendfile(const char *path)
     if (station_pool_free(&g_st) < q_free)
         q_free = station_pool_free(&g_st);
     if (n_parts > 65535 || n_parts > q_free) {
-        printf("%s [%s] sendfile: %s is %ld bytes (%d on air) = %d parts, "
+        tprintf(TUI_ERR, "%s [%s] sendfile: %s is %ld bytes (%d on air) = %d parts, "
                "but only %d queue slots free (max %d bytes now)\n", tstamp(),
                g_name, path, fsz, body_len, n_parts, q_free,
                q_free * FILE_PART_DATA);
@@ -2272,7 +2530,7 @@ static void cmd_sendfile(const char *path)
     }
 
     if (g_st.my_id && !dst) {
-        printf("%s [%s] sendfile: no destination -- 'to N' first\n",
+        tprintf(TUI_ERR, "%s [%s] sendfile: no destination -- 'to N' first\n",
                tstamp(), g_name);
         return;
     }
@@ -2293,18 +2551,18 @@ static void cmd_sendfile(const char *path)
         /* every part to the destination the file started with */
         if (station_submit_to(&g_st, dst, env, head + dlen, QOS_BULK)
             != 0) {
-            printf("%s [%s] sendfile: queue full at part %d\n", tstamp(),
+            tprintf(TUI_ERR, "%s [%s] sendfile: queue full at part %d\n", tstamp(),
                    g_name, p + 1);
             return;
         }
     }
     if (magic == FILE_MAGIC_WZ)
-        printf("%s [%s] queued file '%s' (%ld bytes -> %d on air, %.2fx, "
+        tprintf(TUI_TX, "%s [%s] queued file '%s' (%ld bytes -> %d on air, %.2fx, "
                "%d part%s, burst-ARQ bulk)\n", tstamp(), g_name, base, fsz,
                body_len, (double)fsz / (double)body_len, n_parts,
                n_parts == 1 ? "" : "s");
     else
-        printf("%s [%s] queued file '%s' (%ld bytes, %d part%s, burst-ARQ "
+        tprintf(TUI_TX, "%s [%s] queued file '%s' (%ld bytes, %d part%s, burst-ARQ "
                "bulk)\n", tstamp(), g_name, base, fsz, n_parts,
                n_parts == 1 ? "" : "s");
 }
@@ -2315,7 +2573,7 @@ static void cmd_sendfile(const char *path)
 static void lo_trim(void *ctx, double hz)
 {
     (void)ctx;
-    printf("%s [%s] LO trim %+.1f Hz (accumulated %+.1f Hz)\n", tstamp(),
+    tprintf(TUI_EVENT, "%s [%s] LO trim %+.1f Hz (accumulated %+.1f Hz)\n", tstamp(),
            g_name, hz, station_freq_trim_total(&g_st) + hz);
 }
 
@@ -2351,24 +2609,27 @@ static void handle_command(char *line)
     } else if (!strncmp(line, "send ", 5)) {
         const char *msg = line + 5;
         if (station_submit(&g_st, (const uint8_t *)msg, (int)strlen(msg),
-                           QOS_INTERACTIVE) == 0)
+                           QOS_INTERACTIVE) != 0)
+            tprintf(TUI_ERR, "%s [%s] queue full\n", tstamp(), g_name);
+        else if (tui_active())
+            tui_msg(TUI_TXMSG, g_name, (const uint8_t *)msg,
+                    (int)strlen(msg));
+        else
             printf("%s [%s] queued %zu bytes (interactive)\n", tstamp(),
                    g_name, strlen(msg));
-        else
-            printf("%s [%s] queue full\n", tstamp(), g_name);
     } else if (!strncmp(line, "sendfile ", 9)) {
         cmd_sendfile(line + 9);
     } else if (!strncmp(line, "bulk ", 5)) {
         int n = atoi(line + 5), i;
         uint8_t buf[ST_MSG_MAX];
         if (n < 1 || n > ST_MSG_MAX) {
-            printf("[%s] bulk size 1..%d\n", g_name, ST_MSG_MAX);
+            tprintf(TUI_ERR, "[%s] bulk size 1..%d\n", g_name, ST_MSG_MAX);
             return;
         }
         for (i = 0; i < n; i++)
             buf[i] = (uint8_t)(i * 13 + 7);
         if (station_submit(&g_st, buf, n, QOS_BULK) == 0)
-            printf("[%s] queued %d-byte test pattern (bulk)\n", g_name, n);
+            tprintf(TUI_TX, "[%s] queued %d-byte test pattern (bulk)\n", g_name, n);
     } else if (!strcmp(line, "debug on")) {
         g_debug = 1;
         printf("%s [%s] diagnostic event stream ON\n", tstamp(), g_name);
@@ -2464,11 +2725,109 @@ static void handle_command(char *line)
     } else if (!strcmp(line, "quit") || !strcmp(line, "exit")) {
         exit(0);
     } else if (!strcmp(line, "help") || !strcmp(line, "?")) {
+        tui_help();
         show_help();
     } else if (line[0]) {
-        printf("%s [%s] unknown command '%s' -- type 'help'\n", tstamp(),
+        tprintf(TUI_ERR, "%s [%s] unknown command '%s' -- type 'help'\n", tstamp(),
                g_name, line);
     }
+}
+
+static void status_socket(void)
+{
+    static char b[6][600];
+    const char *lines[6];
+    char t1[32], t2[32], t3[32], t4[16], t5[16], rf[300];
+    link_diag_t ld;
+    double t = now_t(), p = g_busy_acc / BUSY_WIN;
+    int n = 0, i, busy = p > BUSY_RATIO * BUSY_RATIO * g_noise_floor;
+    /* (channel_busy() itself is not called here: its floor tracking
+     * counts calls, and a display must not move it) */
+
+    ctl_diag(&g_st.ctl, t, &ld);
+    if (g_st.my_id)
+        snprintf(t5, sizeof(t5), "%d", g_st.peer_id);
+    snprintf(b[n++], sizeof(b[0]), TUI_L "station " TUI_V "%s" TUI_L
+             "   audio clock " TUI_V "%.1f s" TUI_L "   %s%s%s%s" TUI_L
+             "   debug %s%s",
+             g_name, t,
+             g_st.my_id ? "id " TUI_V : "addressing off",
+             g_st.my_id ? (snprintf(t4, sizeof(t4), "%d", g_st.my_id), t4)
+                        : "",
+             g_st.my_id ? TUI_L " sends to " TUI_V : "",
+             g_st.my_id ? (snprintf(t3, sizeof(t3), "%d, talking to %s",
+                                    g_st.default_dst,
+                                    g_st.peer_id ? t5 : "nobody yet"), t3)
+                        : "",
+             g_debug ? TUI_W : TUI_V, g_debug ? "on" : "off");
+    if (g_txing)
+        snprintf(t1, sizeof(t1), TUI_E "TRANSMITTING" TUI_L " %.1f s left",
+                 g_tx_end_t - t);
+    else
+        snprintf(t1, sizeof(t1), "%s", busy ? TUI_W "BUSY" : TUI_G "idle");
+    snprintf(b[n++], sizeof(b[0]), TUI_L "channel %s" TUI_L "   level "
+             TUI_V "%+.1f dB" TUI_L " over the floor (busy above %.1f dB)"
+             "   last frame SNR " TUI_V "%s" TUI_L "  CFO " TUI_V
+             "%+.1f Hz", t1, 10.0 * log10(p / g_noise_floor + 1e-9),
+             20.0 * log10(BUSY_RATIO),
+             snr_str(t2, sizeof(t2), g_last_snr, "--"), g_last_cfo);
+    snprintf(b[n++], sizeof(b[0]), TUI_L "link    rung " TUI_V "%s" TUI_L
+             "%s  peer asks " TUI_V "%d" TUI_L "  we ask " TUI_V "%d"
+             TUI_L "  cap " TUI_V "%s" TUI_L "  losses %s%d" TUI_L
+             "  SNR peer " TUI_V "%s" TUI_L " ours " TUI_V "%s" TUI_L
+             "  heard %s ago",
+             ld.rung < 0 ? "none yet"
+                         : (snprintf(t4, sizeof(t4), "%d", ld.rung), t4),
+             ld.rung < 0 ? ""
+                         : (snprintf(t5, sizeof(t5), " (%.0f bit/s)",
+                                     ladder_rate(ld.rung)), t5),
+             ld.peer_req, ld.my_req, cap_str(t3, sizeof(t3), ld.cap),
+             ld.losses ? TUI_W : TUI_V, ld.losses,
+             snr_str(t1, sizeof(t1), ld.peer_report_db, "--"),
+             snr_str(t2, sizeof(t2), ld.filtered_snr, "--"),
+             age_str(rf, sizeof(rf), ld.rx_age_s));
+    snprintf(b[n++], sizeof(b[0]), TUI_L "queues  ctl " TUI_V "%d" TUI_L
+             "  inter " TUI_V "%d" TUI_L "  bulk " TUI_V "%d" TUI_L "%s"
+             "   delivered " TUI_V "%d" TUI_L "   store " TUI_V "%d/%d",
+             g_st.qcount[0], g_st.qcount[1], g_st.qcount[2],
+             g_st.pending.active ? TUI_W "   awaiting ack" : "",
+             g_st.delivered_n, g_st.pool_used, ST_POOL_SLOTS);
+    snprintf(b[n++], sizeof(b[0]), TUI_L "frames  tx " TUI_V "%d" TUI_L
+             "  rx " TUI_V "%d" TUI_L "  timeouts %s%d" TUI_L
+             "  retransmissions %s%d" TUI_L "  dropped %s%d" TUI_L
+             "   decoded " TUI_V "%d" TUI_L " of %d receiver events",
+             g_st.stats.tx_frames, g_st.stats.rx_frames,
+             g_st.stats.timeouts ? TUI_W : TUI_V, g_st.stats.timeouts,
+             g_st.stats.retransmissions ? TUI_W : TUI_V,
+             g_st.stats.retransmissions,
+             g_st.stats.dropped ? TUI_E : TUI_V, g_st.stats.dropped,
+             g_rx_ok, g_rx_events);
+    rxfile_status(rf, sizeof(rf));
+    i = snprintf(b[n], sizeof(b[0]), TUI_L "transit%s", rf);
+    if (g_bc_waiting)
+        i += snprintf(b[n] + i, sizeof(b[0]) - (size_t)i, TUI_W
+                      "   broadcast held" TUI_L " for the link (%d B)",
+                      g_bc_src_len);
+    else if (g_bc_src_off < g_bc_src_len)
+        i += snprintf(b[n] + i, sizeof(b[0]) - (size_t)i, TUI_L
+                      "   broadcasting " TUI_C "%d/%d B" TUI_L " at rung %d",
+                      g_bc_src_off, g_bc_src_len, g_bc_rung);
+    if (g_bc_frames && i < (int)sizeof(b[0]))
+        i += snprintf(b[n] + i, sizeof(b[0]) - (size_t)i, TUI_L
+                      "   broadcast in " TUI_G "%d frames" TUI_L ", %d lost",
+                      g_bc_frames, g_bc_lost);
+    if (g_ident.set && i < (int)sizeof(b[0])) {
+        char call[BEACON_CALL_MAX + 1], qth[7];
+        if (ident_text(&g_ident, call, qth) == 0)
+            i += snprintf(b[n] + i, sizeof(b[0]) - (size_t)i, TUI_L
+                          "   callsign " TUI_V "%s %s", call, qth);
+    }
+    if (!strcmp(b[n], TUI_L "transit"))
+        snprintf(b[n], sizeof(b[0]), TUI_L "transit nothing in flight");
+    n++;
+    for (i = 0; i < n; i++)
+        lines[i] = b[i];
+    tui_status(lines, n);
 }
 
 /* ---------------- main loop ---------------- */
@@ -2483,6 +2842,25 @@ int main(int argc, char **argv)
                           phy_build_burst, 0 };
     int16_t chunk[4096];
 
+    {   /* --plain and --log FILE, anywhere on the line */
+        int i;
+        for (i = 1; i < argc; i++) {
+            int take = 0;
+            if (!strcmp(argv[i], "--plain")) {
+                g_plain = 1;
+                take = 1;
+            } else if (!strcmp(argv[i], "--log") && i + 1 < argc) {
+                g_log_path = argv[i + 1];
+                take = 2;
+            }
+            if (take) {
+                memmove(argv + i, argv + i + take,
+                        (size_t)(argc - i - take + 1) * sizeof(*argv));
+                argc -= take;
+                i--;
+            }
+        }
+    }
     {   /* --config FILE / --check-config FILE, anywhere on the line */
         int i, check = 0;
         for (i = 1; i < argc; i++) {
@@ -2535,7 +2913,11 @@ int main(int argc, char **argv)
                 "                                   USB modem mode; FILE is applied"
                 " at attach\n"
                 "       %s --check-config FILE      check a config file, no board\n"
-                "       %s --list                   enumerate USB modems\n",
+                "       %s --list                   enumerate USB modems\n"
+                "  on a terminal the console is full-screen (status, events,"
+                " chat);\n"
+                "  --plain keeps the line console, --log FILE keeps a full"
+                " transcript\n",
                 argv[0], argv[0], argv[0], argv[0]);
         return 1;
     }
@@ -2629,8 +3011,18 @@ int main(int argc, char **argv)
                         "for a mode's tone window\n", g_name);
         return 1;
     }
-    printf("[%s] connected to %s -- protocol bootstraps at EXTREME; "
-           "type 'send <text>'\n> ", g_name, argv[1]);
+    if (want_tui()) {
+        char where[300];
+        snprintf(where, sizeof(where), "socket %s", argv[1]);
+        tui_init(g_name, where, g_log_path, SOCK_CMDS);
+    }
+    if (tui_active())
+        printf("[%s] connected to %s -- protocol bootstraps at EXTREME\n"
+               "type a message and press Enter to send it; commands start "
+               "with '/' (/help)\n", g_name, argv[1]);
+    else
+        printf("[%s] connected to %s -- protocol bootstraps at EXTREME; "
+               "type 'send <text>'\n> ", g_name, argv[1]);
     fflush(stdout);
 
     for (;;) {
@@ -2639,8 +3031,11 @@ int main(int argc, char **argv)
         FD_ZERO(&rf);
         FD_SET(g_fd, &rf);
         FD_SET(0, &rf);
-        if (select(g_fd + 1, &rf, 0, 0, &tv) < 0)
+        if (select(g_fd + 1, &rf, 0, 0, &tv) < 0) {
+            if (errno == EINTR)
+                continue;   /* a signal: the full-screen resize handler */
             break;
+        }
 
         if (FD_ISSET(g_fd, &rf)) {
             ssize_t got = read(g_fd, chunk, sizeof(chunk));
@@ -2726,7 +3121,7 @@ int main(int argc, char **argv)
                     if (g_debug && ev.type != 1) {
                         static const char *why[] = {
                             "?", "header CRC", "bad ver", "data CRC" };
-                        printf("%s [%s] dbg t=%.1f %-12s mode=%d (%s)\n",
+                        tprintf(TUI_DEBUG, "%s [%s] dbg t=%.1f %-12s mode=%d (%s)\n",
                                tstamp(), g_name, now_t(), "RX_FAIL", m,
                                why[ev.type >= -3 && ev.type < 0
                                    ? -ev.type : 0]);
@@ -2839,7 +3234,7 @@ int main(int argc, char **argv)
                             g_bc_left[m] = 0;
                         if (flags & 0x40) {
                             long total = g_bc_written + g_bc_len;
-                            printf("\n%s [%s] << broadcast: %ld bytes, "
+                            tprintf(TUI_RX, "\n%s [%s] << broadcast: %ld bytes, "
                                    "%d frames, %d lost, snr %+.1f dB\n",
                                    tstamp(), g_name, total, g_bc_frames,
                                    g_bc_lost, ev.snr_db);
@@ -2849,17 +3244,17 @@ int main(int argc, char **argv)
                                  * nothing was retransmitted */
                                 fclose(g_bc_file);
                                 g_bc_file = NULL;
-                                printf("    stored %ld bytes as %s"
+                                tprintf(TUI_RX, "    stored %ld bytes as %s"
                                        " (%d of the frames sent arrived;"
                                        " gaps are NOT repaired)\n> ",
                                        g_bc_written, BC_RX_PATH,
                                        g_bc_frames);
                             } else if (g_bc_ptype == BC_PT_OPAQUE) {
-                                printf("    NOT stored: %s could not be"
+                                tprintf(TUI_ERR, "    NOT stored: %s could not be"
                                        " opened (see the error above)\n> ",
                                        BC_RX_PATH);
                             } else {
-                                printf("    \"%.*s\"%s\n> ", g_bc_len,
+                                tprintf(TUI_RX, "    \"%.*s\"%s\n> ", g_bc_len,
                                        g_bc_asm,
                                        g_bc_trunc ? "  [truncated: text"
                                                     " buffer full]" : "");
@@ -2896,7 +3291,7 @@ int main(int argc, char **argv)
                 int busy = channel_busy();
                 static int prev_busy = -1;
                 if (g_debug && busy != prev_busy) {
-                    printf("%s [%s] dbg t=%.1f %-12s rms^2=%.3g "
+                    tprintf(TUI_DEBUG, "%s [%s] dbg t=%.1f %-12s rms^2=%.3g "
                            "floor=%.3g\n", tstamp(), g_name, now_t(),
                            busy ? "CS_BUSY" : "CS_IDLE",
                            g_busy_acc / BUSY_WIN, g_noise_floor);
@@ -2923,7 +3318,7 @@ int main(int argc, char **argv)
                     if (nf > 0) {
                         g_tx_is_id = 1;
                         ident_note_id(&g_ident, now_t());
-                        printf("%s [%s] >> callsign beacon at rung %d "
+                        tprintf(TUI_EVENT, "%s [%s] >> callsign beacon at rung %d "
                                "(%.1f s air time)\n> ", tstamp(), g_name, r,
                                (double)nf / FS);
                         fflush(stdout);
@@ -2943,7 +3338,7 @@ int main(int argc, char **argv)
                                (size_t)nf * sizeof(int16_t));
                         g_bc_pending = 0;
                         g_bc_sent = 1;
-                        printf("%s [%s] >> broadcast %d/%d bytes, %.1f s "
+                        tprintf(TUI_EVENT, "%s [%s] >> broadcast %d/%d bytes, %.1f s "
                                "air\n> ", tstamp(), g_name, g_bc_src_off,
                                g_bc_src_len, (double)nf / FS);
                         fflush(stdout);
@@ -2965,7 +3360,7 @@ int main(int argc, char **argv)
                     g_txing = 1;
                     g_tx_end_t = now_t() + (double)nf / FS;
                     if (!g_tx_is_id) {
-                        printf("%s [%s] >> frame at rung %d (%.1f s air "
+                        tprintf(TUI_EVENT, "%s [%s] >> frame at rung %d (%.1f s air "
                                "time)\n> ", tstamp(), g_name,
                                g_st.stats.last_rung, (double)nf / FS);
                         fflush(stdout);
@@ -2974,7 +3369,14 @@ int main(int argc, char **argv)
             }
         }
 
-        if (FD_ISSET(0, &rf)) {
+        if (tui_active()) {
+            char in[1100], cmd[1200];
+            tui_status_tick(0);
+            tui_poll();
+            while (tui_line(in, (int)sizeof(in)))
+                if (tui_to_command(in, cmd, sizeof(cmd)))
+                    handle_command(cmd);
+        } else if (FD_ISSET(0, &rf)) {
             /* raw read + our own line splitting: fgets() would pull the
              * whole readable block into stdio's buffer and hand back only
              * the first line, and select() cannot see what is already

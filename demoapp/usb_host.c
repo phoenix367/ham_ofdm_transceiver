@@ -204,7 +204,10 @@ int usbh_read(usbh_t *u, void *buf, int cap, int timeout_ms)
     int got = 0;
     int rc = libusb_bulk_transfer(u->dev, EP_IN, buf, cap, &got,
                                   timeout_ms < 1 ? 1 : (unsigned)timeout_ms);
-    if (rc == 0 || rc == LIBUSB_ERROR_TIMEOUT)
+    /* INTERRUPTED: a signal (the full-screen console's resize handler)
+     * cut the wait short -- nothing is wrong with the board */
+    if (rc == 0 || rc == LIBUSB_ERROR_TIMEOUT
+        || rc == LIBUSB_ERROR_INTERRUPTED)
         return got;
     return -1;
 }
@@ -225,7 +228,8 @@ int usbh_write(usbh_t *u, const void *buf, int n)
                                       n, &done, USBH_WRITE_TIMEOUT_MS);
         if (rc == 0 && done == n)
             return n;
-        if (rc != LIBUSB_ERROR_TIMEOUT || done != 0)
+        if ((rc != LIBUSB_ERROR_TIMEOUT && rc != LIBUSB_ERROR_INTERRUPTED)
+            || done != 0)
             break;
     }
     return -1;

@@ -11,7 +11,8 @@ adaptation, simplex access from `cport/station.c`).
 | File | Role |
 |---|---|
 | `driver.py` | virtual channel daemon: exposes the devices, moves 12 kHz int16 audio in paced ticks, applies propagation delay + Rayleigh fading + AWGN, enforces half-duplex |
-| `app.c` → `build/ofdm_console` | the console station app: virtual-channel mode (runs the whole stack locally) and `--usb` mode (terminal onto a board's own station) |
+| `app.c` → `build/ofdm_console` | the console station app: virtual-channel mode (runs the whole stack locally) and `--usb` mode (terminal onto a board's own station). Full-screen on a terminal, a line console when piped ([console.md](../docs/console.md#full-screen-mode)) |
+| `tui.c`, `tui.h` | the console's full-screen mode (ncursesw; without it the build makes a line-only console) |
 | `chanctl.py` | channel configuration CLI (third device) |
 | `smoke_test.sh` | automated end-to-end test at 25× time scale |
 | `board_console.py` | the same console against a **real board**, chosen by USB serial |

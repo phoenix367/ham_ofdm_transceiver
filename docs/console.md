@@ -24,6 +24,68 @@ reports). Serial may be omitted when exactly one board is attached; the
 default console name is the serial's head (both boards of a wafer share
 the tail).
 
+## Full-screen mode
+
+On a terminal the console takes the whole screen. Both modes get the
+same layout:
+
+```
+ ofdm_console · S1 · socket /tmp/ofdmchan/s1.sock               18:12:43   title, clock
+ station S1   audio clock 142.6 s   addressing off   debug on              status: live,
+ channel idle   level +1.2 dB over the floor   last frame SNR +22.5 dB     redrawn as it
+ link    rung 12 (1059 bit/s)  peer asks 12  we ask 12  cap 12  losses 0   changes
+ ...
+── events ───────────────────────────────────────────── F2/Ctrl-T: size ─
+18:12:41 >> frame at rung 7 (0.8 s air time)                               frames keyed,
+18:12:41 dbg t=136.1 RX_FAIL      mode=1 (header CRC)                      board log, debug
+── chat ──────────────────── PgUp/PgDn scroll  Up/Down history  Tab completes ─
+18:12:10 S1: hello from S1, привет!                                        sent: cyan
+18:12:33 peer: Привет от S2: the link works both ways                      received: green
+> _                                                                        the input line
+```
+
+- **Status.** USB mode shows the board, link, peer, queues and frame
+  counters from the status frame the board pushes every 0.5 s. Socket
+  mode shows the same from this process's own station, plus carrier
+  sense. Both add whatever is in transit: a file part by part, or a
+  broadcast.
+- **Events.** The link chatter and the debug stream go here, never into
+  the chat. That covers every keyed frame, the board's log lines, file
+  part progress and `debug on` output. Timeouts, failures and drops show
+  in yellow.
+- **Chat.** Sent messages are cyan and received ones green (`#3` when
+  addressing names the sender). Other text is coloured too: files,
+  broadcasts and beacons that arrived are green, transfers queued are
+  cyan, errors red, and command replies stay plain.
+  - Text from the peer is sanitised: no control character reaches the
+    terminal.
+  - A binary payload (a `bulk` pattern) shows as its size.
+- **Input.** Text you type is a message: Enter sends it (`send`).
+  - A command starts with `/`: `/status`, `/sendfile notes.txt`,
+    `/to 3`, `/quit`. The command tables below apply unchanged, with
+    the `/` added.
+  - `/help` lists the keys first.
+
+| key | does |
+|---|---|
+| Up / Down | history; with text typed, only the lines that start with it |
+| Tab | completes a `/command` (lists the candidates when ambiguous) |
+| PgUp / PgDn | scroll the chat; Home / End on an empty line: top / bottom |
+| F2 or Ctrl-T | events pane: small, large, hidden |
+| Ctrl-A / E, Ctrl-U / K / W | start / end of line, delete to start / end / previous word |
+| Ctrl-C | clears the line; on an empty line it quits, as does Ctrl-D |
+
+- **History** is kept in `~/.ofdm_console_history` (`OFDM_CONSOLE_HISTORY`
+  overrides it), the last 1000 lines.
+- **On quitting** the terminal is restored and the last 40 chat lines
+  are printed, so the conversation stays in the scrollback.
+- **`--log FILE`** appends a full transcript of both panes.
+- **When it is used.** Only when stdin and stdout are both terminals.
+  Piped or redirected, or with `--plain`, the console is the line
+  console it always was, with byte-identical output (scripts, the
+  benchmark and `smoke_test.sh` parse it). A build without ncursesw is
+  line-only.
+
 ## Commands
 
 Delivered transfers (ARQ: tracked and retransmitted until acknowledged,

@@ -1,0 +1,80 @@
+/* tui.h -- ofdm_console's full-screen mode (ncursesw).
+ *
+ * The screen is split in two: the upper part is the station's live
+ * status (redrawn as it changes) over a pane of link events and debug
+ * output; the lower part is the chat -- messages sent and received in
+ * their own colours, with scrollback -- above a line editor with history.
+ *
+ * Only on a terminal. tui_init() is called only when stdin AND stdout
+ * are TTYs, because scripts pipe the console and parse its plain output,
+ * which must stay byte-identical (smoke_test.sh, the drive-boards runs).
+ * Built without ncursesw (Makefile: no pkg-config ncursesw) this is a
+ * stub whose tui_init() always refuses, and the console runs plain.
+ *
+ * How output reaches the panes: once active, stdout and stderr are
+ * replaced by streams that cut what the app prints into lines and file
+ * each line by the KIND set with tui_kind() when its first character
+ * was printed (TUI_SYS when none was set). The app's "> " prompts are
+ * dropped -- the input line is the prompt. So most of the app keeps
+ * printing exactly what it prints in plain mode; only the classification
+ * is added, plus tui_msg() for the chat messages themselves. */
+#ifndef TUI_H
+#define TUI_H
+
+#include <stdint.h>
+
+enum {
+    TUI_SYS,    /* command replies and notices: chat pane, plain colour */
+    TUI_EVENT,  /* link activity (frames keyed, board log): events pane */
+    TUI_DEBUG,  /* the diagnostic stream: events pane, dim */
+    TUI_RX,     /* something arrived (file, broadcast, beacon): chat */
+    TUI_TX,     /* something queued or sent (file, broadcast): chat */
+    TUI_ERR,    /* an error: chat, red. Everything on stderr is one */
+    TUI_RXMSG,  /* a received chat message (tui_msg) */
+    TUI_TXMSG   /* a sent chat message (tui_msg) */
+};
+
+/* Status-line markup: tui_status() lines may switch colour with these
+ * (adjacent string literals: TUI_L "rung " TUI_V "%d"). */
+#define TUI_N "\x01n"   /* normal */
+#define TUI_L "\x01l"   /* a label: dim */
+#define TUI_V "\x01v"   /* a value: bold */
+#define TUI_G "\x01g"   /* good: green */
+#define TUI_W "\x01w"   /* attention: yellow */
+#define TUI_E "\x01e"   /* bad: red */
+#define TUI_C "\x01c"   /* ours / outgoing: cyan */
+
+/* Take over the terminal. `name` and `where` go in the title bar;
+ * `log_path` (may be NULL) receives every line, both panes, as plain
+ * text; `commands` is the NULL-terminated list Tab completes after "/".
+ * Returns 0 when active, -1 (nothing changed) when the terminal cannot
+ * be driven or the build has no ncursesw. */
+int tui_init(const char *name, const char *where, const char *log_path,
+             const char *const *commands);
+int tui_active(void);
+
+/* Classify what is printed next (lines whose first character comes
+ * after this call); TUI_SYS ends a classification. */
+void tui_kind(int kind);
+
+/* A chat message, sent (TUI_TXMSG) or received (TUI_RXMSG), from `who`.
+ * The text is sanitised (control characters, invalid UTF-8); a payload
+ * that is mostly not text shows as its size. */
+void tui_msg(int kind, const char *who, const uint8_t *text, int len);
+
+/* Replace the status panel: n lines with TUI_* markup. Redrawn only if
+ * something changed. */
+void tui_status(const char *const *lines, int n);
+
+/* Read the keyboard and redraw; call on every pass of the main loop. */
+void tui_poll(void);
+
+/* The next line the user entered, as typed (UTF-8): 1, or 0 for none.
+ * Ctrl-C or Ctrl-D on an empty line, and SIGTERM/SIGHUP, enter "/quit". */
+int tui_line(char *out, int cap);
+
+/* Give the terminal back (also runs at exit): the screen is restored and
+ * the chat's last lines are printed so the conversation stays visible. */
+void tui_shutdown(void);
+
+#endif
