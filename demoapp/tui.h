@@ -60,9 +60,21 @@ int tui_active(void);
 void tui_kind(int kind);
 
 /* A chat message, sent (TUI_TXMSG) or received (TUI_RXMSG), from `who`.
- * The text is sanitised (control characters, invalid UTF-8); a payload
- * that is mostly not text shows as its size. */
+ * The text is sanitised (control characters, invalid UTF-8) except that
+ * a newline breaks the line; a payload that is mostly not text shows as
+ * its size. */
 void tui_msg(int kind, const char *who, const uint8_t *text, int len);
+
+/* The longest line the input field holds: bytes of UTF-8 with every
+ * collapsed paste expanded. A tui_line() buffer needs one more. */
+#define TUI_INPUT_MAX 8192
+
+/* The largest MESSAGE the station takes, in bytes. A chat line (one not
+ * starting with '/') is held to it: typing stops there, a paste is cut
+ * to fit, and Enter refuses a line that has outgrown it -- the limit can
+ * shrink under typed text (a board learns its peer's). 0 = only
+ * TUI_INPUT_MAX. Cheap: call it on every pass. */
+void tui_input_limit(int bytes);
 
 /* Replace the status panel: n lines with TUI_* markup. Redrawn only if
  * something changed. */
@@ -71,8 +83,10 @@ void tui_status(const char *const *lines, int n);
 /* Read the keyboard and redraw; call on every pass of the main loop. */
 void tui_poll(void);
 
-/* The next line the user entered, as typed (UTF-8): 1, or 0 for none.
- * Ctrl-C or Ctrl-D on an empty line, and SIGTERM/SIGHUP, enter "/quit". */
+/* The next line the user entered (UTF-8; it may hold newlines, and a
+ * collapsed paste comes back whole): 1, or 0 for none. `cap` should be
+ * TUI_INPUT_MAX + 1. Ctrl-C or Ctrl-D on an empty line, and
+ * SIGTERM/SIGHUP, enter "/quit". */
 int tui_line(char *out, int cap);
 
 /* Give the terminal back (also runs at exit): the screen is restored and

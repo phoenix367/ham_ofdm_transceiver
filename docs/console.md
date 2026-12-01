@@ -42,7 +42,9 @@ same layout:
 ── chat ──────────────────── PgUp/PgDn scroll  Up/Down history  Tab completes ─
 18:12:10 S1: hello from S1, привет!                                        sent: cyan
 18:12:33 peer: Привет от S2: the link works both ways                      received: green
-> _                                                                        the input line
+── Enter sends  Ctrl-J or Alt-Enter: new line ──────────── 2104 / 4096 bytes ─  a message's size
+> see the log: [Pasted text #1 +41 lines]                                  the input: it grows
+  and tell me what you think_                                              upward, 10 rows at most
 ```
 
 - **Status.** USB mode shows the board, link, peer, queues and frame
@@ -112,18 +114,47 @@ same layout:
     `/to 3`, `/quit`. The command tables below apply unchanged, with
     the `/` added.
   - `/help` lists the keys first.
+  - **Several lines.** Ctrl-J, Alt-Enter, or `\` then Enter starts a new
+    line. Shift-Enter does too where the terminal tells it from Enter
+    (xterm's modifyOtherKeys, the CSI-u protocol); most send a plain
+    Enter for it. The field wraps to the screen and grows upward to 10
+    rows, then scrolls, with an arrow at the edge that hides lines. The
+    newlines travel in the message, and the far console shows them as
+    line breaks. A trailing new line is dropped.
+  - **Pastes.** A paste is text, never Enter: its new lines stay inside
+    the message. The console turns on the terminal's bracketed paste;
+    without it, keys that arrive in one burst with a CR inside are taken
+    as a paste, so twenty pasted lines cannot become twenty
+    transmissions. A paste over 800 characters or 5 lines shows as one
+    token, `[Pasted text #1 +41 lines]`. The cursor steps over it,
+    Backspace deletes it whole, and Enter sends the full text in its
+    place. History keeps it collapsed.
+  - **The size limit.** A message is held to what the station carries
+    in one message: the board's limit and its peer's, whichever is
+    smaller (3328 bytes between two radio boards), or 4096 in socket
+    mode. The rule above the input counts the bytes, yellow from 90 %
+    and red over the limit. At the limit typing stops. A longer paste
+    is cut to fit, and a note gives the size it had. The limit can
+    shrink under text already typed, when a board learns a smaller
+    peer; Enter then refuses the line and keeps it. A `/command` is
+    held only to the field's own 8192 bytes. For anything longer, use
+    `/sendfile`.
 
 | key | does |
 |---|---|
-| Up / Down | history; with text typed, only the lines that start with it |
+| Enter | sends; after a `\` it starts a new line instead |
+| Ctrl-J, Alt-Enter | a new line in the message |
+| Up / Down | move between the input's lines; past the first or last one, history (with text typed, only the lines that start with it) |
 | Tab | completes a `/command` (lists the candidates when ambiguous) |
 | PgUp / PgDn | scroll the chat; Home / End on an empty line: top / bottom |
 | F2 or Ctrl-T | events pane: small, large, hidden |
-| Ctrl-A / E, Ctrl-U / K / W | start / end of line, delete to start / end / previous word |
-| Ctrl-C | clears the line; on an empty line it quits, as does Ctrl-D |
+| Ctrl-A / E, Ctrl-U / K / W | start / end of the line, delete to its start / end (at the edge: join lines) / the previous word |
+| Ctrl-C | clears the input; on an empty one it quits, as does Ctrl-D |
 
 - **History** is kept in `~/.ofdm_console_history` (`OFDM_CONSOLE_HISTORY`
-  overrides it), the last 1000 lines.
+  overrides it), the last 1000 entries. One entry is one line of the
+  file: a new line inside it is stored as 0x1F, and a collapsed paste
+  sits between two 0x1D bytes.
 - **On quitting** the terminal is restored and the last 40 chat lines
   are printed, so the conversation stays in the scrollback.
 - **`--log FILE`** appends a full transcript of both panes.

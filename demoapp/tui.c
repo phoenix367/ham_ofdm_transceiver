@@ -33,6 +33,7 @@ void tui_msg(int k, const char *w, const uint8_t *t, int n)
     (void)k; (void)w; (void)t; (void)n;
 }
 void tui_status(const char *const *l, int n) { (void)l; (void)n; }
+void tui_input_limit(int b) { (void)b; }
 void tui_poll(void) {}
 int tui_line(char *o, int c) { (void)o; (void)c; return 0; }
 void tui_shutdown(void) {}
@@ -42,6 +43,7 @@ void tui_shutdown(void) {}
 #include <curses.h>
 #include <locale.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,7 +57,16 @@ void tui_shutdown(void) {}
 #define EVT_MAX 2000        /* events kept (only the newest are shown) */
 #define STATUS_MAX 12
 #define STATUS_LEN 600
-#define IN_MAX 1000         /* input line, characters */
+#define IN_MAX TUI_INPUT_MAX /* input field, characters (and bytes) */
+#define IN_ROWS_MAX 10      /* rows the input field grows to */
+#define PASTE_MAX 32        /* collapsed pastes in one input */
+#define PASTE_CHARS 800     /* a paste longer than this ... */
+#define PASTE_LINES 5       /* ... or with more lines than this collapses */
+#define PASTE_KEEP (IN_MAX * 4) /* characters of one paste kept */
+#define PH0 0xE000          /* paste slot k shows as PH0 + k in the input
+                             * (Private Use Area, refused when typed) */
+#define H_NL '\x1f'         /* history file: a newline inside an entry */
+#define H_PASTE '\x1d'      /* history file: brackets a collapsed paste */
 #define HIST_MAX 1000
 #define QUEUE_MAX 32        /* entered lines not yet taken by the app */
 #define ROW_MAX 400         /* rows one chat line may wrap to */
@@ -63,6 +74,16 @@ void tui_shutdown(void) {}
 
 /* colour pairs */
 enum { P_DIM = 1, P_RX, P_TX, P_ERR, P_WARN, P_TITLE, P_EVT };
+
+/* our own key codes (define_key), far above any ncurses assigns to a
+ * terminal's extended keys; the key trie stores them as unsigned short */
+enum { K_PASTE_BEGIN = KEY_MAX + 0x1000, K_PASTE_END, K_NEWLINE };
+
+/* a paste collapsed to one character of the input */
+typedef struct {
+    char *text;          /* UTF-8, newlines as '\n'; NULL = slot free */
+    int bytes, chars, lines, id, cut;
+} paste_t;
 
 typedef struct {
     int kind;
@@ -103,11 +124,19 @@ static struct {
     int unseen;                     /* lines that arrived while scrolled */
     int evt_mode;                   /* 0 small, 1 large, 2 hidden */
     wchar_t in[IN_MAX + 1];
-    int in_len, in_cur, in_off;
+    int in_len, in_cur;
+    int in_top;                     /* first input row shown */
+    int want_col, vert;             /* Up/Down keep their column */
+    int limit;                      /* a message's bytes; 0 = IN_MAX */
+    paste_t paste[PASTE_MAX];
+    int paste_id;                   /* the last "#n" given out */
+    int pasting;                    /* 1 bracketed, 2 a burst of keys */
+    double paste_t;                 /* the last pasted character */
+    wchar_t *pbuf;                  /* the paste arriving */
+    int pbuf_n, pbuf_cap, pbuf_more; /* more = bytes past PASTE_KEEP */
     char *hist[HIST_MAX];
     int hist_n, hist_pos;
-    wchar_t draft[IN_MAX + 1];
-    int draft_len;
+    char *draft;                    /* the input before Up, encoded */
     char hist_path[512];
     char *queue[QUEUE_MAX];
     int q_head, q_n;
@@ -138,8 +167,9 @@ static void now_ts(char out[9])
 /* UTF-8 bytes -> a printable wide string. Text from the PEER reaches the
  * screen through here (messages, file names, broadcast text), so no
  * control character may survive it: a received escape sequence would
- * otherwise drive this terminal. */
-static wchar_t *to_wcs(const char *s, int len)
+ * otherwise drive this terminal. keep_nl lets '\n' through (a message's
+ * own line breaks; the chat layout breaks the row there) and drops CR. */
+static wchar_t *to_wcs_nl(const char *s, int len, int keep_nl)
 {
     wchar_t *w = malloc(((size_t)len * 4 + 1) * sizeof(wchar_t));
     mbstate_t st;
@@ -159,7 +189,10 @@ static wchar_t *to_wcs(const char *s, int len)
         if (r == 0)
             r = 1;                  /* an embedded NUL */
         i += (int)r;
-        if (c == L'\t') {
+        if (keep_nl && (c == L'\n' || c == L'\r')) {
+            if (c == L'\n')
+                w[o++] = L'\n';
+        } else if (c == L'\t') {
             int k;
             for (k = 0; k < 4; k++)
                 w[o++] = L' ';
@@ -171,6 +204,11 @@ static wchar_t *to_wcs(const char *s, int len)
     }
     w[o] = 0;
     return w;
+}
+
+static wchar_t *to_wcs(const char *s, int len)
+{
+    return to_wcs_nl(s, len, 0);
 }
 
 static int cw(wchar_t c)
@@ -264,23 +302,29 @@ static int line_rows(const tline_t *l, int width, span_t *rows, int max)
         indent = 2;                 /* a reply's own text: a small hang */
     do {
         int avail = (n == 0 ? width - pw : width - indent), w = 0, end = pos,
-            brk = -1;
+            brk = -1, next;
         if (avail < 8)
             avail = 8;
-        while (end < len && w + cw(l->text[end]) <= avail) {
+        while (end < len && l->text[end] != L'\n'
+               && w + cw(l->text[end]) <= avail) {
             w += cw(l->text[end]);
             if (l->text[end] == L' ')
                 brk = end;
             end++;
         }
-        if (end < len && brk > pos && brk - pos >= avail / 2)
-            end = brk + 1;          /* break after the space */
+        if (end < len && l->text[end] == L'\n') {
+            next = end + 1;         /* the message's own line break */
+        } else {
+            if (end < len && brk > pos && brk - pos >= avail / 2)
+                end = brk + 1;      /* break after the space */
+            next = end;
+        }
         if (rows && n < max) {
             rows[n].start = pos;
             rows[n].end = end;
         }
         n++;
-        pos = end;
+        pos = next;
     } while (pos < len && n < max);
     return n;
 }
@@ -447,7 +491,15 @@ static ssize_t cap_write(void *cookie, const char *b, size_t n)
     return (ssize_t)n;
 }
 
-/* ---------------- input ---------------- */
+/* ---------------- input ----------------
+ *
+ * The input field is a small editor: wide characters, any number of
+ * lines (a newline is a character; Ctrl-J, Alt-Enter and "\" Enter type
+ * one), wrapped to the screen and growing upward to IN_ROWS_MAX rows.
+ * A large PASTE collapses to one character, PH0 + its slot, shown as
+ * "[Pasted text #1 +41 lines]": the cursor steps over it, Backspace
+ * removes it whole, Enter sends its text in its place. A chat line is
+ * held to the station's message size (tui_input_limit). */
 
 static void queue_line(const char *s)
 {
@@ -457,12 +509,295 @@ static void queue_line(const char *s)
     T.q_n++;
 }
 
+static void note(const char *fmt, ...)
+{
+    char b[512];
+    va_list ap;
+    int n;
+    va_start(ap, fmt);
+    n = vsnprintf(b, sizeof(b), fmt, ap);
+    va_end(ap);
+    if (n > (int)sizeof(b) - 1)
+        n = (int)sizeof(b) - 1;
+    add_captured(TUI_ERR, b, n);
+}
+
+static int is_ph(wchar_t c)
+{
+    return c >= PH0 && c < PH0 + PASTE_MAX;
+}
+
+/* bytes c costs in a message (a paste: all of its text) */
+static int mb_len(wchar_t c)
+{
+    char b[16];
+    mbstate_t st;
+    size_t r;
+    if (is_ph(c))
+        return T.paste[c - PH0].text ? T.paste[c - PH0].bytes : 0;
+    memset(&st, 0, sizeof(st));
+    r = wcrtomb(b, c, &st);
+    return r == (size_t)-1 ? 0 : (int)r;
+}
+
+static int in_bytes(void)
+{
+    int i, n = 0;
+    for (i = 0; i < T.in_len; i++)
+        n += mb_len(T.in[i]);
+    return n;
+}
+
+static int in_is_cmd(void)
+{
+    return T.in_len > 0 && T.in[0] == L'/';
+}
+
+/* what the input may hold, in bytes: a message's size unless it is a
+ * /command (`first`: the character about to start an empty input) */
+static int in_limit(wchar_t first)
+{
+    wchar_t f = T.in_len ? T.in[0] : first;
+    if (f == L'/' || T.limit <= 0 || T.limit > IN_MAX)
+        return IN_MAX;
+    return T.limit;
+}
+
+static int ph_label(wchar_t c, char *b, int cap)
+{
+    const paste_t *p = &T.paste[c - PH0];
+    if (!p->text)
+        return snprintf(b, (size_t)cap, "[?]");
+    if (p->lines > 1)
+        return snprintf(b, (size_t)cap, "[Pasted text #%d +%d lines%s]",
+                        p->id, p->lines - 1, p->cut ? ", cut" : "");
+    return snprintf(b, (size_t)cap, "[Pasted text #%d, %d chars%s]", p->id,
+                    p->chars, p->cut ? ", cut" : "");
+}
+
+/* columns a character of the input takes */
+static int in_cw(wchar_t c)
+{
+    char b[96];
+    if (c == L'\t')
+        return 4;
+    if (is_ph(c))
+        return ph_label(c, b, (int)sizeof(b));
+    return cw(c);
+}
+
+static void paste_free_all(void)
+{
+    int i;
+    for (i = 0; i < PASTE_MAX; i++) {
+        free(T.paste[i].text);
+        T.paste[i].text = 0;
+    }
+    T.paste_id = 0;
+}
+
+/* a free slot, reclaiming those no character of the input names */
+static int paste_alloc(void)
+{
+    int i, k, pass;
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < PASTE_MAX; i++)
+            if (!T.paste[i].text)
+                return i;
+        for (i = 0; i < PASTE_MAX; i++) {
+            int used = 0;
+            for (k = 0; k < T.in_len && !used; k++)
+                used = T.in[k] == (wchar_t)(PH0 + i);
+            if (!used) {
+                free(T.paste[i].text);
+                T.paste[i].text = 0;
+            }
+        }
+    }
+    return -1;
+}
+
+/* w[0..n) as a collapsed paste: its character, or 0 (no slot left) */
+static wchar_t paste_new(const wchar_t *w, int n, int cut)
+{
+    int s = paste_alloc(), i, lines = 1;
+    size_t cap = (size_t)n * MB_CUR_MAX + 1;
+    char *t;
+    if (s < 0 || !(t = malloc(cap)))
+        return 0;
+    to_utf8(w, n, t, (int)cap);
+    for (i = 0; i < n; i++)
+        lines += w[i] == L'\n';
+    T.paste[s].text = t;
+    T.paste[s].bytes = (int)strlen(t);
+    T.paste[s].chars = n;
+    T.paste[s].lines = lines;
+    T.paste[s].cut = cut;
+    T.paste[s].id = ++T.paste_id;
+    return (wchar_t)(PH0 + s);
+}
+
+static void in_put(wchar_t c)
+{
+    wmemmove(T.in + T.in_cur + 1, T.in + T.in_cur,
+             (size_t)(T.in_len - T.in_cur + 1));
+    T.in[T.in_cur++] = c;
+    T.in_len++;
+}
+
+static void in_del(int from, int to)
+{
+    if (from < 0)
+        from = 0;
+    if (to > T.in_len)
+        to = T.in_len;
+    if (to <= from)
+        return;
+    wmemmove(T.in + from, T.in + to, (size_t)(T.in_len - to + 1));
+    T.in_len -= to - from;
+    if (T.in_cur >= to)
+        T.in_cur -= to - from;
+    else if (T.in_cur > from)
+        T.in_cur = from;
+}
+
+static void in_clear(void)
+{
+    T.in_len = T.in_cur = T.in_top = 0;
+    T.in[0] = 0;
+    T.want_col = -1;
+    paste_free_all();
+}
+
+/* a typed character, if the field and the message size allow it */
+static void type_char(wchar_t c)
+{
+    if (T.in_len >= IN_MAX || in_bytes() + mb_len(c) > in_limit(c)) {
+        beep();
+        return;
+    }
+    in_put(c);
+}
+
+/* The input as UTF-8 (malloc'd). hist = 0: what is sent -- newlines as
+ * they are, every paste expanded. hist = 1: the history file's one-line
+ * form -- newlines as H_NL, each paste between H_PASTE marks so a
+ * recalled line collapses it again. */
+static char *in_encode(const wchar_t *w, int n, int hist)
+{
+    size_t cap = 1, o = 0;
+    int i, k;
+    char *s;
+    for (i = 0; i < n; i++)
+        cap += is_ph(w[i]) ? (size_t)mb_len(w[i]) + 2 : (size_t)MB_CUR_MAX;
+    if (!(s = malloc(cap)))
+        return 0;
+    for (i = 0; i < n; i++) {
+        if (is_ph(w[i])) {
+            const paste_t *p = &T.paste[w[i] - PH0];
+            if (!p->text)
+                continue;
+            if (hist)
+                s[o++] = H_PASTE;
+            for (k = 0; k < p->bytes; k++)
+                s[o++] = hist && p->text[k] == '\n' ? H_NL : p->text[k];
+            if (hist)
+                s[o++] = H_PASTE;
+        } else if (w[i] == L'\n') {
+            s[o++] = hist ? H_NL : '\n';
+        } else {
+            mbstate_t st;
+            size_t r;
+            memset(&st, 0, sizeof(st));
+            r = wcrtomb(s + o, w[i], &st);
+            if (r != (size_t)-1)
+                o += r;
+        }
+    }
+    s[o] = 0;
+    return s;
+}
+
+/* bytes -> characters for the input: H_NL is a newline, a character no
+ * input may hold becomes U+FFFD; returns the count (out: n + 1 wide) */
+static int dec_chars(const char *s, size_t n, wchar_t *out)
+{
+    mbstate_t st;
+    size_t i = 0;
+    int o = 0;
+    memset(&st, 0, sizeof(st));
+    while (i < n) {
+        wchar_t c;
+        size_t r;
+        if (s[i] == H_NL) {
+            out[o++] = L'\n';
+            i++;
+            continue;
+        }
+        r = mbrtowc(&c, s + i, n - i, &st);
+        if (r == (size_t)-1 || r == (size_t)-2) {
+            memset(&st, 0, sizeof(st));
+            c = T.utf8 ? 0xFFFD : L'?';
+            r = 1;
+        } else if (r == 0) {
+            r = 1;
+        }
+        i += r;
+        if (c == L'\n' || c == L'\t')
+            out[o++] = c;
+        else if (!iswcntrl((wint_t)c) && c >= 32)
+            out[o++] = is_ph(c) ? (T.utf8 ? 0xFFFD : L'?') : c;
+    }
+    out[o] = 0;
+    return o;
+}
+
+/* replace the input by an encoded line (history, the draft) */
+static void in_load(const char *s)
+{
+    size_t len = strlen(s), i = 0;
+    in_clear();
+    while (i < len && T.in_len < IN_MAX) {
+        const char *e = memchr(s + i, H_PASTE, len - i);
+        size_t run = e ? (size_t)(e - (s + i)) : len - i;
+        wchar_t *w = malloc((run + 1) * sizeof(wchar_t));
+        int n, k;
+        if (!w)
+            break;
+        n = dec_chars(s + i, run, w);
+        for (k = 0; k < n && T.in_len < IN_MAX; k++)
+            T.in[T.in_len++] = w[k];
+        free(w);
+        i += run;
+        if (!e)
+            break;
+        {   /* a collapsed paste, up to its closing mark */
+            const char *z = memchr(s + i + 1, H_PASTE, len - i - 1);
+            size_t pl = z ? (size_t)(z - (s + i + 1)) : len - i - 1;
+            wchar_t *pw = malloc((pl + 1) * sizeof(wchar_t)), ph = 0;
+            if (pw) {
+                int pn = dec_chars(s + i + 1, pl, pw);
+                if (pn)
+                    ph = paste_new(pw, pn, 0);
+                free(pw);
+            }
+            if (ph && T.in_len < IN_MAX)
+                T.in[T.in_len++] = ph;
+            i += pl + 1 + (z ? 1 : 0);
+        }
+    }
+    T.in[T.in_len] = 0;
+    T.in_cur = T.in_len;
+}
+
 static void hist_load(void)
 {
     const char *home = getenv("HOME");
     const char *over = getenv("OFDM_CONSOLE_HISTORY");
     FILE *f;
-    char line[4096];
+    char *line = 0;
+    size_t lcap = 0;
+    ssize_t got;
     if (over)
         snprintf(T.hist_path, sizeof(T.hist_path), "%s", over);
     else if (home)
@@ -473,10 +808,10 @@ static void hist_load(void)
     f = fopen(T.hist_path, "r");
     if (!f)
         return;
-    while (fgets(line, sizeof(line), f)) {
-        size_t n = strcspn(line, "\n");
-        line[n] = 0;
-        if (!n)
+    while ((got = getline(&line, &lcap, f)) > 0) {
+        if (line[got - 1] == '\n')
+            line[--got] = 0;
+        if (!got)
             continue;
         if (T.hist_n == HIST_MAX) {
             free(T.hist[0]);
@@ -485,6 +820,7 @@ static void hist_load(void)
         }
         T.hist[T.hist_n++] = strdup(line);
     }
+    free(line);
     fclose(f);
     /* the file only grows between starts: rewrite it at the cap */
     f = fopen(T.hist_path, "w");
@@ -496,6 +832,7 @@ static void hist_load(void)
     }
 }
 
+/* s: the encoded form (in_encode hist = 1), one line */
 static void hist_add(const char *s)
 {
     FILE *f;
@@ -513,63 +850,316 @@ static void hist_add(const char *s)
     }
 }
 
-static void in_set(const wchar_t *w, int n)
-{
-    if (n > IN_MAX)
-        n = IN_MAX;
-    wmemcpy(T.in, w, (size_t)n);
-    T.in_len = T.in_cur = n;
-    T.in[n] = 0;
-}
+/* ---- the input's rows: wrapped at the screen, broken at newlines ----
+ *
+ * Row r shows T.in[start, end). A row ends at a newline (the next starts
+ * after it) or wraps (the next starts at `end`); position p is on the
+ * LAST row whose start <= p, so a wrapped row's end belongs to the next
+ * row and a newline to its own. A full last row gets an empty one after
+ * it for the cursor. */
 
-static void in_set_utf8(const char *s)
+static span_t g_irow[IN_MAX + 2];
+static int g_in_n = 1;
+
+static int in_layout(int width)
 {
-    wchar_t *w = to_wcs(s, (int)strlen(s));
-    if (w) {
-        in_set(w, (int)wcslen(w));
-        free(w);
+    int n = 0, pos = 0;
+    if (width < 8)
+        width = 8;
+    for (;;) {
+        int w = 0, end = pos, brk = -1, wrapped = 0;
+        while (end < T.in_len) {
+            /* a newline takes a column too: the cursor can sit on it */
+            int k = T.in[end] == L'\n' ? 1 : in_cw(T.in[end]);
+            if (w + k > width && end > pos) {
+                wrapped = 1;
+                break;
+            }
+            if (T.in[end] == L'\n')
+                break;
+            w += k;
+            if (T.in[end] == L' ')
+                brk = end;
+            end++;
+        }
+        if (wrapped && brk > pos && brk - pos >= width / 2)
+            end = brk + 1;          /* break after the space */
+        g_irow[n].start = pos;
+        g_irow[n].end = end;
+        n++;
+        if (wrapped) {
+            pos = end;
+        } else if (end < T.in_len) {
+            pos = end + 1;          /* past the newline */
+        } else {
+            if (w >= width) {
+                g_irow[n].start = g_irow[n].end = T.in_len;
+                n++;
+            }
+            break;
+        }
     }
+    return n;
 }
 
-/* Up/Down: history, filtered by what was typed before the first Up
- * (type "/send" then Up to walk only the sends) */
+static int in_row_of(int p)
+{
+    int r = g_in_n - 1;
+    while (r > 0 && g_irow[r].start > p)
+        r--;
+    return r;
+}
+
+static int in_col(int r, int p)
+{
+    int i, w = 0;
+    for (i = g_irow[r].start; i < p && i < T.in_len; i++)
+        w += in_cw(T.in[i]);
+    return w;
+}
+
+/* the position on row r nearest to column col */
+static int in_pos_at(int r, int col)
+{
+    int p = g_irow[r].start, w = 0, last = g_irow[r].end;
+    if (r + 1 < g_in_n && g_irow[r + 1].start == last && last > p)
+        last--;                     /* wrapped: `end` is the next row's */
+    while (p < last && w + in_cw(T.in[p]) <= col)
+        w += in_cw(T.in[p++]);
+    return p;
+}
+
+/* Up/Down inside the input; 0 when there is no row that way */
+static int in_vert(int dir)
+{
+    int r, col;
+    g_in_n = in_layout(COLS - 2);
+    r = in_row_of(T.in_cur);
+    if (r + dir < 0 || r + dir >= g_in_n)
+        return 0;
+    col = T.want_col >= 0 ? T.want_col : in_col(r, T.in_cur);
+    T.want_col = col;
+    T.in_cur = in_pos_at(r + dir, col);
+    T.vert = 1;
+    return 1;
+}
+
+static int line_start(int p)
+{
+    while (p > 0 && T.in[p - 1] != L'\n')
+        p--;
+    return p;
+}
+
+static int line_end(int p)
+{
+    while (p < T.in_len && T.in[p] != L'\n')
+        p++;
+    return p;
+}
+
+/* Up/Down past the input's first or last row: history, filtered by what
+ * was typed before the first Up (type "/send" then Up to walk only the
+ * sends). Walking back leaves the cursor on the entry's first row and
+ * walking forward on its last, so the next Up or Down keeps walking. */
 static void hist_move(int dir)
 {
-    char prefix[4096];
+    size_t pl;
     int i;
     if (T.hist_pos == T.hist_n) {
-        wmemcpy(T.draft, T.in, (size_t)T.in_len);
-        T.draft_len = T.in_len;
+        if (dir > 0)
+            return;                 /* nothing newer than the draft */
+        free(T.draft);
+        T.draft = in_encode(T.in, T.in_len, 1);
+        if (!T.draft)
+            return;
     }
-    to_utf8(T.draft, T.draft_len, prefix, (int)sizeof(prefix));
+    if (!T.draft)
+        return;
+    pl = strlen(T.draft);
     for (i = T.hist_pos + dir; i >= 0 && i < T.hist_n; i += dir)
-        if (!strncmp(T.hist[i], prefix, strlen(prefix)))
+        if (!strncmp(T.hist[i], T.draft, pl))
             break;
     if (i < 0)
         return;                     /* nothing older: stay */
     if (i >= T.hist_n) {
         T.hist_pos = T.hist_n;
-        in_set(T.draft, T.draft_len);
+        in_load(T.draft);
         return;
     }
     T.hist_pos = i;
-    in_set_utf8(T.hist[i]);
+    in_load(T.hist[i]);
+    if (dir < 0) {
+        g_in_n = in_layout(COLS - 2);
+        if (g_in_n > 1)
+            T.in_cur = in_pos_at(0, 1 << 30);
+    }
 }
 
 static void submit(void)
 {
-    char s[IN_MAX * 4 + 1];
-    to_utf8(T.in, T.in_len, s, (int)sizeof(s));
-    T.in_len = T.in_cur = T.in_off = 0;
-    T.in[0] = 0;
+    char *s = in_encode(T.in, T.in_len, 0), *h;
+    int n;
+    if (!s)
+        return;
+    n = (int)strlen(s);
+    while (n > 0 && s[n - 1] == '\n')
+        s[--n] = 0;                 /* a trailing new line sends nothing */
+    if (!in_is_cmd() && T.limit > 0 && n > T.limit) {
+        note("not sent: this message is %d bytes and one holds %d here "
+             "-- shorten it, or save it to a file for /sendfile", n,
+             T.limit);
+        free(s);
+        return;
+    }
+    h = in_encode(T.in, T.in_len, 1);
+    in_clear();
     T.hist_pos = T.hist_n;
     T.scroll = 0;                   /* back to the conversation */
     T.unseen = 0;
-    if (!s[0])
+    if (s[0]) {
+        if (h)
+            hist_add(h);
+        T.hist_pos = T.hist_n;
+        queue_line(s);
+    }
+    free(s);
+    free(h);
+}
+
+/* Enter: "\" just before the cursor makes it a new line instead */
+static void enter(void)
+{
+    if (T.in_cur > 0 && T.in[T.in_cur - 1] == L'\\') {
+        T.in[T.in_cur - 1] = L'\n';
         return;
-    hist_add(s);
-    T.hist_pos = T.hist_n;
-    queue_line(s);
+    }
+    submit();
+}
+
+/* ---- pastes ----
+ *
+ * A bracketed paste (the terminal wraps it in ESC[200~ .. ESC[201~ once
+ * we ask with ESC[?2004h) arrives as keys between K_PASTE_BEGIN and
+ * K_PASTE_END and is inserted as TEXT: its newlines are new lines, never
+ * Enter. A terminal without bracketed paste types it; a batch of keys
+ * with a CR inside and more after it is taken as a paste for the same
+ * reason -- twenty pasted lines must not become twenty transmissions. */
+
+static void pbuf_add(wchar_t c)
+{
+    if (T.pbuf_n >= PASTE_KEEP) {
+        T.pbuf_more += mb_len(c);
+        return;
+    }
+    if (T.pbuf_n == T.pbuf_cap) {
+        int nc = T.pbuf_cap ? T.pbuf_cap * 2 : 4096;
+        wchar_t *nb = realloc(T.pbuf, (size_t)nc * sizeof(wchar_t));
+        if (!nb) {
+            T.pbuf_more += mb_len(c);
+            return;
+        }
+        T.pbuf = nb;
+        T.pbuf_cap = nc;
+    }
+    T.pbuf[T.pbuf_n++] = c;
+}
+
+static void paste_begin(int how)
+{
+    T.pasting = how;
+    T.pbuf_n = T.pbuf_more = 0;
+    T.paste_t = mono();
+}
+
+static void paste_finish(void)
+{
+    wchar_t *w = T.pbuf;
+    int n = 0, i, lines = 1, keep, bytes = 0, total, room, collapse;
+    T.pasting = 0;
+    if (!w)
+        return;
+    for (i = 0; i < T.pbuf_n; i++) {        /* CR LF and lone CR: LF */
+        wchar_t c = w[i];
+        if (c == L'\r') {
+            if (i + 1 < T.pbuf_n && w[i + 1] == L'\n')
+                continue;
+            c = L'\n';
+        }
+        if (c != L'\n' && c != L'\t') {
+            if (c < 32 || c == 127 || iswcntrl((wint_t)c))
+                continue;
+            if (is_ph(c) || wcwidth(c) < 0)
+                c = T.utf8 ? 0xFFFD : L'?';
+        }
+        w[n++] = c;
+    }
+    T.pbuf_n = 0;
+    while (n > 0 && w[n - 1] == L'\n')
+        n--;
+    if (!n)
+        return;
+    for (i = 0; i < n; i++)
+        lines += w[i] == L'\n';
+    collapse = n > PASTE_CHARS || lines > PASTE_LINES;
+    room = in_limit(collapse ? (wchar_t)PH0 : w[0]) - in_bytes();
+    for (keep = 0; keep < n; keep++) {
+        int k = mb_len(w[keep]);
+        if (bytes + k > room)
+            break;
+        bytes += k;
+    }
+    total = bytes + T.pbuf_more;
+    for (i = keep; i < n; i++)
+        total += mb_len(w[i]);
+    if (collapse) {
+        wchar_t ph;
+        if (!keep || T.in_len >= IN_MAX) {
+            note("paste not inserted: the line is already at its %d-byte "
+                 "limit", in_limit(PH0));
+            return;
+        }
+        ph = paste_new(w, keep, keep < n || T.pbuf_more);
+        if (!ph) {
+            note("paste not inserted: %d pastes in one line is the most",
+                 PASTE_MAX);
+            return;
+        }
+        in_put(ph);
+    } else {
+        for (i = 0; i < keep && T.in_len < IN_MAX; i++)
+            in_put(w[i]);
+        if (i < keep)               /* the field's characters ran out */
+            for (bytes = 0, keep = i, i = 0; i < keep; i++)
+                bytes += mb_len(w[i]);
+    }
+    if (keep < n || T.pbuf_more)
+        note("paste cut to %d of its %d bytes: a message holds %d here "
+             "-- /sendfile sends a file of any size", bytes, total,
+             in_limit(collapse ? (wchar_t)PH0 : w[0]));
+}
+
+/* a burst of keys that reads as an unbracketed paste: a CR or LF with
+ * more text behind it in what arrived at once */
+typedef struct { int r; wint_t ch; } kin_t;
+
+static int burst_is_paste(const kin_t *b, int n)
+{
+    int i, nl = -1;
+    for (i = 0; i < n; i++) {
+        if (b[i].r == KEY_CODE_YES) {
+            if (b[i].ch == K_PASTE_BEGIN || b[i].ch == K_PASTE_END)
+                return 0;
+            continue;
+        }
+        if (b[i].ch == L'\r' || b[i].ch == L'\n') {
+            if (nl < 0)
+                nl = i;
+        } else if (nl >= 0 && b[i].ch >= 32) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static void complete(void)
@@ -580,7 +1170,7 @@ static void complete(void)
     if (!T.cmds || T.in_len < 1 || T.in[0] != L'/')
         return;
     for (i = 1; i < T.in_cur; i++)
-        if (T.in[i] == L' ')
+        if (T.in[i] == L' ' || T.in[i] == L'\n')
             return;                 /* completes the command word only */
     to_utf8(T.in + 1, T.in_cur - 1, word, (int)sizeof(word));
     wl = (int)strlen(word);
@@ -601,19 +1191,14 @@ static void complete(void)
     if (!n)
         return;
     if (n == 1 || common > wl) {
-        wchar_t w[IN_MAX + 1];
-        int k = 0, j;
-        w[k++] = L'/';
-        for (j = 0; j < common && k < IN_MAX; j++)
-            w[k++] = (wchar_t)(unsigned char)only[j];
-        if (n == 1 && k < IN_MAX)
-            w[k++] = L' ';
-        for (j = T.in_cur; j < T.in_len && k < IN_MAX; j++)
-            w[k++] = T.in[j];
-        in_set(w, k);
-        T.in_cur = (n == 1 ? 2 : 1) + common;
-        if (T.in_cur > T.in_len)
-            T.in_cur = T.in_len;
+        int k;
+        in_del(1, T.in_cur);        /* the word typed so far ... */
+        T.in_cur = 1;
+        for (k = 0; k < common && T.in_len < IN_MAX; k++)
+            in_put((wchar_t)(unsigned char)only[k]);   /* ... completed */
+        if (n == 1 && T.in_len < IN_MAX
+            && (T.in_cur == T.in_len || T.in[T.in_cur] != L' '))
+            in_put(L' ');
         return;
     }
     {   /* ambiguous and nothing to add: list the candidates */
@@ -643,23 +1228,25 @@ static void key_special(int k)
         break;
     case KEY_HOME:
         if (T.in_len)
-            T.in_cur = 0;
+            T.in_cur = line_start(T.in_cur);
         else
             T.scroll = 1 << 30;     /* empty line: the top of the chat */
         break;
     case KEY_END:
         if (T.in_len) {
-            T.in_cur = T.in_len;
+            T.in_cur = line_end(T.in_cur);
         } else {
             T.scroll = 0;           /* empty line: back to the bottom */
             T.unseen = 0;
         }
         break;
     case KEY_UP:
-        hist_move(-1);
+        if (!in_vert(-1))
+            hist_move(-1);
         break;
     case KEY_DOWN:
-        hist_move(+1);
+        if (!in_vert(+1))
+            hist_move(+1);
         break;
     case KEY_PPAGE:
         T.scroll += page;
@@ -672,22 +1259,16 @@ static void key_special(int k)
         }
         break;
     case KEY_BACKSPACE:
-        if (T.in_cur > 0) {
-            wmemmove(T.in + T.in_cur - 1, T.in + T.in_cur,
-                     (size_t)(T.in_len - T.in_cur + 1));
-            T.in_cur--;
-            T.in_len--;
-        }
+        in_del(T.in_cur - 1, T.in_cur);
         break;
     case KEY_DC:
-        if (T.in_cur < T.in_len) {
-            wmemmove(T.in + T.in_cur, T.in + T.in_cur + 1,
-                     (size_t)(T.in_len - T.in_cur));
-            T.in_len--;
-        }
+        in_del(T.in_cur, T.in_cur + 1);
         break;
     case KEY_ENTER:
-        submit();
+        enter();
+        break;
+    case K_NEWLINE:
+        type_char(L'\n');
         break;
     case KEY_F(2):
         T.evt_mode = (T.evt_mode + 1) % 3;
@@ -704,13 +1285,14 @@ static void key_char(wchar_t c)
 {
     switch (c) {
     case L'\r':
-    case L'\n':
-        submit();
+        enter();
+        return;
+    case L'\n':                                         /* Ctrl-J */
+        type_char(L'\n');
         return;
     case 3:                         /* Ctrl-C: clear the line, or leave */
         if (T.in_len) {
-            T.in_len = T.in_cur = 0;
-            T.in[0] = 0;
+            in_clear();
             T.hist_pos = T.hist_n;
         } else {
             queue_line("/quit");
@@ -726,28 +1308,27 @@ static void key_char(wchar_t c)
     case 8:
         key_special(KEY_BACKSPACE);
         return;
-    case 1: T.in_cur = 0; return;                       /* Ctrl-A */
-    case 5: T.in_cur = T.in_len; return;                /* Ctrl-E */
+    case 1: T.in_cur = line_start(T.in_cur); return;    /* Ctrl-A */
+    case 5: T.in_cur = line_end(T.in_cur); return;      /* Ctrl-E */
     case 2: key_special(KEY_LEFT); return;              /* Ctrl-B */
     case 6: key_special(KEY_RIGHT); return;             /* Ctrl-F */
-    case 11:                                            /* Ctrl-K */
-        T.in_len = T.in_cur;
-        T.in[T.in_len] = 0;
+    case 11: {                                          /* Ctrl-K */
+        int e = line_end(T.in_cur);
+        in_del(T.in_cur, e > T.in_cur ? e : e + 1);     /* or join */
         return;
-    case 21:                                            /* Ctrl-U */
-        wmemmove(T.in, T.in + T.in_cur, (size_t)(T.in_len - T.in_cur + 1));
-        T.in_len -= T.in_cur;
-        T.in_cur = 0;
+    }
+    case 21: {                                          /* Ctrl-U */
+        int s = line_start(T.in_cur);
+        in_del(s < T.in_cur ? s : s - 1, T.in_cur);     /* or join */
         return;
+    }
     case 23: {                                          /* Ctrl-W */
         int k = T.in_cur;
-        while (k > 0 && T.in[k - 1] == L' ')
+        while (k > 0 && (T.in[k - 1] == L' ' || T.in[k - 1] == L'\n'))
             k--;
-        while (k > 0 && T.in[k - 1] != L' ')
+        while (k > 0 && T.in[k - 1] != L' ' && T.in[k - 1] != L'\n')
             k--;
-        wmemmove(T.in + k, T.in + T.in_cur, (size_t)(T.in_len - T.in_cur + 1));
-        T.in_len -= T.in_cur - k;
-        T.in_cur = k;
+        in_del(k, T.in_cur);
         return;
     }
     case 12:                                            /* Ctrl-L */
@@ -764,32 +1345,87 @@ static void key_char(wchar_t c)
     default:
         break;
     }
-    if (c < 32 || iswcntrl((wint_t)c) || T.in_len >= IN_MAX)
+    if (c < 32 || iswcntrl((wint_t)c) || is_ph(c))
         return;
-    wmemmove(T.in + T.in_cur + 1, T.in + T.in_cur,
-             (size_t)(T.in_len - T.in_cur + 1));
-    T.in[T.in_cur++] = c;
-    T.in_len++;
+    type_char(c);
+}
+
+/* one key as wget_wch gave it */
+static void feed(int r, wint_t ch)
+{
+    int key = r == KEY_CODE_YES;
+    if (key && ch == K_PASTE_BEGIN) {
+        if (!T.pasting)
+            paste_begin(1);
+        return;
+    }
+    if (key && ch == K_PASTE_END) {
+        if (T.pasting)
+            paste_finish();
+        return;
+    }
+    if (T.pasting == 2 && (key ? ch != KEY_ENTER && ch != K_NEWLINE
+                               : ch < 32 && ch != L'\r' && ch != L'\n'
+                                 && ch != L'\t')) {
+        /* a burst is only GUESSED to be a paste: a control or editing
+         * key in it was typed (a slow pass batches keys together -- a
+         * Ctrl-C before the burst was swallowed as text). Insert what
+         * came before it, act on it, and go on collecting. */
+        paste_finish();
+        T.vert = 0;
+        if (key)
+            key_special((int)ch);
+        else
+            key_char((wchar_t)ch);
+        T.want_col = -1;
+        paste_begin(2);
+        return;
+    }
+    if (T.pasting) {
+        if (!key)
+            pbuf_add((wchar_t)ch);
+        else if (ch == KEY_ENTER || ch == K_NEWLINE)
+            pbuf_add(L'\n');
+        else if (ch == KEY_RESIZE)
+            key_special(KEY_RESIZE);
+        T.paste_t = mono();
+        return;
+    }
+    T.vert = 0;
+    if (key)
+        key_special((int)ch);
+    else
+        key_char((wchar_t)ch);
+    if (!T.vert)
+        T.want_col = -1;            /* a column is kept only by Up/Down */
 }
 
 /* ---------------- drawing ---------------- */
 
 static int L_title, L_status0, L_status_n, L_evt_sep, L_evt0, L_evt_n,
-    L_chat_sep, L_chat0, L_chat_n, L_input;
+    L_chat_sep, L_chat0, L_chat_n, L_in_rule, L_input, L_input_n;
 
+/* g_in_n (the input's rows) must be current */
 static void layout(void)
 {
-    int H = LINES, want_evt, rest;
+    int H = LINES, want_evt, rest, in_max = H / 4;
+    if (in_max > IN_ROWS_MAX)
+        in_max = IN_ROWS_MAX;
+    if (in_max < 1)
+        in_max = 1;
+    L_input_n = g_in_n < in_max ? g_in_n : in_max;
+    L_input = H - L_input_n;
+    L_in_rule = L_input - 1;
     L_title = 0;
     L_status0 = 1;
     L_status_n = T.status_n;
     if (L_status_n > H / 3)
         L_status_n = H / 3;
     want_evt = T.evt_mode == 0 ? 5 : T.evt_mode == 1 ? H / 3 : 0;
-    L_input = H - 1;
-    /* rows left for the chat once title, status, the two separators and
-     * the input line are placed; the events pane gives way first */
-    rest = H - 1 - L_status_n - 1 - 1 - 1;
+    /* rows left for the chat once title, status, the two separators,
+     * the input's rule and the input are placed; the events pane gives
+     * way first */
+    rest = H - 1 - L_status_n - 1 - 1 - 1 - L_input_n;
     if (want_evt > rest - 4)
         want_evt = rest - 4 > 0 ? rest - 4 : 0;
     L_evt_sep = L_status0 + L_status_n;
@@ -797,7 +1433,7 @@ static void layout(void)
     L_evt_n = want_evt;
     L_chat_sep = L_evt0 + L_evt_n;
     L_chat0 = L_chat_sep + 1;
-    L_chat_n = L_input - L_chat0;
+    L_chat_n = L_in_rule - L_chat0;
     if (L_chat_n < 1) {             /* a tiny terminal: chat first */
         L_status_n = 0;
         L_evt_sep = 1;
@@ -805,7 +1441,11 @@ static void layout(void)
         L_evt_n = 0;
         L_chat_sep = 2;
         L_chat0 = 3;
-        L_chat_n = L_input - L_chat0;
+        L_chat_n = L_in_rule - L_chat0;
+        if (L_chat_n < 1) {         /* tinier: no rule either */
+            L_in_rule = -1;
+            L_chat_n = L_input - L_chat0;
+        }
     }
 }
 
@@ -988,9 +1628,58 @@ static void draw_chat(void)
     }
 }
 
+/* the rule over the input: the keys, and a chat line's size against
+ * the message limit */
+static void draw_in_rule(void)
+{
+    char right[96] = "";
+    const char *left = "Enter sends  Ctrl-J or Alt-Enter: new line";
+    attr_t ra = COLOR_PAIR(P_DIM);
+    if (L_in_rule < 0)
+        return;
+    if (T.pasting) {
+        snprintf(right, sizeof(right), "pasting ...");
+    } else if (T.in_len && !in_is_cmd()) {
+        int n = in_bytes(), lim = T.limit > 0 ? T.limit : IN_MAX;
+        snprintf(right, sizeof(right), "%d / %d bytes%s", n, lim,
+                 n > lim ? ": too long to send" : "");
+        if (n > lim)
+            ra = COLOR_PAIR(P_ERR) | A_BOLD;
+        else if (n * 10 >= lim * 9)
+            ra = COLOR_PAIR(P_WARN) | A_BOLD;
+    }
+    if ((int)(strlen(left) + strlen(right)) + 12 > COLS)
+        left = 0;
+    sep_line(L_in_rule, left, right[0] ? right : 0, ra);
+}
+
+/* one character of the input at (y, x); its width */
+static int in_draw_char(int y, int x, wchar_t c)
+{
+    if (x >= COLS)
+        return 0;
+    if (c == L'\t') {
+        mvaddnstr(y, x, "    ", COLS - x);
+        return 4;
+    }
+    if (is_ph(c)) {
+        char b[96];
+        int n = ph_label(c, b, (int)sizeof(b));
+        attron(COLOR_PAIR(P_TX));
+        mvaddnstr(y, x, b, COLS - x);
+        attroff(COLOR_PAIR(P_TX));
+        return n;
+    }
+    if (x + cw(c) > COLS)
+        return cw(c);
+    mvaddnwstr(y, x, &c, 1);
+    return cw(c);
+}
+
 static void draw_input(void)
 {
-    int avail = COLS - 3, w;
+    int i, cr, cx;
+    draw_in_rule();
     move(L_input, 0);
     attron(A_BOLD | COLOR_PAIR(P_TX));
     addstr("> ");
@@ -1002,19 +1691,42 @@ static void draw_input(void)
         move(L_input, 2);
         return;
     }
-    /* keep the cursor in view */
-    if (T.in_off > T.in_cur)
-        T.in_off = T.in_cur;
-    while (wswidth(T.in + T.in_off, T.in_cur - T.in_off) > avail)
-        T.in_off++;
-    put_wcs(L_input, 2, T.in + T.in_off, T.in_len - T.in_off, avail,
-            A_NORMAL);
-    w = wswidth(T.in + T.in_off, T.in_cur - T.in_off);
-    move(L_input, 2 + w);
+    /* keep the cursor's row in view */
+    cr = in_row_of(T.in_cur);
+    if (T.in_top > cr)
+        T.in_top = cr;
+    if (cr >= T.in_top + L_input_n)
+        T.in_top = cr - L_input_n + 1;
+    if (T.in_top > g_in_n - L_input_n)
+        T.in_top = g_in_n - L_input_n;
+    if (T.in_top < 0)
+        T.in_top = 0;
+    for (i = 0; i < L_input_n && T.in_top + i < g_in_n; i++) {
+        int r = T.in_top + i, y = L_input + i, x = 2, p;
+        if (r > 0) {
+            /* the first row has the prompt; a row with more of the
+             * input hidden above or below it says so */
+            const char *m = "  ";
+            if (i == 0)
+                m = T.utf8 ? "\xe2\x86\x91 " : "^ ";
+            else if (i == L_input_n - 1 && r < g_in_n - 1)
+                m = T.utf8 ? "\xe2\x86\x93 " : "v ";
+            attron(COLOR_PAIR(P_DIM));
+            mvaddstr(y, 0, m);
+            attroff(COLOR_PAIR(P_DIM));
+        }
+        for (p = g_irow[r].start; p < g_irow[r].end; p++)
+            x += in_draw_char(y, x, T.in[p]);
+    }
+    cx = 2 + in_col(cr, T.in_cur);
+    if (cx > COLS - 1)
+        cx = COLS - 1;
+    move(L_input + cr - T.in_top, cx);
 }
 
 static void draw(void)
 {
+    g_in_n = in_layout(COLS - 2);
     layout();
     erase();
     draw_title();
@@ -1039,6 +1751,10 @@ static void on_fatal(int sig)
 {
     /* best effort: a crash must not leave the terminal raw */
     endwin();
+    if (T.term_out
+        && write(fileno(T.term_out), "\033[?2004l", 8) < 0) {
+        /* nothing to be done about it here */
+    }
     signal(sig, SIG_DFL);
     raise(sig);
 }
@@ -1090,7 +1806,15 @@ int tui_init(const char *name, const char *where, const char *log_path,
             { "\033[7~", KEY_HOME }, { "\033[8~", KEY_END },
             { "\033[3~", KEY_DC }, { "\033[5~", KEY_PPAGE },
             { "\033[6~", KEY_NPAGE }, { "\033OQ", KEY_F(2) },
-            { "\033[12~", KEY_F(2) }, { "\033[[B", KEY_F(2) } };
+            { "\033[12~", KEY_F(2) }, { "\033[[B", KEY_F(2) },
+            /* bracketed paste (enabled below) */
+            { "\033[200~", K_PASTE_BEGIN }, { "\033[201~", K_PASTE_END },
+            /* a new line in the input: Alt-Enter, and Shift-Enter where
+             * the terminal tells it from Enter (xterm's modifyOtherKeys,
+             * the CSI-u protocol); most send a plain CR for it */
+            { "\033\r", K_NEWLINE }, { "\033\n", K_NEWLINE },
+            { "\033[27;2;13~", K_NEWLINE }, { "\033[13;2u", K_NEWLINE },
+            { "\033[27;3;13~", K_NEWLINE }, { "\033[13;3u", K_NEWLINE } };
         size_t i;
         for (i = 0; i < sizeof(K) / sizeof(K[0]); i++)
             if (key_defined(K[i].s) != K[i].k)
@@ -1117,6 +1841,7 @@ int tui_init(const char *name, const char *where, const char *log_path,
     ring_init(&T.evt, EVT_MAX);
     hist_load();
     T.hist_pos = T.hist_n;
+    T.want_col = -1;
     if (log_path)
         T.log = fopen(log_path, "a");
 
@@ -1148,6 +1873,10 @@ int tui_init(const char *name, const char *where, const char *log_path,
     atexit(tui_shutdown);
     T.dirty = 1;
     draw();
+    /* bracketed paste: a paste arrives marked, so its newlines are text
+     * and not Enter (undone in tui_shutdown and on_fatal) */
+    fputs("\033[?2004h", T.term_out);
+    fflush(T.term_out);
     return 0;
 }
 
@@ -1190,15 +1919,7 @@ void tui_msg(int kind, const char *who, const uint8_t *text, int len)
         snprintf(b, sizeof(b), "(binary, %d bytes)", len);
         l.text = to_wcs(b, (int)strlen(b));
     } else {
-        /* a newline in a message wraps like any other space */
-        char *c = malloc((size_t)len + 1);
-        int i;
-        if (c) {
-            for (i = 0; i < len; i++)
-                c[i] = text[i] == '\n' ? ' ' : (char)text[i];
-            l.text = to_wcs(c, len);
-            free(c);
-        }
+        l.text = to_wcs_nl((const char *)text, len, 1);
     }
     if (l.text)
         add_line(&l);
@@ -1223,20 +1944,44 @@ void tui_status(const char *const *lines, int n)
         T.dirty = 1;
 }
 
+void tui_input_limit(int bytes)
+{
+    if (bytes != T.limit) {
+        T.limit = bytes;
+        T.dirty = 1;
+    }
+}
+
 void tui_poll(void)
 {
-    wint_t ch;
-    int r, any = 0;
+    static kin_t b[512];
+    int n, i, any = 0;
     if (!T.active)
         return;
     fflush(stdout);
-    while ((r = wget_wch(stdscr, &ch)) != ERR) {
-        if (r == KEY_CODE_YES)
-            key_special((int)ch);
-        else
-            key_char((wchar_t)ch);
+    /* what has arrived, in batches: a batch is judged whole, because a
+     * paste the terminal did not bracket is told from typing by a CR
+     * with more keys behind it */
+    do {
+        wint_t ch;
+        int r;
+        for (n = 0; n < 512 && (r = wget_wch(stdscr, &ch)) != ERR; n++) {
+            b[n].r = r;
+            b[n].ch = ch;
+        }
+        if (!n)
+            break;
         any = 1;
-    }
+        if (!T.pasting && burst_is_paste(b, n))
+            paste_begin(2);
+        for (i = 0; i < n; i++)
+            feed(b[i].r, b[i].ch);
+        if (T.pasting == 2)
+            paste_finish();
+    } while (n == 512);
+    /* a bracketed paste whose end never came */
+    if (T.pasting == 1 && mono() - T.paste_t > 2.0)
+        paste_finish();
     if (g_term_sig) {
         g_term_sig = 0;
         queue_line("/quit");
@@ -1274,6 +2019,8 @@ void tui_shutdown(void)
     fflush(stderr);
     T.active = 0;
     endwin();
+    fputs("\033[?2004l", T.term_out);     /* bracketed paste off */
+    fflush(T.term_out);
     stdout = T.orig_out;
     stderr = T.orig_err;
     /* leave the end of the conversation on the terminal */

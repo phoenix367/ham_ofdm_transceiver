@@ -1927,8 +1927,11 @@ static void usb_load_cfgf(const char *path)
 
 static int usb_command(char *line)
 {
+    /* rest: everything after the command word -- a message typed in the
+     * full-screen input may hold newlines, and "\n" here cut it to its
+     * first line */
     char *cmd = strtok(line, " \t\n");
-    char *rest = strtok(0, "\n");
+    char *rest = strtok(0, "");
     if (!cmd)
         return 1;
     if (!strcmp(cmd, "quit") || !strcmp(cmd, "exit"))
@@ -2272,8 +2275,14 @@ static void tui_help(void)
     printf("  full-screen console: type a message and press Enter to send "
            "it; commands start\n"
            "  with '/' (/status, /sendfile <path>, /quit).\n"
-           "  keys: Up/Down  history (only lines starting with what is "
-           "typed)\n"
+           "  keys: Ctrl-J, Alt-Enter, or \\ then Enter: a new line in the "
+           "message\n"
+           "        Up/Down  between lines, then history (only lines "
+           "starting with what is typed)\n"
+           "        a long paste shows as [Pasted text #1 +N lines], is "
+           "sent whole, and Backspace\n"
+           "        removes it; the rule above the input counts a "
+           "message's bytes against the limit\n"
            "        Tab      completes a /command\n"
            "        PgUp/PgDn scroll the chat; Home/End on an empty line: "
            "top/bottom\n"
@@ -2663,8 +2672,9 @@ static int usb_console(const char *serial)
             up_parser_push(&g_up, buf, n, usb_on_frame, 0);
 
         if (tui_active()) {
-            char in[1100], cmd[1200];
+            static char in[TUI_INPUT_MAX + 1], cmd[TUI_INPUT_MAX + 8];
             tui_status_tick(1);
+            tui_input_limit(usb_msg_max());
             tui_poll();
             while (tui_line(in, (int)sizeof(in)))
                 if (tui_to_command(in, cmd, sizeof(cmd))
@@ -3230,8 +3240,11 @@ static void handle_command(char *line)
         }
     } else if (!strncmp(line, "send ", 5)) {
         const char *msg = line + 5;
-        if (station_submit(&g_st, (const uint8_t *)msg, (int)strlen(msg),
-                           QOS_INTERACTIVE) != 0)
+        if ((int)strlen(msg) > ST_MSG_MAX)
+            tprintf(TUI_ERR, "%s [%s] message is %d bytes; one holds %d\n",
+                    tstamp(), g_name, (int)strlen(msg), ST_MSG_MAX);
+        else if (station_submit(&g_st, (const uint8_t *)msg,
+                                (int)strlen(msg), QOS_INTERACTIVE) != 0)
             tprintf(TUI_ERR, "%s [%s] queue full\n", tstamp(), g_name);
         else if (tui_active())
             tui_msg(TUI_TXMSG, g_name, (const uint8_t *)msg,
@@ -3993,8 +4006,9 @@ int main(int argc, char **argv)
 
         xfer_poll_local();
         if (tui_active()) {
-            char in[1100], cmd[1200];
+            static char in[TUI_INPUT_MAX + 1], cmd[TUI_INPUT_MAX + 8];
             tui_status_tick(0);
+            tui_input_limit(ST_MSG_MAX);
             tui_poll();
             while (tui_line(in, (int)sizeof(in)))
                 if (tui_to_command(in, cmd, sizeof(cmd)))

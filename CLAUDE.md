@@ -796,6 +796,26 @@ Cross-module invariants that are easy to break:
   * The socket loop's `select()` and `usbh_read`/`usbh_write` treat
     EINTR as harmless, because ncurses' SIGWINCH handler interrupts
     them on every resize.
+  * The INPUT is a multi-line editor, so an entered line may hold
+    `'\n'`:
+    - `usb_command` takes `rest` with `strtok(0, "")`. `strtok(0, "\n")`
+      cut a message at its first line.
+    - `tui_msg` breaks rows at a message's newlines (`to_wcs_nl`). Every
+      other path still maps control characters to `?`.
+    - Buffers for `tui_line` are `TUI_INPUT_MAX + 1`.
+  * The app reports the message size with `tui_input_limit` on every
+    pass: `usb_msg_max()` on a board, `ST_MSG_MAX` on a socket.
+  * Pastes are BRACKETED: ESC[?2004h at init, off in `tui_shutdown`
+    and `on_fatal`. The markers are `define_key` codes far above
+    KEY_MAX. Without brackets, a batch of keys with a CR and more
+    behind it is a paste: the guard against N lines becoming N
+    transmissions. A control or editing key inside such a batch is
+    still a key, and acts in order, after the text before it is
+    inserted. A slow pass batches keys: the ASan run swallowed a
+    Ctrl-C typed before a burst as paste text.
+  * A large paste is ONE character of the input: PH0 (U+E000) + slot.
+    PUA characters are refused when typed and replaced when pasted.
+    History stores the paste between 0x1D marks, newlines as 0x1F.
   Verify with a real pty and a terminal emulator, not by reading the
   code (pyte; it needs CSI S/T added, which ncurses uses to scroll).
 - `demoapp` at `--time-scale 25` outruns an 8-core host: protocol time is
