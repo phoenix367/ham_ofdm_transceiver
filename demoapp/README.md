@@ -11,7 +11,10 @@ adaptation, simplex access from `cport/station.c`).
 | File | Role |
 |---|---|
 | `driver.py` | virtual channel daemon: exposes the devices, moves 12 kHz int16 audio in paced ticks, applies propagation delay + Rayleigh fading + AWGN, enforces half-duplex |
-| `app.c` → `build/ofdm_console` | the console station app: virtual-channel mode (runs the whole stack locally) and `--usb` mode (terminal onto a board's own station) |
+| `app.c` → `build/ofdm_console` | the console station app: virtual-channel mode (runs the whole stack locally) and `--usb` mode (terminal onto a board's own station). Full-screen on a terminal, a line console when piped ([console.md](../docs/console.md#full-screen-mode)) |
+| `tui.c`, `tui.h` | the console's full-screen mode (ncursesw; without it the build makes a line-only console) |
+| `usb_host.c` | the libusb transport of `--usb` mode: reads through queued one-packet transfers that are never cancelled mid-data ([modem-protocol.md §4.2](../docs/modem-protocol.md)) |
+| `usb_soak.c` → `build/usb_soak` | `usb_soak SERIAL SECONDS [DECIM] [TIMEOUT_MS]`: streams a board's audio tap and counts lost bytes as parser resyncs (0 when healthy; `OFDM_USB_SYNC_READ=1` runs the old cancelling reader for an A/B) |
 | `chanctl.py` | channel configuration CLI (third device) |
 | `smoke_test.sh` | automated end-to-end test at 25× time scale |
 | `board_console.py` | the same console against a **real board**, chosen by USB serial |
@@ -211,14 +214,12 @@ Measured against a real board: a 1200-byte file deflated 2.86x to 419
 bytes on air, went out as 2 parts of 241 B, and the board's queue
 reported `bulk 2`.
 
-**Which firmware the board runs decides whether anything reaches the
-air.** `make -C ../cport flash-usb` binds a *stub* PHY: everything above
-the PHY is real --- queues, rate ladder, ARQ, reply timers, the counters
-`stats` reports --- but with no radio and no peer the station just
-retransmits and times out (`tx 5  rx 0  timeouts 4  retx 4`).
-
-`make -C ../cport flash-radio-a` / `flash-radio-b` flash the *radio*
-build (`usb/usb_radio_main.c`), where the same station transmits through
+**The board runs the radio firmware.** The USB bring-up image
+(`flash-usb`, removed on 2026-12-01) bound a *stub* PHY: with no radio
+and no peer the station just retransmitted and timed out.
+`make -C ../cport flash-radio-a` / `flash-radio-b`, or the watched
+`bench/flash_boards.py`, flash the *radio* build
+(`usb/usb_radio_main.c`), where the same station transmits through
 DAC1_OUT1 (PA4) and receives through ADC1_INP3 (PA6) at 12 kHz. Wire
 PA4 of each board to PA6 of the other, with a common ground, and two of
 these consoles talk to each other over copper:

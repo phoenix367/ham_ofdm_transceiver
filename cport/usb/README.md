@@ -7,7 +7,14 @@ shared with the host driver, so device and host cannot drift apart.
     tusb_config.h      one vendor interface, 2 bulk endpoints, nothing else
     usb_descriptors.c  TinyUSB callbacks fed from usb_desc.h
     bsp_stm32h7.c      PWR / clocks / pins / NVIC, register level
-    usb_main.c         RAM-resident bring-up image with a progress beacon
+    usb_radio_main.c   the firmware: the station over USB, with the
+                       board's own DAC/ADC as its radio (`make radiofw`)
+
+Most of this file is the record of the USB bring-up. That ran on two
+stub-PHY images, `usb_main.c` (from RAM over JTAG) and `usb_flash_main.c`
+(flashed). Both were removed on 2026-12-01, superseded by
+`usb_radio_main.c`, and had not linked since the channel debug mode. The
+lessons below still hold for the radio firmware.
 
 ## Dependencies: submodules, checked out on demand
 
@@ -19,7 +26,7 @@ either: all three are **git submodules pinned by commit** under
 in the commit that built it.
 
     make -C cport deps        # once per checkout
-    make -C cport usbfw
+    make -C cport radiofw
 
 `deps` is `git submodule update --init --depth 1` on those three paths
 and nothing else. A plain `git clone` deliberately leaves them
@@ -34,32 +41,20 @@ an exact SHA at depth 1, so one commit per tree is fetched, not
 CMSIS_5's gigabyte of history. To build against your own checkouts
 instead:
 
-    make -C cport usbfw TINYUSB=<path> CMSIS_H7=<path> CMSIS5=<path>
+    make -C cport radiofw TINYUSB=<path> CMSIS_H7=<path> CMSIS5=<path>
 
 Nothing else in `cport/` depends on any of it.
 
 ## Running it
 
-The image runs from RAM -- loaded over JTAG, flash never written, undone
-by a reset:
+The firmware is flash-resident. Flash it watched (skill `flash-boards`):
 
-    make -C cport usbfw ...
-    openocd -f tools/esp32-probe/stm32h7-rbb.cfg \
-      -c init -c halt -c "load_image cport/build/usb_bringup.elf" \
-      -c "reg sp 0x20020000" -c "reg pc 0x00000000" -c resume -c exit
+    cd cport && ../venv/bin/python bench/flash_boards.py
 
-Progress is a struct at **0x20000000**, readable while the core runs:
-
-    magic 0x05BEAC01 | stage | mounted | rx | tx | frames_in | frames_out
-                     | loops | suspended | resumed | supply_waits
-                     | used_regulator
-
-    stage 1 entered   2 waiting for VDD33USB   3 BSP done
-          4 tusb_init 5 looping                6 mounted (enumerated)
-
-`loops` advancing with `stage` stuck is a device waiting for something,
-not a crash -- which is the distinction the first version of this could
-not make.
+The radio firmware's beacon (`g_beacon`, at the start of AXI RAM,
+0x24000000) is read over JTAG by the `read-beacons` skill. (The
+removed bring-up image reported through its own progress struct at
+0x20000000, a different layout.)
 
 ## Two things that cost real time
 
@@ -89,7 +84,7 @@ Confirmed on a live STM32H743 with the image running from RAM:
       iSerial                 3 240041000551333438363436
       bInterfaceClass       255 Vendor Specific Class
       bInterfaceSubClass     79 (0x4F)
-      bInterfaceProtocol      1
+      bInterfaceProtocol      1   (2 since the frame CRC, usb_proto.h)
         bEndpointAddress     0x01  EP 1 OUT
         bEndpointAddress     0x81  EP 1 IN
 
@@ -234,12 +229,17 @@ interrupts are masked, counted and survived.
 
 ## Flashed: the modem survives a reset
 
-`usb_main.c` runs from RAM over JTAG; `usb_flash_main.c` is the same
-device flashed to 0x08000000, so the board is a USB OFDM modem on
+(History: both images named here were removed on 2026-12-01, and the
+commands below no longer build. Today's firmware is `radiofw`, flashed
+with `bench/flash_boards.py`. The two changes it lists carried over to
+`usb_radio_main.c`.)
+
+`usb_main.c` ran from RAM over JTAG; `usb_flash_main.c` was the same
+device flashed to 0x08000000, so the board was a USB OFDM modem on
 power-up with no debugger involved.
 
 ```bash
-make -C cport usbflash
+make -C cport usbflash        # gone: see above
 openocd -f tools/esp32-probe/stm32h7-rbb.cfg -c init -c halt \
   -c "program cport/build/usb_flash.elf verify" -c exit
 ```

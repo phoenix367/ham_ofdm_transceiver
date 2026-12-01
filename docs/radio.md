@@ -12,7 +12,10 @@ Everything here was measured on 2026-11-15/17 unless dated otherwise.
 Since 2026-11-27 there is a second stand: **each board keys its own
 Baofeng** through the same pins, both radios at squelch 0 (open), and
 the two boards talk only over the air -- see "The two-radio stand"
-below. The settings are described for operators in
+below. Since 2026-12-01 that is the ONLY stand: the wire between the
+boards is disconnected, the firmware boots with the radio settings
+(2026-12-02), and the wire comes back only for debugging
+(`demoapp/wire.conf`). The settings are described for operators in
 [console.md](console.md) and specified in
 [modem-protocol.md](modem-protocol.md) (CONFIG keys 15–25);
 `demoapp/radio.conf` holds the stand's values (`ofdm_console --config`).
@@ -80,20 +83,25 @@ it there.
 
 ## Settings
 
-| Key | Default | For this radio | What it does |
+| Key | Default (= this radio) | On the wire (debug) | What it does |
 |---|---|---|---|
-| `ptt_lead` (15) | 0 | ~400 ms, both stations | mid-rail after keying, before the frame: the TX radio's attack AND the RX radio's squelch (see the preamble trap below) |
+| `ptt_lead` (15) | 400 ms, both stations | 0 | mid-rail after keying, before the frame: the TX radio's attack AND the RX radio's squelch (see the preamble trap below) |
 | `ptt_tail` (16) | 0 | 0 | mid-rail after the frame — only safe if the peer's lead covers it |
-| `rx_input` (17) | 0 = PA6 | 1 = PA0 | the receiver's input; switched between two conversions |
+| `rx_input` (17) | 1 = PA0 | 0 = PA6 | the receiver's input; switched between two conversions |
 | `mic_boost` (18) | 0 = mic | 0 | 1 releases PA3: line level |
-| `mic_gain` (19) | 0 dB | **−6 dB** (Wide channel) | digital gain on PA5 only, −40..0 dB |
+| `mic_gain` (19) | **−6 dB** (Wide channel) | 0 dB | digital gain on PA5 only, −40..0 dB |
 | `chirp` (20) | — | — | action: one linear test sweep of N ms, `chirp_lo` → `chirp_hi` |
 | `rx_gate` (22) | 1 | 1; 0 on an SSB radio | the receive gate: a frame starts only where carrier sense saw a carrier ([phy.md](phy.md)) |
 | `bc_hold` (23) | 1 | 1 | broadcast PTT hold: a stream keeps the carrier up between its groups |
 | `chirp_lo`, `chirp_hi` (24, 25) | 280, 2700 Hz | 100, 4500 to find the path's edges | the test chirp's range |
 
-None of them persist across a reset: a reflash returns the board to
-PA6, mic_gain 0 and no lead.
+None of them persist across a reset, and since 2026-12-02 a reset
+returns the RADIO values: the firmware boots on PA0 with a 400-ms lead
+and mic_gain −6 (`DEF_*` in `usb_radio_main.c`). The board-to-board
+wire is a debugging setup: `demoapp/wire.conf` puts both boards on it
+(PA6, no lead, mic_gain 0). Before that date the boot values were the
+wire's, and every radio run had to attach with `radio.conf`. A run
+that forgot it heard nothing, and that looks exactly like a dead link.
 
 ## Tools (`tools/baofeng/`)
 
@@ -105,7 +113,7 @@ PA6, mic_gain 0 and no lead.
 | `reply_decode.py` | FM-demodulates a recording and decodes it with the boards' C streaming receiver (`make -C cport interfrx`) |
 | `mic_sweep.py` | the frame-level `mic_gain` sweep below, end to end |
 | `chirp_measure.py` | the chirp linearity measurement below: records, or `--analyze` a recording |
-| `frontend_sim.py`, `kicad/` | the receive RC front end: simulation and schematic (the PDF predates PA0 and still says PA6) |
+| `frontend_sim.py`, `kicad/` | the radio interface: the receive RC front end's simulation, and one schematic of both directions (RC front end; the AIOC mic network and PTT driver) with its two-layer board |
 | `band_response.py` | the END-TO-END path from a widened test chirp recorded by the far board: amplitude, group delay, harmonics, noise under the carrier, and every 23-subcarrier placement ranked |
 | `tap_spectrogram.py` | spectrograms of an audio-tap recording: full length per board, every received transmission zoomed, average spectrum in and out of transmissions |
 | `carrier_snr.py` | per-subcarrier SNR of each recorded frame, from the float demodulator's own estimate |
@@ -383,7 +391,6 @@ whose headers decoded, not keying.
 - **Rank the clean levels with NORMAL replies**: the EXTREME estimate
   rails at 16.2 dB; a message asking for a NORMAL reply would read the
   real frame SNR.
-- The receive front end's schematic PDF still shows PA6.
 - **The system band is chosen for these FM radios.** An SSB channel's
   300–2700 Hz filter would clip its top carriers (2719 Hz); the SDR path
   would need a band of its own.

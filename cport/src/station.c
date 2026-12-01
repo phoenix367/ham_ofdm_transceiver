@@ -238,6 +238,8 @@ void station_abort_bulk(station_t *st)
      * left active, its ack would advance a dead struct and release a
      * slot that a later message may already own */
     st->pending.active = 0;
+    if (st->cur_bulk.active)
+        st->stats.msgs_dropped[QOS_BULK]++;
     msg_release(st, &st->cur_bulk);
 }
 
@@ -258,10 +260,12 @@ int station_drop_traffic(station_t *st)
     if (partial)
         seq_jump(st);
     if (st->cur_prio.active) {
+        st->stats.msgs_dropped[st->cur_prio.qos]++;
         msg_release(st, &st->cur_prio);
         n++;
     }
     if (st->cur_bulk.active) {
+        st->stats.msgs_dropped[QOS_BULK]++;
         msg_release(st, &st->cur_bulk);
         n++;
     }
@@ -272,6 +276,7 @@ int station_drop_traffic(station_t *st)
             st->qslot[q][pos] = -1;
             st->qhead[q] = (pos + 1) % ST_MAX_MSGS;
             st->qcount[q]--;
+            st->stats.msgs_dropped[q]++;
             n++;
         }
     /* nothing owed either: no ack, bitmap or capability record goes out
@@ -582,6 +587,7 @@ static void drop_head(station_t *st, int q, double t)
     st->qhead[q] = (pos + 1) % ST_MAX_MSGS;
     st->qcount[q]--;
     st->stats.dropped++;
+    st->stats.msgs_dropped[q]++;
 }
 
 /* data_encode with the source prefix when addressing is on */
@@ -1545,6 +1551,46 @@ static int legacy_partial(const station_t *st)
     return 0;
 }
 
+/* bytes of the burst's message the peer's bitmaps hold */
+static int burst_acked_bytes(const station_t *st)
+{
+    int i, na = 0;
+    for (i = 0; i < st->btx.n; i++)
+        if (st->btx.acked[i >> 3] & (1 << (i & 7)))
+            na += i == st->btx.n - 1 ? st->btx.last_len : st->btx.frag_size;
+    return na;
+}
+
+void station_tx_progress(const station_t *st, int *done, int *len)
+{
+    *done = *len = 0;
+    if (!st->cur_bulk.active)
+        return;
+    *len = st->cur_bulk.len;
+    /* a burst covers the whole message from byte 0 (it resends a
+     * legacy-started one), so its bitmap is the whole answer; the
+     * legacy path advances `off` only when a fragment is ACKED */
+    *done = st->btx.active ? burst_acked_bytes(st) : st->cur_bulk.off;
+}
+
+void station_rx_progress(const station_t *st, int *done, int *len)
+{
+    int i, have = 0;
+    *done = *len = 0;
+    if (st->brx.active && !st->brx.done) {
+        for (i = 0; i < st->brx.n; i++)
+            if (st->brx.have[i >> 3] & (1 << (i & 7)))
+                have += i == st->brx.n - 1 ? st->brx.last_len
+                                           : st->brx.frag_size;
+        *done = have;
+        *len = st->brx.last_len > 0
+               ? (st->brx.n - 1) * st->brx.frag_size + st->brx.last_len
+               : st->brx.n * st->brx.frag_size;
+        return;
+    }
+    *done = st->assembly_len[0];   /* the legacy bulk stream */
+}
+
 /* Drop message m: its frame has been sent the allowed number of times
  * without an answer. */
 static void give_up(station_t *st, st_msg_t *m, int tries, double t)
@@ -1552,12 +1598,7 @@ static void give_up(station_t *st, st_msg_t *m, int tries, double t)
     int acked = m->off;
 
     if (m == &st->cur_bulk && st->btx.active) {
-        int i, na = 0;
-        for (i = 0; i < st->btx.n; i++)
-            if (st->btx.acked[i >> 3] & (1 << (i & 7)))
-                na += i == st->btx.n - 1 ? st->btx.last_len
-                                         : st->btx.frag_size;
-        acked = na;
+        acked = burst_acked_bytes(st);
         /* the peer may hold part of it under this id */
         st->btx_poison |= 1 << st->btx.id;
         burst_disengage(st);
@@ -1567,6 +1608,7 @@ static void give_up(station_t *st, st_msg_t *m, int tries, double t)
     }
     diag(st, ST_EV_GIVEUP, m->qos, m->len, tries, acked, t);
     st->stats.dropped++;
+    st->stats.msgs_dropped[m->qos]++;
     st->peer_lost = 1;
     msg_release(st, m);
 }
@@ -2312,8 +2354,10 @@ static int on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
     if (st->pending.active && lc.ack == st->pending.seq) {
         st_msg_t *acked = st->pending.stream ? &st->cur_prio : &st->cur_bulk;
         acked->off += st->pending.chunk_len;
-        if (st->pending.last)
+        if (st->pending.last) {
+            st->stats.msgs_acked[acked->qos]++;
             msg_release(st, acked);
+        }
         st->pending.active = 0;
         st->streak = 0;
         ctl_on_ack(&st->ctl);
@@ -2417,6 +2461,7 @@ static int on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
             if (burst_all_acked(st)) {
                 diag(st, ST_EV_BURST_DONE, 0, st->btx.id, 0, 0, t);
                 burst_disengage(st);
+                st->stats.msgs_acked[QOS_BULK]++;
                 msg_release(st, &st->cur_bulk);
                 ctl_on_ack(&st->ctl);
                 if (st->last_tx_rung >= 0)

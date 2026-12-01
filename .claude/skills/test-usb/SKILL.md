@@ -23,7 +23,7 @@ USB peripheral driver, which is the only thing level 3 adds.
 
 ```bash
 make -C cport deps      # once per checkout; skip if third_party/ is populated
-make -C cport usbfw
+make -C cport radiofw
 ```
 
 TinyUSB and the two CMSIS trees are submodules pinned by commit under
@@ -34,9 +34,11 @@ port.
 
 ## 3. On the board
 
-RAM bring-up (`make run-usb_bringup` after `make usbfw`), or flash it so
-it survives reset (`make flash-usb && make reset`). Plug a **USB-C-to-A**
-cable from the board's own connector, then:
+Flash the radio firmware with the watched procedure (skill
+`flash-boards`: `cd cport && ../venv/bin/python bench/flash_boards.py`).
+The stub-PHY bring-up images (`usbfw` from RAM, `usbflash` in flash) were
+removed on 2026-12-01. Plug a **USB-C-to-A** cable from the board's own
+connector, then:
 
 ```bash
 lsusb -d 1209:0001 -v 2>/dev/null | grep -E 'iProduct|iSerial|bInterfaceSubClass|bEndpointAddress'
@@ -47,9 +49,10 @@ ls -l /dev/ofdm-modem*                       # udev rule installed?
 
 Expect `iSerial` = the part's 24-hex UID, subclass 79, `ping ok`,
 `resyncs 0`, and a `drained N stale bytes` line on every open after the
-first. The beacon (`target-jtag`) shows `stage 6` = mounted and the
-frame/byte counters; `isr_count` in the hundreds is healthy, in the
-tens of millions is the wedge below.
+first, and `framing v2` in `--list` (the CRC framing; v1 is firmware
+that predates it). The beacon (skill `read-beacons`) shows the
+counters; `isr_count` in the hundreds is healthy, in the tens of
+millions is the wedge below.
 
 ## Traps -- every one cost real time
 

@@ -77,8 +77,9 @@ NOT described here except where its state is surfaced to the host (§10,
 This specification applies to any program that opens the modem's USB
 interface, and to the framed stream the `usb_modem_emu` bench speaks on
 stdio, which is the same stream without the bus. It assumes a reliable,
-ordered, lossless byte stream in each direction (USB bulk provides this;
-so does a pipe) and does not itself recover from loss -- a resynchronising
+ordered, lossless byte stream in each direction (USB bulk provides this,
+provided the host never cancels a read that may hold data -- §4.2; so
+does a pipe) and does not itself recover from loss -- a resynchronising
 parser (§4.2) tolerates a *truncated* transfer, not a missing one. It is
 a point-to-point host interface: there is one host per board and no
 addressing in the frame. It is not a transport for audio samples; the
@@ -278,23 +279,49 @@ minute.
 
 ### 4.1 Frame format
 
-Both directions carry an identical, self-delimiting byte stream:
+Both directions carry an identical, self-delimiting byte stream. This is
+framing **version 2** (`bInterfaceProtocol` 2, `proto_ver` 2):
 
 ```
-  0      1      2        3        4        5
-  +------+------+--------+--------+--------+-----------------+
-  | 0xA5 | 0x5A | type   | len_lo | len_hi | payload[len]    |
-  +------+------+--------+--------+--------+-----------------+
-  UP_SYNC0 UP_SYNC1  u8      u16le (len)      len bytes
+  0      1      2        3        4        5                  5+len   6+len
+  +------+------+--------+--------+--------+-----------------+--------+--------+
+  | 0xA5 | 0x5A | type   | len_lo | len_hi | payload[len]    | crc_lo | crc_hi |
+  +------+------+--------+--------+--------+-----------------+--------+--------+
+  UP_SYNC0 UP_SYNC1  u8      u16le (len)      len bytes         u16le CRC
 ```
 
-- `UP_HDR_LEN` = 5.
+- `UP_HDR_LEN` = 5, `UP_CRC_LEN` = 2. A frame is `UP_FRAME_LEN(len)` =
+  5 + `len` + 2 bytes. Size every buffer with that macro: `UP_HDR_LEN +
+  len` is one CRC short.
 - `len` MUST be ≤ `UP_MAX_PAYLOAD` = 3336, sized so one station message
   (`ST_MSG_MAX` = 3328 on the boards) plus its QoS byte crosses in one
-  frame. A frame that would exceed `UP_MAX_FRAME` = 3341 MUST be refused
+  frame. A frame that would exceed `UP_MAX_FRAME` = 3343 MUST be refused
   by the encoder, never truncated.
-- There is **no checksum**. USB CRCs and retries every packet; a second
-  integrity layer would answer a question the bus already answered.
+- **The CRC** is CRC-16/CCITT-FALSE: polynomial 0x1021, initial value
+  0xFFFF, no reflection, no final XOR. It covers `type`, `len` and the
+  payload (not the constant sync bytes), and is sent low byte first.
+  - Check value: "123456789" gives 0x29B1.
+  - In Python it is `binascii.crc_hqx(data, 0xFFFF)`; in C,
+    `up_crc16()`.
+  - The goodbye frame (`CMD_DISCONNECT`, empty) is therefore
+    `A5 5A 07 00 00 0C 49`. Both test suites pin those bytes.
+- **Why there is a CRC.** USB CRCs and retries every packet, so the bus
+  itself loses nothing. A host that cancels a partially filled read can,
+  though (§4.2). Under version 1, which had no CRC, such a frame was
+  delivered CORRUPTED: the parser filled the hole from the next frames'
+  bytes. Under version 2 it is refused and counted, and the frames after
+  it still arrive. Measured on the boards with the old cancelling readers
+  put back on purpose: the C one at 5 ms lost data as 510 resyncs and 1
+  refused frame, the Python one as 124 refused frames. Not one frame was
+  delivered corrupted.
+- **Version 1** (`bInterfaceProtocol` 1, the firmware before the CRC) is
+  the same frame without its two trailer bytes. The reference hosts
+  speak both: they read the interface's version at open, strip the
+  trailer from what they send to a v1 board, and set their parser to
+  match. A v1 board gets no protection from this.
+
+Two sync bytes rather than one make resynchronisation after a truncated
+transfer cheap and, in practice, unambiguous.
 
 Two sync bytes rather than one make resynchronisation after a truncated
 transfer cheap and, in practice, unambiguous.
@@ -308,11 +335,43 @@ chunks the bus delivers and frames come out whole. The reference parser:
    `0x5A`, drop **one** byte, count a `resync`, and re-examine.
 2. With a complete header, if `len` > `UP_MAX_PAYLOAD`, treat the header
    as false: drop one byte, count a resync.
-3. Deliver each complete frame; carry any remainder forward.
+3. With the whole frame in (version 2: trailer included), check the CRC.
+   On a mismatch, count a `crc_error`, then drop **one** byte (counting a
+   resync) and re-examine. Never skip the whole declared length: the
+   header may be false (the sync pair inside some payload), and a real
+   frame inside that span must still be found.
+4. Deliver each frame that passed; carry any remainder forward.
 
-`resyncs` is a **fault counter**, not a statistic: it is 0 on a healthy
-link, and a rising count means the stream lost alignment. A receiver MUST
-tolerate frames coalesced into one read and frames split across reads.
+`resyncs` and `crc_errors` are **fault counters**, not statistics: both
+are 0 on a healthy link. A rising `resyncs` means the stream lost
+alignment. Each `crc_error` is a frame a version-1 parser would have
+delivered corrupted. A receiver MUST tolerate frames coalesced into one
+read and frames split across reads.
+
+**Reading the IN endpoint.** A host MUST NOT cancel a bulk IN transfer
+that may hold data. A synchronous read with a timeout does exactly that
+whenever the board stalls mid-frame, and the board stalls for up to
+2.3 s inside a decode.
+- **What goes wrong.** On the cancel, the host controller can report a
+  length of 0 for packets it had already taken. Measured on the stand
+  (xHCI, the boards behind a USB 2.0 hub): a received file part lacked
+  exactly 128 bytes, two 64-byte packets at frame offset 64. The parser
+  spliced the next frames into it and the file failed its DEFLATE
+  check.
+- **What a host does instead.**
+  - The C host (`demoapp/usb_host.c`) keeps sixteen one-packet transfers
+    queued with no timeout of their own. A caller's timeout bounds only
+    the wait for events, and transfers are cancelled only at close.
+  - The Python host (`host/ofdm_modem.py`) reads one packet per transfer
+    in a thread, at a 3 s timeout no healthy board reaches. pyusb
+    discards a timed-out read's data outright, so a short timeout on the
+    bus is not an option there.
+- **The check.** `demoapp/build/usb_soak` and `host/usb_soak.py` stream
+  the audio tap and count resyncs. With 5 ms reads over 30 s:
+  - C: the cancelling reader gave 6708 resyncs and lost 29 frames; the
+    queued reader gave 0.
+  - Python: the old reader gave 44991 resyncs and lost 204 of 1956 audio
+    frames; the thread gave 0.
 
 ### 4.3 Unknown types
 
@@ -357,7 +416,7 @@ below it.
 
 <rsp-info>    := <info-struct>[26]
 <evt-message> := <qos>[1] <data>[len-1]
-<evt-status>  := <status-struct>[49]
+<evt-status>  := <status-struct>[61]
 <evt-diag>    := <ev>[1] <a>[4] <b>[4] <c>[4] <d>[4] <t_ms>[4]
 <rsp-pong>    := <token>[4]
 <evt-log>     := <utf8-octet>*                          (len <= 512)
@@ -788,7 +847,7 @@ Minimum decodable length: **24**. `msg_max` absent (older firmware)
 1024 while boards grew to 3328, and its parser then resynchronised past
 every delivered file part as garbage.
 
-### 8.2 `up_status_t` -- 49 bytes
+### 8.2 `up_status_t` -- 61 bytes
 
 | offset | field | type | meaning |
 |---|---|---|---|
@@ -816,6 +875,12 @@ every delivered file part as garbage.
 | 46 | `station_id` | u8 | station addressing: this station's id; 0 = off |
 | 47 | `dst` | u8 | the default destination (key 27); with addressing on, the `peer_*` fields and `rung_now` above describe **its** link -- the record a file is split against -- rather than the station currently being talked to |
 | 48 | `active` | u8 | the station the link is talking to now; 0 = none yet |
+| 49 | `bulk_acked` | u16le | bulk messages the peer acknowledged **whole**, since boot; **wraps** at 2^16 (take differences mod 65536) |
+| 51 | `bulk_dropped` | u16le | bulk messages given up on (retransmission limit, unreachable destination, dropped traffic); wraps likewise |
+| 53 | `tx_done` | u16le | the bulk message being **sent**: bytes the peer has acknowledged |
+| 55 | `tx_len` | u16le | its length; 0 = none in flight |
+| 57 | `rx_done` | u16le | the bulk message being **received**: bytes held |
+| 59 | `rx_len` | u16le | its length: exact once a burst's last fragment is in, fragments × fragment size (an upper bound) before; 0 for a stop-and-wait transfer, which carries no length |
 
 Minimum decodable length: **32**. Decoding rules for shorter frames
 (older firmware):
@@ -830,12 +895,27 @@ Minimum decodable length: **32**. Decoding rules for shorter frames
   predates the field had no retransmission limit and never dropped a
   message.
 - `len` < 49: `station_id`, `dst`, `active` = 0 (no addressing).
+- `len` < 61: the six delivery fields are ABSENT -- all or none. The C
+  decoder clears `xfer` (a decoded-only flag), Python's `decode_status`
+  gives `"xfer": None`. A host MUST then say it cannot see delivery
+  rather than show zeros as progress.
 
 A message can leave the queues WITHOUT arriving. When `dropped`
 rises, the station gave up on one, and the same moment produces an
 `EVT_LOG` line (`message dropped: N bytes <qos>, M acknowledged, no
 answer after K tries`). A host that waits for "queues empty and
 nothing pending" to mean "delivered" MUST also check `dropped`.
+
+**Delivery is reported, not inferred.** `q_bulk` drops when a message
+STARTS transmitting, so it cannot tell a part in flight from a part
+delivered -- or the last part of a file from a finished file. A host
+that wants to show delivery keeps its own FIFO of the bulk messages it
+submitted and retires one per step of `bulk_acked` (delivered) or
+`bulk_dropped` (lost): the station sends its bulk queue in order, one
+message at a time. While the head of that FIFO is in flight, `tx_done`
+/ `tx_len` (matched by length) is its progress. The reference console
+does exactly this (`demoapp/app.c` "transfer view"). Counters that go
+BACKWARDS mean the station restarted, with whatever it held.
 
 `snr_q8` = −25344 is a sentinel (`LC_SNR_NONE`), emitted whenever no
 SNR sample younger than 60 s exists -- at boot and whenever the peer has
@@ -884,11 +964,11 @@ The meaning of `a..d` depends on `ev` (Appendix B).
 | 12 | `chan_snr` | **channel debug mode**: AWGN added to this board's own transmit output, dB re the clean signal's mean power | −60..60; 999 = off (default). Not station state; a test aid. |
 | 13 | `chan_fade` | channel debug mode: Rayleigh fading Doppler spread, centi-Hz | 0 = off (default) .. 800. One flat tap, or two equal taps with `chan_delay`. CCIR 520: 10 good, 50 moderate, 100 poor. Mean gain 1, so `chan_snr` stays the mean SNR. |
 | 14 | `chan_delay` | channel debug mode: second path delay, 0.1 ms units | 0 = one tap (default) .. 100. 5 good, 10 moderate, 20 poor. |
-| 15 | `ptt_lead` | **PTT on PB14**: ms of mid-rail the DAC holds after keying, before the frame's first sample -- a radio's TX attack time | 0..2000; 0 = default. The frame is never cut, it starts later. PB14 is keyed for every transmission whatever this says. Not station state. |
+| 15 | `ptt_lead` | **PTT on PB14**: ms of mid-rail the DAC holds after keying, before the frame's first sample -- a radio's TX attack time | 0..2000; default 400 (the radio stand's; 0 on the debug wire). The frame is never cut, it starts later. PB14 is keyed for every transmission whatever this says. Not station state. |
 | 16 | `ptt_tail` | PTT on PB14: ms of mid-rail after the frame's last sample, before releasing | 0..2000; 0 = default. The station is deaf while keyed and a peer replies 150 ms after decoding, so a tail longer than that plus the **peer's** `ptt_lead` loses the start of every reply (measured: tail 200 vs peer lead 0 collapsed the ladder to EXTREME). |
-| 17 | `rx_input` | **receive input** (radio firmware): which pin the receiver samples | 0 = PA6, the board-to-board wire (default); 1 = PA0, a radio's audio through an RC front end. Switched between two ADC conversions; the DC blocker and carrier sense settle in ~0.1 s. The beacon's `rx_input` shows the input actually applied. Not station state. |
+| 17 | `rx_input` | **receive input** (radio firmware): which pin the receiver samples | 1 = PA0, a radio's audio through an RC front end (default); 0 = PA6, the board-to-board wire (debugging). Switched between two ADC conversions; the DC blocker and carrier sense settle in ~0.1 s. The beacon's `rx_input` shows the input actually applied. Not station state. |
 | 18 | `mic_boost` | **radio mic output level** (radio firmware): DAC1_OUT2 (PA5) carries every transmitted sample into an AIOC-style mic network whose attenuator leg ends on PA3 | 0 = mic level (default: PA3 open-drain LOW, attenuator in, ~24 mV peak at our frame peaks); 1 = line level (PA3 released, ~0.3 V peak, 22 dB hotter -- overdrives a Baofeng). PA4 and the wire are unaffected. Not station state. |
-| 19 | `mic_gain` | radio mic output **digital gain** (radio firmware), whole dB | -40..0 (clamped), 0 = default. Scales DAC channel 2 (PA5) only, so a radio's level is set without touching the wire on PA4. Digital: -12 dB still spans ~+-385 of the 12-bit DAC's codes. Not station state. |
+| 19 | `mic_gain` | radio mic output **digital gain** (radio firmware), whole dB | -40..0 (clamped); default -6 (under a Wide channel's limiter; 0 on the debug wire). Scales DAC channel 2 (PA5) only, so a radio's level is set without touching the wire on PA4. Digital: -12 dB still spans ~+-385 of the 12-bit DAC's codes. Not station state. |
 | 21 | `max_tries` | **retransmission limit**: sends of a frame that expects an answer before its message is DROPPED | 0..100 (clamped); 8 = default; 0 = unlimited (the old behaviour). Per stop-and-wait fragment, or per ack-requesting burst window/probe (reset by any bitmap); counted per transmission, so a peer that talks but never acks is bounded too. After a drop the peer counts as gone and later messages get 2 tries each until any frame of its is decoded. Every drop: one `EVT_LOG` line (sent whether or not `diag_stream` is on) and `dropped` + 1 in the status frame. Station state. |
 | 20 | `chirp` | an **action**, not a setting (radio firmware): key ONE linear test sweep 280 -> 2700 Hz lasting N ms | N = 100..30000 (clamped; 0 = none). Starts when the transmitter is idle and goes the frames' way: PTT with `ptt_lead`/`ptt_tail`, both DAC channels, `mic_gain`/`mic_boost` on PA5, at the RMS of a modem frame (peak 18400). 10 ms raised-cosine ends. Phase law: inc[n] = (280 + n*2420/(N-1))/12000 cycles per sample. Announced by an `EVT_LOG` line; counted in `tx_frames`, never handed to the station. Not shown by the query. |
 | 22 | `rx_gate` | the **receive gate** (radio firmware): a receiver starts a frame only where carrier sense saw a carrier at its preamble, so an idle board ignores noise (an open-squelch radio's hiss) | 1 = on (default); 0 = off. A preamble far above any noise commit (512x the threshold) passes without the carrier; on a loud input carrier sense cannot judge (SSB-like noise) the gate stays open by itself. Set 0 for an FM carrier too weak to quiet the hiss 5 dB, or on an SSB radio. Beacon: `rx_gate`, `rx_gated`. |
@@ -1213,8 +1293,13 @@ use it.
 
 ### 14.1 Protocol version
 
-`proto_ver` in `RSP_INFO` is **1** and has not changed since the first
-revision. Appending fields to a structure does **not** bump it.
+`proto_ver` in `RSP_INFO` equals the interface's `bInterfaceProtocol`.
+- It was **1** from the first revision.
+- It is **2** since frames carry a CRC trailer (§4.1).
+
+Only a framing change an old host cannot parse bumps it; appending fields
+to a structure does **not**. Hosts read the version from the descriptor,
+before the first frame, and the reference hosts speak 1 and 2.
 
 ### 14.2 Grow-only structures
 
@@ -1235,7 +1320,8 @@ This is the same contract as the over-the-air capability record (§12).
 ### 14.3 Buffer sizing
 
 Every buffer that holds a structure MUST be sized from the structure's
-length constant (`UP_STATUS_LEN`, `UP_MAX_FRAME`), never from a literal.
+length constant (`UP_STATUS_LEN`, `UP_MAX_FRAME`, and `UP_FRAME_LEN(n)`
+for a whole frame), never from a literal.
 Appending `temp_q8` once left a caller at `UP_HDR_LEN + 40`; `up_encode`
 refused the too-large frame, and the board stopped pushing status
 **entirely** while enumeration and every command still worked -- it
@@ -1408,7 +1494,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | structure | full length | minimum accepted |
 |---|---|---|
 | `up_info_t` | 26 | 24 |
-| `up_status_t` | 49 | 32 |
+| `up_status_t` | 61 | 32 |
 | `EVT_DIAG` | 21 | 21 |
 | `EVT_BEACON` | 20 | 20 |
 | capability record (air) | 11 | 10 |

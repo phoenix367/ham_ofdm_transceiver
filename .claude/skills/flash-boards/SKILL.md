@@ -70,7 +70,9 @@ About 4 minutes per board (221/222 s measured), so ~8 for both.
 
 ## After flashing
 
-The boards come up with default configuration: `rx_input` 0 (the wire),
-no PTT lead, ids 0. Every radio-stand run re-applies its own settings
-(`board_bench.py --config rx_input=1,ptt_lead=400,...`). For counters
+The boards come up on the RADIO link (the boot values since
+2026-12-02): `rx_input` 1 (PA0), `ptt_lead` 400, `mic_gain` -6, ids 0,
+no callsign. A debugging session on the board-to-board wire attaches
+with `--config demoapp/wire.conf` (or `board_bench.py --config
+rx_input=0,ptt_lead=0,mic_gain=0`). For counters
 beyond the uptime, read the beacons (read-beacons skill).

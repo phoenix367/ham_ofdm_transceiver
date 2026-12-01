@@ -36,6 +36,19 @@ cache -- a control transfer issued while the device pushes bulk
 transiently fails, and pyusb caches the failure (`test_modem.py` pins
 both without hardware).
 
+Reading never cancels a transfer that may hold data
+([modem-protocol.md §4.2](../docs/modem-protocol.md)). A thread reads one
+packet per transfer, with a timeout (3 s) no healthy board reaches, and
+`read(timeout)` waits on its queue instead of on the bus. The old reader
+did one 4096-byte read with the caller's 0.05-0.2 s timeout, and pyusb
+discards a timed-out read's data. Framing version 1 had no checksum, so
+that loss CORRUPTED frames rather than dropping them. Version 2 adds a
+CRC: `Parser.crc_errors` counts refused frames. The driver speaks both
+versions, chosen by the board's `bInterfaceProtocol`, so a board not yet
+reflashed still works, without the protection. `usb_soak.py` measures
+the loss, and `OFDM_USB_SYNC_READ=1` brings the old reader back for the
+A/B.
+
 ## Layout
 
     ofdm_modem.py        the driver (pyusb) and a small CLI
@@ -47,12 +60,14 @@ both without hardware).
     ip_tun.py            IP over the link, no AX.25 in the path
     ax25_ip.sh           bring up / tear down / inspect the AX.25 IP path
     webvoice/            push-to-talk voice (its own README)
+    usb_soak.py          count losses in the board -> host stream (audio tap,
+                         parser resyncs; 0 when healthy)
     measure_ax25.sh      throughput through the AX.25 path
     measure_sendfile.sh  the modem's own file-transfer throughput
     99-ofdm-modem.rules  udev: stable names, non-root access
 
-    test_ofdm_modem.py   end-to-end against the device-side C (11 checks)
-    test_modem.py        the host driver in isolation (7)
+    test_ofdm_modem.py   end-to-end against the device-side C (21 checks)
+    test_modem.py        the host driver in isolation, reader and CRC included (23)
     test_kiss.py         KISS codec and mapping (41)
     test_ip_tun.py       ip_tun policy, no root/board/TUN (32)
 

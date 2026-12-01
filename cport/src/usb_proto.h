@@ -42,6 +42,25 @@
 #define UP_SYNC0 0xA5u
 #define UP_SYNC1 0x5Au
 #define UP_HDR_LEN 5   /* sync0 sync1 type len_lo len_hi */
+/* FRAMING VERSION 2 (bInterfaceProtocol 2, usb_desc.h) ends every frame
+ * with a CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, no reflection, no
+ * final xor; Python's binascii.crc_hqx(data, 0xFFFF)) over type, len and
+ * payload, low byte first. Version 1 had none, and a host that lost
+ * bytes mid-frame (a cancelled USB read -- modem-protocol.md §4.2) got
+ * the frame CORRUPTED: the parser filled the hole from the next frames
+ * and handed it on. Measured: a file part 128 bytes short, delivered.
+ * With the CRC such a frame is dropped and counted (`crc_errors`), and
+ * the frames after it still arrive.
+ *
+ * A v1 frame is the v2 frame without its last UP_CRC_LEN bytes, which is
+ * how a host still talks to firmware that predates this: encode v2,
+ * strip the trailer, and run its parser with framing = 1. */
+#define UP_CRC_LEN 2
+#define UP_FRAMING_V1 1
+#define UP_FRAMING_V2 2
+/* bytes on the wire for an n-byte payload: size EVERY frame buffer with
+ * this, never UP_HDR_LEN + n (that is one CRC short) */
+#define UP_FRAME_LEN(n) (UP_HDR_LEN + (n) + UP_CRC_LEN)
 /* One decoded message plus its sub-header; also the largest thing the
  * link layer will hand up in one piece. */
 /* One frame must carry one station message plus its qos byte, and the
@@ -51,7 +70,7 @@
 #ifndef UP_MAX_PAYLOAD
 #define UP_MAX_PAYLOAD 3336
 #endif
-#define UP_MAX_FRAME (UP_HDR_LEN + UP_MAX_PAYLOAD)
+#define UP_MAX_FRAME UP_FRAME_LEN(UP_MAX_PAYLOAD)
 
 /* host -> device */
 enum {
@@ -311,6 +330,23 @@ typedef struct {
     uint8_t  dst;            /* default destination (UP_CFG_PEER); the
                               * peer_* fields above describe ITS record */
     uint8_t  active;         /* the peer the station is talking to now */
+    /* BULK DELIVERY. The queue depth above drops when a message starts
+     * transmitting, not when it arrives, so a host could not tell a file
+     * part delivered from one in flight -- nor the last part from a
+     * finished file. All six are absent from an older firmware's frame:
+     * decoders then clear `xfer` (and the fields). */
+    uint8_t  xfer;           /* decoded only: 1 = the fields below were sent */
+    uint16_t bulk_acked;     /* bulk messages the peer acknowledged WHOLE;
+                              * WRAPS at 2^16 -- hosts take differences */
+    uint16_t bulk_dropped;   /* bulk messages given up on (stats.dropped's
+                              * bulk share); wraps likewise */
+    uint16_t tx_done, tx_len;/* the bulk message being sent: bytes the
+                              * peer has acknowledged, its length;
+                              * tx_len 0 = none in flight */
+    uint16_t rx_done, rx_len;/* the bulk message being received: bytes
+                              * held, its length (station_rx_progress:
+                              * an upper bound until a burst's last
+                              * fragment, 0 for stop-and-wait) */
 } up_status_t;
 
 /* "no reading" -- must equal TEMP_Q8_NONE in src/temp.h */
@@ -319,19 +355,22 @@ typedef struct {
 /* Wire size of the status payload. It GROWS as fields are appended, so
  * every buffer that must hold one is sized from this and never from a
  * literal: the temperature field turned a hardcoded `out[UP_HDR_LEN +
- * 40]` in usb_modem.c into a buffer two bytes too small, up_encode
+ * 40]` (today UP_FRAME_LEN(40)) in usb_modem.c into a buffer two bytes too small, up_encode
  * refused the frame, and the board simply stopped pushing status --
  * enumeration and commands all still worked, which is what made it
  * look like a firmware hang rather than an arithmetic slip. */
-#define UP_STATUS_LEN 49
+#define UP_STATUS_LEN 61
 
 /* the status frame carried no rung_now (firmware older than this field) */
 #define UP_RUNG_ABSENT ((int8_t)-128)
 
 /* --- encoding ------------------------------------------------------- */
 
-/* Write one frame into out (>= UP_HDR_LEN + len). Returns bytes
- * written, or -1 if it would not fit UP_MAX_FRAME. */
+/* CRC-16/CCITT-FALSE of n bytes, continuing from crc (0xFFFF to start) */
+uint16_t up_crc16(const uint8_t *p, int n, uint16_t crc);
+
+/* Write one v2 frame into out (>= UP_FRAME_LEN(len)). Returns bytes
+ * written, or -1 if it would not fit. */
 int up_encode(uint8_t type, const void *payload, int len,
               uint8_t *out, int out_cap);
 
@@ -360,11 +399,16 @@ typedef struct {
     uint8_t buf[UP_MAX_FRAME];
     int have;                /* bytes in buf */
     int want;                /* full frame length once the header is in */
-    uint32_t resyncs;        /* frames dropped to a bad sync -- 0 on a
+    uint32_t resyncs;        /* bytes dropped hunting for a sync -- 0 on a
                               * healthy link; a rising count means the
                               * stream lost alignment */
+    uint32_t crc_errors;     /* frames refused for their CRC (v2) -- 0 on
+                              * a healthy link; each is a frame that a v1
+                              * parser would have delivered corrupted */
+    int framing;             /* UP_FRAMING_V2 (the default) or _V1 */
 } up_parser_t;
 
+/* framing UP_FRAMING_V2; set p->framing = UP_FRAMING_V1 for old firmware */
 void up_parser_init(up_parser_t *p);
 
 /* Feed n bytes; cb is called once per complete frame. Returns the

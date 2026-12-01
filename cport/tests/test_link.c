@@ -1851,6 +1851,90 @@ static void test_burst_takeover(void)
           && memcmp(station_delivered(&B, 0), m, 250) == 0);
 }
 
+/* Bulk delivery as a host sees it (status frame bulk_acked / bulk_dropped
+ * and tx/rx progress): the queue depth drops when a message STARTS, so
+ * these are the only word that it ARRIVED. Counted once, when the peer
+ * holds all of it, on both paths; progress moves in between. */
+static void delivery_case(station_t *A, station_t *B, const uint8_t *m,
+                          int len, double *t, int *tx_mid, int *rx_mid,
+                          int *rx_len_first, int *early)
+{
+    int k, d, l;
+    *tx_mid = *rx_mid = *early = 0;
+    *rx_len_first = -1;
+    station_submit(A, m, len, QOS_BULK);
+    for (k = 0; k < 2000 && (B->delivered_n < 1 || station_has_traffic(A));
+         k++) {
+        if (!lb_step(A, B, t))
+            *t += 0.25;
+        station_tx_progress(A, &d, &l);
+        if (d > 0 && d < l)
+            (*tx_mid)++;
+        station_rx_progress(B, &d, &l);
+        if (d > 0) {
+            (*rx_mid)++;
+            if (*rx_len_first < 0)
+                *rx_len_first = l;
+        }
+        if (A->stats.msgs_acked[QOS_BULK] && B->delivered_n == 0)
+            (*early)++;
+        if (!lb_step(B, A, t))
+            *t += 0.25;
+    }
+}
+
+static void test_delivery_progress(void)
+{
+    static station_t A, B, C;
+    static uint8_t m[256];
+    double t = 100.0;
+    int k, d, l, tx_mid, rx_mid, rx_len, early;
+
+    g_lb_len = 1200;
+    for (k = 0; k < 256; k++)
+        m[k] = (uint8_t)(k * 7 + 3);
+
+    /* stop-and-wait: rung 2 is below BURST_MIN_RUNG */
+    lb_init(&A, 91, 2, t);
+    lb_init(&B, 92, 2, t);
+    delivery_case(&A, &B, m, 100, &t, &tx_mid, &rx_mid, &rx_len, &early);
+    check("delivery: stop-and-wait progress moves by acknowledged "
+          "fragments", tx_mid > 0);
+    check("delivery: a stop-and-wait receiver holds bytes, length unknown",
+          rx_mid > 0 && rx_len == 0);
+    station_tx_progress(&A, &d, &l);
+    check("delivery: stop-and-wait counts the message once, when all of "
+          "it is acknowledged", A.stats.msgs_acked[QOS_BULK] == 1
+          && early == 0 && B.delivered_n == 1 && B.delivered_len[0] == 100
+          && d == 0 && l == 0);
+
+    /* burst: rung 8 = 100-byte fragments, window 2 -> 100+100 | 56 */
+    lb_init(&A, 93, 8, t);
+    lb_init(&B, 94, 8, t);
+    A.burst_window = B.burst_window = 2;
+    delivery_case(&A, &B, m, 256, &t, &tx_mid, &rx_mid, &rx_len, &early);
+    check("delivery: burst progress moves window by window", tx_mid > 0);
+    check("delivery: a burst receiver's length is n * fragment until the "
+          "last fragment", rx_mid > 0 && rx_len == 300);
+    station_rx_progress(&B, &d, &l);
+    check("delivery: burst counts the message once, whole, and the "
+          "receiver's progress clears", A.stats.msgs_acked[QOS_BULK] == 1
+          && early == 0 && B.delivered_n == 1 && B.delivered_len[0] == 256
+          && memcmp(station_delivered(&B, 0), m, 256) == 0
+          && d == 0 && l == 0);
+
+    /* a give-up is DROPPED, never acknowledged */
+    lb_init(&C, 95, 11, t);
+    C.burst_window = 8;
+    C.max_tries = 3;
+    station_submit(&C, m, 250, QOS_BULK);
+    lb_drain_dead(&C, &t, 1000);
+    station_tx_progress(&C, &d, &l);
+    check("delivery: a message given up on counts as dropped",
+          C.stats.msgs_dropped[QOS_BULK] == 1
+          && C.stats.msgs_acked[QOS_BULK] == 0 && d == 0 && l == 0);
+}
+
 /* ---------------- spreading interleaver negotiation (CAP_IL2) ---------- */
 
 /* PHY stubs that ask the station which interleaver to use, as the
@@ -2739,7 +2823,7 @@ static void uf_sink(void *ctx, uint8_t type, const uint8_t *p, int len)
 
 static void uf_cmd(usb_modem_t *M, uint8_t type, const uint8_t *p, int n)
 {
-    uint8_t f[UP_HDR_LEN + 300];
+    uint8_t f[UP_FRAME_LEN(300)];
     int k = up_encode(type, p, n, f, (int)sizeof(f));
     usb_modem_rx(M, f, k);
 }
@@ -3057,6 +3141,7 @@ int main(void)
     printf("  frame hash %08lx over %ld frames (unaddressed suites)\n",
            (unsigned long)g_fhash, g_fcount);
     test_burst_unanswered_window();   /* after the pin: new frames */
+    test_delivery_progress();
     test_addr_pair();
     test_addr_third();
     test_addr_memory();

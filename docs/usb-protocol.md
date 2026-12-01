@@ -65,8 +65,9 @@ delimit, USB's CRC and retry protect, and there is one host per board.
 ### 1.3 Applicability statement
 
 This binding applies to any host that opens the modem's interface and
-to any firmware image that enumerates as it (`usbfw`, `usbflash`,
-`radiofw`). It assumes a full-speed USB 2.0 device with a 64-byte bulk
+to any firmware image that enumerates as it: today `radiofw`. The
+stub-PHY bring-up images, `usbfw` and `usbflash`, were removed on
+2026-12-01. It assumes a full-speed USB 2.0 device with a 64-byte bulk
 packet size. It is a **development** binding in one respect stated in
 §10: the product ID is pid.codes' shared test ID, and a shipped unit
 needs its own.
@@ -103,7 +104,7 @@ not by a serial-port name, not by enumeration order.
 | `idProduct` | `0x0001` | pid.codes **test** PID -- development only (§10) |
 | `bInterfaceClass` | `0xFF` | vendor-specific: no operating system binds a driver |
 | `bInterfaceSubClass` | `0x4F` (`'O'`) | this device family |
-| `bInterfaceProtocol` | `0x01` | OMHP framing **version 1** (OMHP §14.1) |
+| `bInterfaceProtocol` | `0x02` | OMHP framing **version 2**: each frame ends with a CRC-16 (OMHP §4.1, §14.1). `0x01` = version 1, the firmware before the CRC |
 | `iSerialNumber` | string 3 | 24 uppercase hex digits: the STM32 96-bit unique ID |
 
 The subclass/protocol pair exists so that a future incompatible framing
@@ -214,7 +215,7 @@ into frames. Consequently:
   with frame boundaries in either direction.
 - The device services its OUT endpoint in reads of up to 512 octets
   and its IN endpoint in writes bounded by the stack's 512-octet
-  transmit FIFO; a frame larger than the FIFO (up to 3341 octets, OMHP
+  transmit FIFO; a frame larger than the FIFO (up to 3343 octets, OMHP
   §4.1) crosses in several writes. Neither figure is visible to a
   conforming host and neither MUST be relied on.
 

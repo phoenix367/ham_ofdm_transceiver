@@ -675,9 +675,10 @@ Cross-module invariants that are easy to break:
     status record.
   * The radio image's flash went 125528 -> 130240 B of the 131072-B
     sector 0 with this and the finder fix (`arm-none-eabi-size`):
-    832 B left. The next
-    feature will need the linker region widened past sector 0, which
-    changes the flashing procedure.
+    832 B left then, 256 B after the frame CRC and the bulk delivery
+    report (130816 B), 232 B since the radio boot defaults (130840 B).
+    The next feature will need the linker region
+    widened past sector 0, which changes the flashing procedure.
   * No station frame: the `test_link` frame-hash pin is unchanged.
   * MEASURED on the wire (2026-11-29): rung-0 beacons at +16.2 dB
     across net keys both ways; a 20 kB file byte-exact with IDs between
@@ -768,6 +769,56 @@ Cross-module invariants that are easy to break:
   group delay. It cancels inside `FixedReceiver.receive()` but any
   caller that detects in one space and slices/advances in the other
   accumulates 31 samples per step.
+- The console's FULL-SCREEN mode (`demoapp/tui.c`, ncursesw) engages
+  only when stdin AND stdout are TTYs. Piped (`smoke_test.sh`, the
+  drive-boards runs, every script) or with `--plain`, the output must
+  stay byte-identical, because scripts parse it. So the app keeps
+  printing as before, and the full-screen side swaps `stdout`/`stderr`
+  for streams that cut the output into lines, filed by the kind set when
+  each line's first character was printed. Rules:
+  * Tag new event/debug/notice prints with `tprintf(TUI_*, ...)`. It is
+    plain `printf` when inactive. An untagged line lands in the chat as
+    a command reply.
+  * Chat messages go through `tui_msg`, with the plain `printf` kept in
+    the else branch.
+  * Text from the peer reaches the screen only through `to_wcs`'s
+    sanitising: a control character would drive the operator's terminal.
+  * Status lines must not call `channel_busy()`: its floor tracker counts
+    calls.
+  * USB attach sends ONE config query and swallows its reply
+    (`g_cfg_quiet`): a board reports its own callsign only in that line,
+    and the peer line's distance needs it. A second query (a settings
+    file's, a typed `config`) prints as before.
+  * The status markup (`TUI_L`, `TUI_C`, ...) is `"\001x"`, OCTAL. A hex
+    escape eats every hex digit after it, so `"\x01c"` and `"\x01e"` were
+    single bytes (0x1C, 0x1E): cyan and red drew as `?` from the start.
+  * `LC_CTYPE` only, never `LC_ALL`. A ru_RU `LC_NUMERIC` turns `%.1f`
+    into `1,5` and breaks `atof("1.5")`.
+  * The socket loop's `select()` and `usbh_read`/`usbh_write` treat
+    EINTR as harmless, because ncurses' SIGWINCH handler interrupts
+    them on every resize.
+  * The INPUT is a multi-line editor, so an entered line may hold
+    `'\n'`:
+    - `usb_command` takes `rest` with `strtok(0, "")`. `strtok(0, "\n")`
+      cut a message at its first line.
+    - `tui_msg` breaks rows at a message's newlines (`to_wcs_nl`). Every
+      other path still maps control characters to `?`.
+    - Buffers for `tui_line` are `TUI_INPUT_MAX + 1`.
+  * The app reports the message size with `tui_input_limit` on every
+    pass: `usb_msg_max()` on a board, `ST_MSG_MAX` on a socket.
+  * Pastes are BRACKETED: ESC[?2004h at init, off in `tui_shutdown`
+    and `on_fatal`. The markers are `define_key` codes far above
+    KEY_MAX. Without brackets, a batch of keys with a CR and more
+    behind it is a paste: the guard against N lines becoming N
+    transmissions. A control or editing key inside such a batch is
+    still a key, and acts in order, after the text before it is
+    inserted. A slow pass batches keys: the ASan run swallowed a
+    Ctrl-C typed before a burst as paste text.
+  * A large paste is ONE character of the input: PH0 (U+E000) + slot.
+    PUA characters are refused when typed and replaced when pasted.
+    History stores the paste between 0x1D marks, newlines as 0x1F.
+  Verify with a real pty and a terminal emulator, not by reading the
+  code (pyte; it needs CSI S/T added, which ncurses uses to scroll).
 - `demoapp` at `--time-scale 25` outruns an 8-core host: protocol time is
   sample-derived, so the two stations' clocks drift APART (the mostly-
   transmitting side stays current, the decoding side lags) and the
@@ -1089,8 +1140,9 @@ Cross-module invariants that are easy to break:
   (`test_ptt` pins this; arming at key-up drops the tail). The lead is
   served by the ISR as mid-rail WITHOUT consuming the FIFO -- the frame
   starts later, it is never cut -- and is not an underrun. `ptt_lead`/
-  `ptt_tail` (UP_CFG 15/16) default to 0 so cable-stand timing and the
-  bench record are unchanged; a radio needs a lead. Two releases if
+  `ptt_tail` (UP_CFG 15/16) boot at 400 / 0 ms, the two-radio stand's
+  values (`DEF_PTT_LEAD_MS`; the wire's 0 is `demoapp/wire.conf`, and
+  the bench record was taken at 0). Two releases if
   the firmware stops: the ISR drops the pin after 1 s of starved DAC
   while keyed (`ptt_cuts`), and `startup_flash.c`'s Default_Handler
   calls the weak `fault_safe_state()`. Keep both: a keyed radio behind
@@ -1107,10 +1159,15 @@ Cross-module invariants that are easy to break:
   reads 16.2 dB whole, 7.4 dB missing its first 0.4 s, -5.7 dB at
   0.6 s, no decode at 0.8 s. A late-starting recording looks exactly
   like a bad channel (it cost an evening of radio-path suspects).
-- The receive input is SELECTABLE (`config rx_input`, UP_CFG 17): 0 =
-  PA6 (the board-to-board wire, default), 1 = PA0 (ADC1_INP16, a
-  radio's audio through `tools/baofeng/kicad`'s RC front end), so a
-  radio can be tried with the wire left on PA6. PA0 because it is
+- The receive input is SELECTABLE (`config rx_input`, UP_CFG 17): 1 =
+  PA0 (ADC1_INP16, a radio's audio through `tools/baofeng/kicad`'s RC
+  front end; the boot default since 2026-12-02), 0 = PA6 (the
+  board-to-board wire, a DEBUGGING setup -- `demoapp/wire.conf`). The
+  stand has had no wire since 2026-12-01, and a board booting on PA6
+  heard nothing at all: a run without `radio.conf` read as a dead link.
+  The boot values (`DEF_RX_INPUT`, `DEF_PTT_LEAD_MS`,
+  `DEF_MIC_GAIN_DB` in `usb_radio_main.c`) are `radio.conf`'s, so a
+  reset or flash leaves a board on the radio. PA0 because it is
   MEASURED free on these boards (the LED hunt found it following the
   internal pull both ways). Both channels are preselected (PCSEL) and
   timed (SMPR1/SMPR2) at init, and the tick switches SQR1 between
@@ -1127,7 +1184,8 @@ Cross-module invariants that are easy to break:
   holding a stale sample. PA3 is the AIOC network's attenuator leg:
   open-drain, driven LOW before it becomes an output (never a line-
   level glitch), `config mic_boost` (UP_CFG 18) releases it.
-  `config mic_gain` (UP_CFG 19, whole dB -40..0) scales channel 2
+  `config mic_gain` (UP_CFG 19, whole dB -40..0, boot -6 for a Wide
+  channel's limiter; 0 on the debug wire) scales channel 2
   ONLY, in the tick, by a Q15 factor the main loop computes (no libm)
   -- the sample site writes the two channels separately for that;
   every other site (lead, underrun, park) is mid-rail on both.
@@ -1785,6 +1843,86 @@ Cross-module invariants that are easy to break:
   too). The C console shares the header and was unaffected, which is
   what made it look like a board-side problem. Same rule for
   `USB_MSG_CAP` in `demoapp/app.c` vs `ST_MSG_MAX`.
+- The host must NEVER CANCEL A BULK IN TRANSFER THAT MAY HOLD DATA
+  (`demoapp/usb_host.c`, modem-protocol.md §4.2). Framing v1 had no
+  checksum, so lost bytes did not drop a frame, they CORRUPTED one: the
+  parser filled the hole from the following frames. FRAMING v2
+  (`bInterfaceProtocol` = INFO `proto_ver` = 2) appends a CRC-16/CCITT-FALSE
+  (`up_crc16`, Python `crc16` = `binascii.crc_hqx(.., 0xFFFF)`) over type,
+  len and payload. Invariants:
+  * A bad CRC slips ONE byte, never the declared length. The header may
+    be false, and a real frame inside the span must still be found.
+    `crc_errors` counts the refusals.
+  * Size every frame buffer with `UP_FRAME_LEN(n)`. `UP_HDR_LEN + n` is
+    two bytes short (the status-frame lesson again).
+  * The hosts speak v1 AND v2, chosen by the descriptor at open. They
+    always encode v2 and strip the trailer for a v1 board: the C console
+    and `usb_soak` in `usb_send_frame`, Python in `_UsbTransport.write`
+    (`to_v1`), so the bridges' raw `t.write(encode(..))` work unchanged.
+  * Both suites pin the goodbye `A5 5A 07 00 00 0C 49` and re-enact the
+    field failure: v2 drops the holed part and delivers every status
+    frame, and v1, as the control, delivers it corrupted.
+  * Cost: +64 B of the radio image (130304 of the 131072-B sector 0).
+- BULK DELIVERY REPORT (status frame bytes 49-60, `UP_STATUS_LEN` 61;
+  `station.stats.msgs_acked[3]` / `msgs_dropped[3]`,
+  `station_tx_progress` / `station_rx_progress`; console "transfer
+  view" in `demoapp/app.c`). `q_bulk` drops when a message STARTS
+  transmitting, so the sender's console could not tell a part in flight
+  from one delivered: its last word on a file was "all parts handed to
+  the board". Invariants:
+  * `bulk_acked` counts a message once, when the peer holds ALL of it,
+    on both paths (the legacy last-fragment ack, the burst's final
+    bitmap); `bulk_dropped` counts every give-up. Both WRAP at 2^16;
+    hosts take differences, and a step backwards means the station
+    restarted.
+  * The host maps them FIFO onto what it submitted: each QoS class is
+    sent in queue order, one message at a time. A new place that
+    retires a bulk message without counting it (or counts one twice)
+    misattributes every later part -- `test_link` "delivery" pins both
+    paths and the drop.
+  * The receiver's length is an upper bound (n x fragment) until a
+    burst's last fragment arrives, and 0 for stop-and-wait.
+  * Absent from older firmware all or none (`xfer` = 0, Python
+    `"xfer": None`); the console then says delivery cannot be seen.
+  * Cost: +512 B of the radio image, 130816 of the 131072-B sector 0:
+    256 B left.
+  * The frame hash pin is unchanged.
+  * ON THE BOARDS (flashed 2026-12-01, both report `framing v2`): the
+    audio tap at 5 ms reads gave 0 resyncs and 0 CRC errors on both new
+    readers. The OLD readers' losses now arrive as REFUSED frames:
+    C 510 resyncs and 1 CRC error (2 frames gone, none corrupted),
+    Python 45386 and 124. End to end on v2: a 30 kB B->A file through
+    the C consoles arrived byte-identical (0 resyncs, 0 CRC errors on
+    both consoles), and `board_bench.py --quick` passed every scenario
+    but speech, which needs the webvoice server.
+  * Measured: a 4-part file arrived as "corrupt compressed stream" with
+    `usb resyncs 43`. Inflating the original with exactly 128 bytes (two
+    64-byte packets) removed at frame offset 64 of part 4 reproduces all
+    85884 received bytes byte for byte.
+  * Mechanism: the old reader was one 512-byte transfer with the
+    caller's 50 ms timeout. The board stalls up to 2.3 s mid-frame in a
+    decode, the read timed out holding packets, and on the cancel the
+    xHCI reported 0 for them.
+  * The reader now keeps 16 one-packet transfers queued with no timeout;
+    only the wait for events is timed. `make -C demoapp` builds
+    `usb_soak SERIAL SECONDS [DECIM] [TIMEOUT_MS]`. Under the audio tap
+    with 5 ms reads it measured 6708 resyncs and 29 frames lost with the
+    old reader (`OFDM_USB_SYNC_READ=1` brings it back for the A/B), and
+    0 with the new one.
+  * The loss is rare per stall at the console's 50 ms. A 30 kB B->A
+    file (10 parts, rung 12) arrived byte-identical with 0 resyncs on
+    BOTH readers (2026-12-01). So a clean transfer does not clear a
+    reader; `usb_soak` at 5 ms does.
+  * The PYTHON transport (`host/ofdm_modem.py`) had it worse: pyusb
+    discards a timed-out read's data outright, and its callers read
+    4096 B at 0.05-0.2 s. A thread now reads one packet per transfer at
+    `READER_TIMEOUT_MS` 3000 (no healthy board is silent that long: status
+    every 0.5 s, stalls up to 2.3 s), and `read(timeout)` waits on its
+    queue. Past `RX_QUEUE_MAX` the thread stops reading -- backpressure
+    into the device, never a drop. `host/usb_soak.py` at 5 ms measured
+    44991 resyncs and 204/1956 frames lost with the old reader, and 0 with
+    the thread. `test_modem.py` pins one-packet reads at the long timeout,
+    order across timeouts, error after data, and backpressure.
 - Host WRITE timeouts must exceed the device's worst blocking receive
   burst (2283 ms measured, the end-of-frame commit that sizes the
   capture FIFO): a healthy board mid-decode simply is not reading its
@@ -1815,7 +1953,10 @@ Cross-module invariants that are easy to break:
   exists, and the resulting failure lands deep inside TinyUSB looking
   like a broken port. Verified at the switch: the three images
   (`radiofw`, `usbflash`, `usbfw`) are BYTE-IDENTICAL built from the
-  submodules and from the old `/tmp` trees.
+  submodules and from the old `/tmp` trees. The two stub-PHY bring-up
+  images (`usbflash`, `usbfw`, with `make flash-usb*` and `make beacons`)
+  were removed on 2026-12-01. They had not linked since the channel
+  debug mode, and `radiofw` is the only firmware the stand runs.
 
 Known intentional deviations from the article (normalized ZC detection metric,
 tone-contrast Newman metric, preamble gain, Wiener estimator model) are listed

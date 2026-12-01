@@ -12,6 +12,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ofdm_modem as om  # noqa: E402
 from kiss_bridge import (kiss_encode, KissDecoder, Bridge,   # noqa: E402
                          FEND, FESC, TFEND, TFESC,
                          CMD_DATA, CMD_TXDELAY, CMD_RETURN)
@@ -171,11 +172,12 @@ def test_mapping():
     ok = len(b.m.written) == 1
     if ok:
         f = b.m.written[0]
-        # A5 5A type len16 | ptype rung payload
+        # A5 5A type len16 | ptype rung payload | crc16 (framing v2)
         ok = (f[:2] == b"\xa5\x5a" and f[2] == 0x06
               and f[5] == 0x0F            # OPAQUE, bits 7/6 clear = one-shot
               and f[6] == 0xFF            # let the board choose the rung
-              and f[7:] == b"UI!")
+              and f[7:-2] == b"UI!"
+              and f[-2:] == om.crc16(f[2:-2]).to_bytes(2, "little"))
     check("broadcast mode emits one one-shot OPAQUE broadcast", ok)
 
     # a received broadcast is reassembled into exactly one frame

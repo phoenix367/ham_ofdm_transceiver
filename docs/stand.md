@@ -73,9 +73,9 @@ this package.
 | **PA0** | 22 | ADC1_INP16, the receiver's input with `rx_input 1` | RX front end J2.2 | free |
 | **PA1** | 23 | on-board LED, **active-low** | LED | LED |
 | PA2 | 24 | — (not a DAC pin) | free | free |
-| **PA3** | 25 | mic attenuator, open-drain, LOW at boot | mic network R17 ‖ C12 | free |
+| **PA3** | 25 | mic attenuator, open-drain, LOW at boot | J2.4: mic network R17 ‖ C12 | free |
 | **PA4** | 28 | DAC1_OUT1: every transmitted sample | → board2 PA6 | → board1 PA6 |
-| **PA5** | 29 | DAC1_OUT2: the same samples × `mic_gain` | mic network R2 | free |
+| **PA5** | 29 | DAC1_OUT2: the same samples × `mic_gain` | J2.3: mic network R2 | free |
 | **PA6** | 30 | ADC12_INP3, the receiver's input with `rx_input 0` (default) | ← board2 PA4 | ← board1 PA4 |
 | PA11 / PA12 | 70 / 71 | USB OTG_FS D− / D+ | host | host |
 | PA13 | 72 | JTMS | ESP32 19 | ESP32 27 |
@@ -84,7 +84,7 @@ this package.
 | PB3 | 89 | JTDO | board2 PA15 | ESP32 22 |
 | PB4 | 90 | NJTRST (optional, has an internal pull-up) | ESP32 23 | ESP32 13 |
 | NRST | 14 | reset | ESP32 25 (shared) | ESP32 25 (shared) |
-| **PB14** | 53 | PTT, **active-high** | PTT driver input | free |
+| **PB14** | 53 | PTT, **active-high** | J2.5: PTT driver input | free |
 | PH0 / PH1 | 12 / 13 | 25 MHz crystal | crystal | crystal |
 | VDDA | 21 | analog 3.3 V | (board 3.3 V to front end J2.1) | — |
 
@@ -209,16 +209,28 @@ The plug's contacts, from the AIOC's connector note
 
 | Plug | Contact | Signal | On the stand |
 |---|---|---|---|
-| 2.5 mm | tip | SPK+ | RX front end J1 SPK+ |
+| 2.5 mm | tip | SPK+ | J1.3, the RX front end |
 | 2.5 mm | ring | TxData (programming, from the radio) | — |
-| 2.5 mm | sleeve | GND | board1 GND, front end SPK− (via JP1), mic network ground |
+| 2.5 mm | sleeve | GND (speaker return) | J1.4: board1 GND, mic network ground |
 | 3.5 mm | tip | +V / PTT2 | — |
-| 3.5 mm | ring | MIC+ | mic network C13 |
-| 3.5 mm | sleeve | PTT1 / RxData (to the radio) | PTT driver (see below) |
+| 3.5 mm | ring | MIC+ | J1.1, mic network C13 |
+| 3.5 mm | sleeve | PTT1 / RxData (to the radio) | J1.2, PTT driver (see below) |
 
 A K1 radio transmits while PTT1 (the 3.5 mm sleeve) is pulled to
-ground. **The PTT driver's own circuit is not recorded in this
-repository.** What is measured:
+ground. The schematic (`tools/baofeng/kicad/baofeng_rx_frontend`, rev
+B) draws the AIOC's PTT1 channel for it:
+
+```
+PB14 --R9 1.5k--+-- base   Q1 BC847B   collector --R11 22R--> PTT1 (3.5 mm sleeve)
+                |                      emitter  --> GND
+             R10 100k
+                |
+               GND
+```
+
+R10 is not in the AIOC. It holds Q1 off while PB14 is Hi-Z (reset,
+flashing). **Whether the driver built on the stand matches this is not
+recorded.** What is measured:
 - The driver is active-high from PB14.
 - The radio carries a carrier only while the pin is high.
 - After release, the radio stays on the air for another ~0.35 s.
@@ -232,6 +244,11 @@ PA5 --R2 4.7k--+--C13 4.7u-->  MIC+   (3.5 mm ring)
                |
 PA3 --(R17 100R || C12 100n)-+
 ```
+
+In the schematic: R6 = R2, R7 = R4, R8 = R17, C5 = C12, C4 = C13
+(the board side is J2 pins 3-5, the radio side J1 pins 1-2). C4 is a
+4.7 µF 50 V aluminium electrolytic (4x7 mm), + to the network and − to
+MIC+, where the AIOC fits an X5R ceramic.
 
 Two levels, selected by PA3:
 - **Mic level** (`mic_boost 0`, PA3 held low; the default): the node
@@ -250,13 +267,16 @@ PB14 instead.
 ### RX front end (`tools/baofeng/kicad/baofeng_rx_frontend`)
 
 ```
-SPK+ --C1 2.2u film--R1 3.9k--+--R3 100--+--> J2.2 --> PA0
+SPK+ --(+)C1 2.2u(-)-R1 3.9k--+--R3 100--+--> J2.2 --> PA0
                               |          |
                            R2 2.0k    C2 27n C0G to GND
                               |       D1 BAT54S clamps to VDDA / GND
-                             VB = VDDA/2  (R4/R5 10k/10k, C3 10u)
-SPK- --JP1--> GND     close JP1 only if SPK- sits at 0 V DC
-J2: 1 = VDDA (board 3.3 V)   2 = PA0 (rx_input 1)   3 = GND
+                             VB = VDDA/2  (R4/R5 10k/10k, C3 10u 25V)
+C1 C3 (and C4, transmit): aluminium electrolytics, 4x7 mm; C1 + to SPK+, C3 + to VB
+J1 (the radio's K1 plug, both directions): 1 = MIC+   2 = PTT1   3 = SPK+
+    4 = GND (the 2.5 mm sleeve, also the speaker return)
+J2 (the one board header, both directions): 1 = VDDA (board 3.3 V)
+    2 = PA0 (rx_input 1)   3 = PA5   4 = PA3   5 = PB14   6 = GND
 ```
 
 Simulated (`frontend_sim.py`, ngspice):
@@ -269,8 +289,21 @@ Measured:
   deviation, at the volume set on the stand.
 - **At PA0:** 2.15 Vpp, −3.7 dBFS.
 
-The schematic's PDF predates the move to PA0 and still says PA6. The
-`.kicad_sch` file is current.
+The schematic and its PDF (rev B, 2026-11-30) show PA0 and carry the
+transmit side too: the mic network and the PTT driver above.
+
+The board (`baofeng_rx_frontend.kicad_pcb`) is 30 x 22 mm, two layers:
+- **Parts:** 0805 resistors and ceramics, SOT-23 for Q1 and D1, 4 mm
+  radial cans for the electrolytics.
+- **Connectors:** J1, the K1 plug, on the left edge; J2, the board
+  header, on the right, with pin 1 (VDDA) at the bottom. Silkscreen
+  names every pin.
+- **Rules:** 0.3 mm tracks, 0.2 mm clearance, 0.6/0.3 mm vias.
+- **Ground:** GND pours on both layers. Every signal is on F.Cu, so
+  B.Cu is an unbroken ground plane, crossed only by vias. PTT1 runs
+  round the outside of J1 so it never crosses MIC+. Each of the six SMD
+  ground pads has its own via into the plane.
+- **Check:** DRC is clean, schematic parity included.
 
 ### RF: Baofeng to HackRF
 

@@ -25,10 +25,10 @@ static void emit(usb_modem_t *m, uint8_t type, const void *p, int len)
 {
     /* holds the config query's worst case (512, see there): at 256 the
      * longest line was silently truncated by the clamp below */
-    uint8_t f[UP_HDR_LEN + 512];
+    uint8_t f[UP_FRAME_LEN(512)];
     int n;
-    if (len > (int)sizeof(f) - UP_HDR_LEN)
-        len = (int)sizeof(f) - UP_HDR_LEN;
+    if (len > 512)
+        len = 512;
     n = up_encode(type, p, len, f, (int)sizeof(f));
     if (n > 0)
         txq_push(m, f, n);
@@ -68,7 +68,7 @@ static int32_t get_i32(const uint8_t *p)
 static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
 {
     usb_modem_t *m = (usb_modem_t *)ctx;
-    uint8_t buf[UP_HDR_LEN + 32];
+    uint8_t buf[UP_FRAME_LEN(32)];
     int n;
 
     m->host_cmds++;
@@ -431,7 +431,9 @@ void usb_modem_init(usb_modem_t *m, station_t *st, const uint8_t uid[12],
     ident_init(&m->ident);
     m->st = st;
     up_parser_init(&m->parser);
-    m->info.proto_ver = 1;
+    /* = bInterfaceProtocol (usb_desc.h), as usb-protocol.md requires:
+     * 2 since frames carry a CRC */
+    m->info.proto_ver = UP_FRAMING_V2;
     m->info.n_modes = 3;
     m->info.fw_ver = fw_ver;
     if (uid)
@@ -451,7 +453,7 @@ void usb_modem_beacon_heard(usb_modem_t *m, int rung, int snr_q8, int mode,
                             const char *call, const char *qth)
 {
     up_beacon_evt_t e;
-    uint8_t f[UP_HDR_LEN + UP_BEACON_EVT_LEN];
+    uint8_t f[UP_FRAME_LEN(UP_BEACON_EVT_LEN)];
     int i, n;
     e.rung = rung;
     e.snr_q8 = snr_q8;
@@ -485,8 +487,8 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
         if (msg && len > 0 && len <= ST_MSG_MAX) {
             /* static: a 2 kB message twice over is not for the stack */
             static uint8_t body[1 + ST_MSG_MAX];
-            static uint8_t out[UP_HDR_LEN + 1 + ST_MSG_MAX];
-            uint8_t from[UP_HDR_LEN + 1], s8 = (uint8_t)src;
+            static uint8_t out[UP_FRAME_LEN(1 + ST_MSG_MAX)];
+            uint8_t from[UP_FRAME_LEN(1)], s8 = (uint8_t)src;
             int n, nf = 0;
             body[0] = 2;                    /* qos: bulk */
             memcpy(body + 1, msg, (size_t)len);
@@ -515,7 +517,7 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
 
     if (status) {
         up_status_t s;
-        uint8_t out[UP_HDR_LEN + UP_STATUS_LEN];
+        uint8_t out[UP_FRAME_LEN(UP_STATUS_LEN)];
         int n;
         memset(&s, 0, sizeof(s));
         s.rung = m->st->stats.last_rung;
@@ -547,6 +549,17 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
         s.station_id = (uint8_t)m->st->my_id;
         s.dst = (uint8_t)m->st->default_dst;
         s.active = (uint8_t)m->st->peer_id;
+        {
+            int d, l;
+            s.bulk_acked = (uint16_t)m->st->stats.msgs_acked[QOS_BULK];
+            s.bulk_dropped = (uint16_t)m->st->stats.msgs_dropped[QOS_BULK];
+            station_tx_progress(m->st, &d, &l);
+            s.tx_done = (uint16_t)d;
+            s.tx_len = (uint16_t)l;
+            station_rx_progress(m->st, &d, &l);
+            s.rx_done = (uint16_t)d;
+            s.rx_len = (uint16_t)l;
+        }
         if (m->st->my_id && m->st->default_dst
             && m->st->default_dst != m->st->peer_id) {
             /* the peer_* fields describe the default destination -- the
@@ -611,7 +624,7 @@ void usb_modem_diag(void *ctx, int ev, int a, int b, int c, int d,
                     double t)
 {
     usb_modem_t *m = (usb_modem_t *)ctx;
-    uint8_t out[UP_HDR_LEN + 21];
+    uint8_t out[UP_FRAME_LEN(21)];
     int n;
 
     /* a dropped message is the host's business whether or not it asked

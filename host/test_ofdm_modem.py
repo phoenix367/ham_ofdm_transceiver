@@ -45,7 +45,7 @@ def main():
         check("CMD_INFO answered", info is not None)
         if info:
             check("info fields are sane",
-                  info["proto_ver"] == 1 and info["n_modes"] == 3
+                  info["proto_ver"] == 2 and info["n_modes"] == 3
                   and info["sample_rate"] == 12000 and len(info["serial"]) == 24,
                   f"fw {info['fw']} serial {info['serial']}")
             # 24 uppercase hex characters. Not .isupper(): a UID that
@@ -72,6 +72,14 @@ def main():
             check("submitted message shows in a queue depth",
                   sum(st["queues"]) >= 1 or st["pending"],
                   f"queues={st['queues']} pending={st['pending']}")
+            x = st.get("xfer")
+            # no peer behind the emulator: nothing is ever acknowledged,
+            # and the message is either still queued or the one in flight
+            check("status reports bulk delivery (counters, progress)",
+                  x is not None and x["bulk_acked"] == 0
+                  and (st["queues"][2] >= 1
+                       or x["tx"] == (0, len(b"HELLO OVER USB"))),
+                  f"xfer={x} queues={st['queues']}")
 
         # station addressing: the board takes an id and a destination,
         # reports both in its status, accepts SUBMIT_TO and lists peers
@@ -148,6 +156,14 @@ def main():
     out = p.push(b"\xa5\x5a\x86\xff\xff" + encode(CMD_PING, b"\x09\x09\x09\x09"))
     check("host parser rejects an impossible length instead of stalling",
           len(out) == 1 and p.resyncs > 0)
+
+    # bulk delivery: six u16 at 49..60, None from a 49-byte status
+    raw = bytes(49) + struct.pack("<6H", 65535, 2, 600, 3200, 0, 0)
+    x = decode_status(raw)["xfer"]
+    check("decode_status reads bulk delivery, absent from a 49-byte frame",
+          x == {"bulk_acked": 65535, "bulk_dropped": 2, "tx": (600, 3200),
+                "rx": (0, 0)} and decode_status(raw[:49])["xfer"] is None,
+          f"{x}")
 
     b = decode_beacon(bytes([0, 0x4D, 0x0C, 15]) + b"UB1ABC    KP50AA")
     check("decode_beacon reads the 20-byte event",

@@ -24,6 +24,146 @@ reports). Serial may be omitted when exactly one board is attached; the
 default console name is the serial's head (both boards of a wafer share
 the tail).
 
+## Full-screen mode
+
+On a terminal the console takes the whole screen. Both modes get the
+same layout:
+
+```
+ ofdm_console · S1 · socket /tmp/ofdmchan/s1.sock               18:12:43   title, clock
+ station S1   callsign R9FEU LO88CA   audio clock 142.6 s   debug on     status: live,
+ channel idle   level +1.2 dB over the floor   last frame SNR +22.5 dB     redrawn as it
+ link    rung 12 (1059 bit/s)  peer asks 12  we ask 12  cap 12  losses 0   changes
+ peer    UB1ABC KP50AA  1504 km, bearing 290°  beacon 26 s ago  unaddressed
+ ...
+── events ───────────────────────────────────────────── F2/Ctrl-T: size ─
+18:12:41 >> frame at rung 7 (0.8 s air time)                               frames keyed,
+18:12:41 dbg t=136.1 RX_FAIL      mode=1 (header CRC)                      board log, debug
+── chat ──────────────────── PgUp/PgDn scroll  Up/Down history  Tab completes ─
+18:12:10 S1: hello from S1, привет!                                        sent: cyan
+18:12:33 peer: Привет от S2: the link works both ways                      received: green
+── Enter sends  Ctrl-J or Alt-Enter: new line ──────────── 2104 / 4096 bytes ─  a message's size
+> see the log: [Pasted text #1 +41 lines]                                  the input: it grows
+  and tell me what you think_                                              upward, 10 rows at most
+```
+
+- **Status.** USB mode shows the board, link, peer, queues and frame
+  counters from the status frame the board pushes every 0.5 s. Socket
+  mode shows the same from this process's own station, plus carrier
+  sense.
+  - The first line carries THIS station's identity: callsign, locator
+    and, with addressing on, its station id.
+  - `peer` is the far station:
+    - its callsign and locator, from the newest callsign beacon heard
+      (several heard: the newest, plus a count -- `heard` lists them);
+    - distance and great-circle bearing, once both locators are known;
+    - when its beacon arrived and at what SNR;
+    - its station id: the destination, and the station actually being
+      talked to when that differs; `unaddressed` when addressing is
+      off;
+    - on a board, when its last frame arrived.
+
+    A beacon carries no station id, so on a channel with several
+    stations the callsign is the newest one heard, not proven to be the
+    station the link talks to. Until a beacon arrives the line says
+    "unknown": the far station IDs when its operator types `/beacon`,
+    or by itself every `beacon_every` (600 s) only if its `beacon_auto`
+    is on (default off), and it cannot ID at all without a callsign of
+    its own. The first line says "not
+    set" for a station without one -- a board forgets its callsign at
+    every reset, so put a `callsign` line in the settings file.
+  - `caps` is the peer's capability record.
+  - A board reports its own callsign only in its config line, so the
+    console asks for it once at attach and reads the reply without
+    printing it (piped output is unchanged). A `callsign` SET
+    updates it. A file in transit gets a line per direction, for as long as it
+  lasts: `send` / `receive`, the part in flight, a progress bar, bytes,
+  B/s and, on the sending side, the time left.
+
+  ```
+  send    baofeng_rx_frontend.kicad_sch  part 2/4  █████▍░░░░░░░░░░░░░░  27%  3.2/11.8 kB  70 B/s  2:02 left
+  receive baofeng_rx_frontend.kicad_sch  part 2/4  ███████▊░░░░░░░░░░░░  39%  5.0/~12.8 kB  121 B/s
+  ```
+
+  The sending side counts what the PEER has acknowledged -- the board's
+  delivery report (modem-protocol.md §8.2), not the queue depth, which
+  drops as soon as a part starts transmitting. A firmware without that
+  report gets "handed N/M parts to the board" and a note that delivery
+  cannot be seen. The receiving side estimates the total from the first
+  part (`~`).
+- **Events.** The link chatter and the debug stream go here, never into
+  the chat. That covers every keyed frame, the board's log lines, file
+  part progress and `debug on` output. Timeouts, failures and drops show
+  in yellow. A file logs every part on both ends, the last one included:
+  `part k/N delivered` as the peer acknowledges it, `part k/N` as it is
+  stored.
+- **Chat.** Sent messages are cyan and received ones green (`#3` when
+  addressing names the sender). Other text is coloured too: files,
+  broadcasts and beacons that arrived are green, transfers queued are
+  cyan, errors red, and command replies stay plain. A file is a start and
+  a verdict in the chat: `queued file ...` then `file ... delivered: ...
+  (B/s)` -- or `NOT delivered`, naming the part given up on -- on the
+  sending side; `receiving file ...: N parts` then `stored as ...` on the
+  receiving one. One file at a time: `sendfile` refuses a second while
+  the first is in flight.
+  - Text from the peer is sanitised: no control character reaches the
+    terminal.
+  - A binary payload (a `bulk` pattern) shows as its size.
+- **Input.** Text you type is a message: Enter sends it (`send`).
+  - A command starts with `/`: `/status`, `/sendfile notes.txt`,
+    `/to 3`, `/quit`. The command tables below apply unchanged, with
+    the `/` added.
+  - `/help` lists the keys first.
+  - **Several lines.** Ctrl-J, Alt-Enter, or `\` then Enter starts a new
+    line. Shift-Enter does too where the terminal tells it from Enter
+    (xterm's modifyOtherKeys, the CSI-u protocol); most send a plain
+    Enter for it. The field wraps to the screen and grows upward to 10
+    rows, then scrolls, with an arrow at the edge that hides lines. The
+    newlines travel in the message, and the far console shows them as
+    line breaks. A trailing new line is dropped.
+  - **Pastes.** A paste is text, never Enter: its new lines stay inside
+    the message. The console turns on the terminal's bracketed paste;
+    without it, keys that arrive in one burst with a CR inside are taken
+    as a paste, so twenty pasted lines cannot become twenty
+    transmissions. A paste over 800 characters or 5 lines shows as one
+    token, `[Pasted text #1 +41 lines]`. The cursor steps over it,
+    Backspace deletes it whole, and Enter sends the full text in its
+    place. History keeps it collapsed.
+  - **The size limit.** A message is held to what the station carries
+    in one message: the board's limit and its peer's, whichever is
+    smaller (3328 bytes between two radio boards), or 4096 in socket
+    mode. The rule above the input counts the bytes, yellow from 90 %
+    and red over the limit. At the limit typing stops. A longer paste
+    is cut to fit, and a note gives the size it had. The limit can
+    shrink under text already typed, when a board learns a smaller
+    peer; Enter then refuses the line and keeps it. A `/command` is
+    held only to the field's own 8192 bytes. For anything longer, use
+    `/sendfile`.
+
+| key | does |
+|---|---|
+| Enter | sends; after a `\` it starts a new line instead |
+| Ctrl-J, Alt-Enter | a new line in the message |
+| Up / Down | move between the input's lines; past the first or last one, history (with text typed, only the lines that start with it) |
+| Tab | completes a `/command` (lists the candidates when ambiguous) |
+| PgUp / PgDn | scroll the chat; Home / End on an empty line: top / bottom |
+| F2 or Ctrl-T | events pane: small, large, hidden |
+| Ctrl-A / E, Ctrl-U / K / W | start / end of the line, delete to its start / end (at the edge: join lines) / the previous word |
+| Ctrl-C | clears the input; on an empty one it quits, as does Ctrl-D |
+
+- **History** is kept in `~/.ofdm_console_history` (`OFDM_CONSOLE_HISTORY`
+  overrides it), the last 1000 entries. One entry is one line of the
+  file: a new line inside it is stored as 0x1F, and a collapsed paste
+  sits between two 0x1D bytes.
+- **On quitting** the terminal is restored and the last 40 chat lines
+  are printed, so the conversation stays in the scrollback.
+- **`--log FILE`** appends a full transcript of both panes.
+- **When it is used.** Only when stdin and stdout are both terminals.
+  Piped or redirected, or with `--plain`, the console is the line
+  console it always was, with byte-identical output (scripts, the
+  benchmark and `smoke_test.sh` parse it). A build without ncursesw is
+  line-only.
+
 ## Commands
 
 Delivered transfers (ARQ: tracked and retransmitted until acknowledged,
@@ -53,7 +193,7 @@ Configuration and diagnostics:
 | `config <key> <val>` | set one, e.g. `rung_ceiling`, `burst_window`, `win_max`, `max_tries` (sends before a message is dropped; 0 = never); every key is in [modem-protocol.md §9](modem-protocol.md) |
 | `debug [on\|off]` | the board's diagnostic event stream + printing (one command does both) |
 | `status` | rung (the next frame's; `last tx N` when it differs), SNR, die temperature, queues, peer capabilities, broadcastfile feed progress |
-| `stats` | frame counters: tx, rx, timeouts, retransmissions, messages dropped at the limit |
+| `stats` | frame counters: tx, rx, timeouts, retransmissions, messages dropped at the limit; the USB link's `resyncs` and `crc errors` (both 0 when healthy; a board on framing v1 has no CRC and says so) |
 
 Station addressing (several stations on one channel; [link.md
 "Addressing"](link.md#addressing-several-stations-on-one-channel)):
@@ -79,9 +219,10 @@ station"](link.md#identifying-the-station-the-callsign-beacon)):
 | `config beacon_auto 0\|1\|2` | the timer (`beacon_auto <n>` in socket mode, `--beacon-auto`): 0 off (default); 1 **while active**, every `beacon_every` s of this station's activity and once 60 s after it ends -- a silent station sends nothing; 2 **every** `beacon_every` s, traffic or not |
 | `config beacon_every <s>` | the interval, 60..86400 s (default 600) |
 | `config beacon_rung <r>` | the default rung |
-| `heard` | the callsigns heard so far: locator, last time, SNR, rung, count |
+| `heard` | the callsigns heard so far: locator, last time, SNR, rung, count, and the distance and bearing once our own locator is known |
 
 A heard beacon prints `<< heard R9FEU LO88CA  snr +16.2 dB  rung 0`
+(plus `(1504 km, bearing 87°)` once our own locator is known)
 whatever the net key or station id: the packet is public. A beacon keys
 only when the channel is idle and neither station owes the other a
 reply, so it slots between a transfer's windows instead of colliding
@@ -180,12 +321,14 @@ measurable without a real channel.
 ## Settings file (USB mode)
 
 A board's settings live in its RAM. A reset or power cycle puts it back
-on the wire input (`rx_input 0`) with no PTT lead, and a radio link then
-fails silently, so a radio station should attach with its settings
-file:
+on its boot values, which are the RADIO link's (PA0, a 400-ms PTT lead,
+`mic_gain -6`). A settings file carries the rest -- the callsign, a
+different radio's levels -- and `wire.conf` moves a board onto the
+board-to-board wire for debugging:
 
 ```bash
-./ofdm_console --usb 3200...3436 A --config radio.conf
+./ofdm_console --usb 3200...3436 A --config radio.conf   # callsign etc.
+./ofdm_console --usb 3200...3436 A --config wire.conf    # debug: the wire
 ```
 
 The file is applied right after attach. The console then asks the board
@@ -257,11 +400,11 @@ tested by `make test` (`test_ptt`).
 
 ### Receive input
 
-The receiver samples **PA6** by default -- the board-to-board wire.
-`config rx_input 1` switches it to **PA0**, where a radio's audio
-arrives through an RC front end (`tools/baofeng/kicad/`: J2 pin 2 to
-PA0, pin 1 to 3.3 V, pin 3 to GND), and `config rx_input 0` switches
-back, so the wire can stay connected while a radio is tried. The switch
+The receiver samples **PA0** by default, where a radio's audio arrives
+through an RC front end (`tools/baofeng/kicad/`: J2 pin 2 to PA0, pin 1
+to 3.3 V, pin 3 to GND). `config rx_input 0` switches it to **PA6**,
+the board-to-board wire, for debugging (`wire.conf` sets it with the
+wire's other values), and `config rx_input 1` switches back. The switch
 happens between two converter samples; the DC blocker and carrier sense
 then settle (~0.1 s). It shows in `config`, and the beacon's
 `rx_input` reports the input the converter is actually set to.
