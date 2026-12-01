@@ -35,14 +35,16 @@ enum {
 };
 
 /* Status-line markup: tui_status() lines may switch colour with these
- * (adjacent string literals: TUI_L "rung " TUI_V "%d"). */
-#define TUI_N "\x01n"   /* normal */
-#define TUI_L "\x01l"   /* a label: dim */
-#define TUI_V "\x01v"   /* a value: bold */
-#define TUI_G "\x01g"   /* good: green */
-#define TUI_W "\x01w"   /* attention: yellow */
-#define TUI_E "\x01e"   /* bad: red */
-#define TUI_C "\x01c"   /* ours / outgoing: cyan */
+ * (adjacent string literals: TUI_L "rung " TUI_V "%d"). OCTAL escapes on
+ * purpose: a hex escape eats every hex digit after it, so "\x01c" is ONE
+ * byte, 0x1C -- cyan and red drew as '?' and never coloured anything. */
+#define TUI_N "\001n"   /* normal */
+#define TUI_L "\001l"   /* a label: dim */
+#define TUI_V "\001v"   /* a value: bold */
+#define TUI_G "\001g"   /* good: green */
+#define TUI_W "\001w"   /* attention: yellow */
+#define TUI_E "\001e"   /* bad: red */
+#define TUI_C "\001c"   /* ours / outgoing: cyan */
 
 /* Take over the terminal. `name` and `where` go in the title bar;
  * `log_path` (may be NULL) receives every line, both panes, as plain

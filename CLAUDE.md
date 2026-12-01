@@ -784,6 +784,9 @@ Cross-module invariants that are easy to break:
     sanitising: a control character would drive the operator's terminal.
   * Status lines must not call `channel_busy()`: its floor tracker counts
     calls.
+  * The status markup (`TUI_L`, `TUI_C`, ...) is `"\001x"`, OCTAL. A hex
+    escape eats every hex digit after it, so `"\x01c"` and `"\x01e"` were
+    single bytes (0x1C, 0x1E): cyan and red drew as `?` from the start.
   * `LC_CTYPE` only, never `LC_ALL`. A ru_RU `LC_NUMERIC` turns `%.1f`
     into `1,5` and breaks `atof("1.5")`.
   * The socket loop's `select()` and `usbh_read`/`usbh_write` treat
