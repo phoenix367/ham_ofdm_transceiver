@@ -19,6 +19,7 @@ fixed-point RTL reference.
 | [modem-protocol.md](modem-protocol.md) | RFC-style specification of the host protocol: framing, every command/event, structure offsets, registries, compatibility rules |
 | [fixed-point.md](fixed-point.md) | Integer RTL reference model |
 | [c-port-plan.md](c-port-plan.md) | Plan: pure-C port of the fixed model + DSP/MCU feasibility gates |
+| [mesh-design.md](mesh-design.md) | Proposal: a mesh network over the modem: network header, neighbors and an air-time metric, flooding and routed unicast, channel access, multi-frequency, what the firmware must add, simulation, order of work |
 | [design-notes.md](design-notes.md) | What was added beyond the article and what each addition measured: AFC, LLR calibration, HARQ/LDPC/16-QAM, the adaptive modes, link budgets, co-channel interference, and the known deviations from the article |
 | [performance.md](performance.md) | All measured results in one place |
 | [experiments.md](experiments.md) | Validation and experiment scripts guide |

@@ -1,0 +1,6523 @@
+{
+ "config": {
+  "n": 24,
+  "seeds": 10,
+  "k": [
+   1,
+   2,
+   3,
+   4,
+   7
+  ],
+  "seconds": 3600.0,
+  "warmup": 300.0,
+  "traffic": "random disjoint pairs, saturated, 3200 B items",
+  "calibration": "one link 114 B/s; full/chain within the hidden-terminal bands (mesh/test_netsim.py)"
+ },
+ "densities": {
+  "sparse": {
+   "bounds": [
+    499.8095238095238,
+    722.2857142857143,
+    766.4761904761905,
+    379.4285714285714,
+    537.9047619047619,
+    502.85714285714283,
+    675.047619047619,
+    489.1428571428571,
+    528.7619047619047,
+    835.0476190476193
+   ],
+   "pairs": [
+    10,
+    11,
+    11,
+    10,
+    11,
+    10,
+    11,
+    9,
+    10,
+    10
+   ],
+   "single": {
+    "1": {
+     "runs": [
+      {
+       "throughput_Bps": 377.2121212121212,
+       "jain": 0.42492769088203086,
+       "items_done": 413,
+       "items_dropped": 22,
+       "mean_delay_s": 59.08307346738191,
+       "wasted_air_share": 0.08493197053812979,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 528.4848484848485,
+       "jain": 0.5075328971537831,
+       "items_done": 589,
+       "items_dropped": 31,
+       "mean_delay_s": 40.53875557614641,
+       "wasted_air_share": 0.13795865440911453,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 651.6363636363636,
+       "jain": 0.6570386816857801,
+       "items_done": 724,
+       "items_dropped": 15,
+       "mean_delay_s": 41.22443240236343,
+       "wasted_air_share": 0.07184644645921072,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 270.54545454545456,
+       "jain": 0.40633188912669005,
+       "items_done": 296,
+       "items_dropped": 35,
+       "mean_delay_s": 83.21697083437475,
+       "wasted_air_share": 0.11309085106340805,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 296.72727272727275,
+       "jain": 0.3374975670590611,
+       "items_done": 329,
+       "items_dropped": 53,
+       "mean_delay_s": 78.19343066197898,
+       "wasted_air_share": 0.24361836029043538,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 443.1515151515151,
+       "jain": 0.5882904706909663,
+       "items_done": 495,
+       "items_dropped": 17,
+       "mean_delay_s": 58.544245108308324,
+       "wasted_air_share": 0.05345098598007162,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 486.7878787878788,
+       "jain": 0.4679600977501134,
+       "items_done": 543,
+       "items_dropped": 57,
+       "mean_delay_s": 41.53336975626392,
+       "wasted_air_share": 0.25025491209682266,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 320.969696969697,
+       "jain": 0.47830908193958777,
+       "items_done": 357,
+       "items_dropped": 32,
+       "mean_delay_s": 65.81950371452186,
+       "wasted_air_share": 0.14594239528086894,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 299.6363636363636,
+       "jain": 0.4421440148182449,
+       "items_done": 333,
+       "items_dropped": 37,
+       "mean_delay_s": 71.41672139084412,
+       "wasted_air_share": 0.1755922916777229,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 716.6060606060606,
+       "jain": 0.6945365059582099,
+       "items_done": 801,
+       "items_dropped": 19,
+       "mean_delay_s": 33.84221967875374,
+       "wasted_air_share": 0.0841534673051412,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 439.1757575757576,
+     "ci95": 96.54690095307085,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.5004568897064468,
+     "wasted": 0.13608403351009257,
+     "control": 0.0
+    }
+   },
+   "cells": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 422.7878787878788,
+       "jain": 0.5044742848044159,
+       "items_done": 463,
+       "items_dropped": 3,
+       "mean_delay_s": 66.10311161912891,
+       "wasted_air_share": 0.029554532323748654,
+       "control_air_share": 0.0,
+       "retune_share": 0.00010416666666666648,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 652.6060606060606,
+       "jain": 0.6727890661323122,
+       "items_done": 730,
+       "items_dropped": 10,
+       "mean_delay_s": 46.57177387325747,
+       "wasted_air_share": 0.0443225417982578,
+       "control_air_share": 0.0,
+       "retune_share": 0.0003067129629629642,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 692.3636363636364,
+       "jain": 0.7030931929894246,
+       "items_done": 773,
+       "items_dropped": 20,
+       "mean_delay_s": 39.600119299770746,
+       "wasted_air_share": 0.0475042825485233,
+       "control_air_share": 0.0,
+       "retune_share": 4.861111111111112e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 361.6969696969697,
+       "jain": 0.5896545878364061,
+       "items_done": 400,
+       "items_dropped": 0,
+       "mean_delay_s": 85.7881449463647,
+       "wasted_air_share": 0.003502533538714109,
+       "control_air_share": 0.0,
+       "retune_share": 0.00012731481481481456,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 356.8484848484849,
+       "jain": 0.4403488349407228,
+       "items_done": 394,
+       "items_dropped": 35,
+       "mean_delay_s": 76.3588542859818,
+       "wasted_air_share": 0.16575138627307853,
+       "control_air_share": 0.0,
+       "retune_share": 0.00015162037037037002,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.5909624085348825,
+       "items_done": 495,
+       "items_dropped": 14,
+       "mean_delay_s": 60.105898421891574,
+       "wasted_air_share": 0.039989141146615156,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 601.2121212121212,
+       "jain": 0.6550716932001378,
+       "items_done": 673,
+       "items_dropped": 16,
+       "mean_delay_s": 51.224228158259784,
+       "wasted_air_share": 0.08847475155237837,
+       "control_air_share": 0.0,
+       "retune_share": 7.175925925925919e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 431.5151515151515,
+       "jain": 0.5594258416459734,
+       "items_done": 480,
+       "items_dropped": 21,
+       "mean_delay_s": 53.58741774406791,
+       "wasted_air_share": 0.09527742751578974,
+       "control_air_share": 0.0,
+       "retune_share": 6.712962962962958e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5915534239275246,
+       "items_done": 484,
+       "items_dropped": 11,
+       "mean_delay_s": 62.81558624310106,
+       "wasted_air_share": 0.05360537927365677,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 716.6060606060606,
+       "jain": 0.6945365059582099,
+       "items_done": 801,
+       "items_dropped": 19,
+       "mean_delay_s": 33.84221967875374,
+       "wasted_air_share": 0.0841534673051412,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 511.5151515151515,
+     "ci95": 86.11572676830275,
+     "gain": 1.1904539693218037,
+     "gain_lo": 1.1006448465041485,
+     "gain_hi": 1.28759123124527,
+     "jain": 0.600190983997001,
+     "wasted": 0.06521354432759037,
+     "control": 0.0
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 422.7878787878788,
+       "jain": 0.5044742848044159,
+       "items_done": 463,
+       "items_dropped": 3,
+       "mean_delay_s": 66.10311161912891,
+       "wasted_air_share": 0.029554532323748654,
+       "control_air_share": 0.0,
+       "retune_share": 0.00010416666666666648,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 652.6060606060606,
+       "jain": 0.6727890661323122,
+       "items_done": 730,
+       "items_dropped": 10,
+       "mean_delay_s": 46.57177387325747,
+       "wasted_air_share": 0.0443225417982578,
+       "control_air_share": 0.0,
+       "retune_share": 0.0003067129629629642,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 692.3636363636364,
+       "jain": 0.7030931929894246,
+       "items_done": 773,
+       "items_dropped": 20,
+       "mean_delay_s": 39.600119299770746,
+       "wasted_air_share": 0.0475042825485233,
+       "control_air_share": 0.0,
+       "retune_share": 4.861111111111112e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 361.6969696969697,
+       "jain": 0.5896545878364061,
+       "items_done": 400,
+       "items_dropped": 0,
+       "mean_delay_s": 85.7881449463647,
+       "wasted_air_share": 0.003502533538714109,
+       "control_air_share": 0.0,
+       "retune_share": 0.00012731481481481456,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 356.8484848484849,
+       "jain": 0.4403488349407228,
+       "items_done": 394,
+       "items_dropped": 35,
+       "mean_delay_s": 76.3588542859818,
+       "wasted_air_share": 0.16575138627307853,
+       "control_air_share": 0.0,
+       "retune_share": 0.00015162037037037002,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.5909624085348825,
+       "items_done": 495,
+       "items_dropped": 14,
+       "mean_delay_s": 60.105898421891574,
+       "wasted_air_share": 0.039989141146615156,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 601.2121212121212,
+       "jain": 0.6550716932001378,
+       "items_done": 673,
+       "items_dropped": 16,
+       "mean_delay_s": 51.224228158259784,
+       "wasted_air_share": 0.08847475155237837,
+       "control_air_share": 0.0,
+       "retune_share": 7.175925925925919e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 431.5151515151515,
+       "jain": 0.5594258416459734,
+       "items_done": 480,
+       "items_dropped": 21,
+       "mean_delay_s": 53.58741774406791,
+       "wasted_air_share": 0.09527742751578974,
+       "control_air_share": 0.0,
+       "retune_share": 6.712962962962958e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5915534239275246,
+       "items_done": 484,
+       "items_dropped": 11,
+       "mean_delay_s": 62.81558624310106,
+       "wasted_air_share": 0.05360537927365677,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 716.6060606060606,
+       "jain": 0.6945365059582099,
+       "items_done": 801,
+       "items_dropped": 19,
+       "mean_delay_s": 33.84221967875374,
+       "wasted_air_share": 0.0841534673051412,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 511.5151515151515,
+     "ci95": 86.11572676830275,
+     "gain": 1.1904539693218037,
+     "gain_lo": 1.1006448465041485,
+     "gain_hi": 1.28759123124527,
+     "jain": 0.600190983997001,
+     "wasted": 0.06521354432759037,
+     "control": 0.0
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 422.7878787878788,
+       "jain": 0.5044742848044159,
+       "items_done": 463,
+       "items_dropped": 3,
+       "mean_delay_s": 66.10311161912891,
+       "wasted_air_share": 0.029554532323748654,
+       "control_air_share": 0.0,
+       "retune_share": 0.00010416666666666648,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 652.6060606060606,
+       "jain": 0.6727890661323122,
+       "items_done": 730,
+       "items_dropped": 10,
+       "mean_delay_s": 46.57177387325747,
+       "wasted_air_share": 0.0443225417982578,
+       "control_air_share": 0.0,
+       "retune_share": 0.0003067129629629642,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 692.3636363636364,
+       "jain": 0.7030931929894246,
+       "items_done": 773,
+       "items_dropped": 20,
+       "mean_delay_s": 39.600119299770746,
+       "wasted_air_share": 0.0475042825485233,
+       "control_air_share": 0.0,
+       "retune_share": 4.861111111111112e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 361.6969696969697,
+       "jain": 0.5896545878364061,
+       "items_done": 400,
+       "items_dropped": 0,
+       "mean_delay_s": 85.7881449463647,
+       "wasted_air_share": 0.003502533538714109,
+       "control_air_share": 0.0,
+       "retune_share": 0.00012731481481481456,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 356.8484848484849,
+       "jain": 0.4403488349407228,
+       "items_done": 394,
+       "items_dropped": 35,
+       "mean_delay_s": 76.3588542859818,
+       "wasted_air_share": 0.16575138627307853,
+       "control_air_share": 0.0,
+       "retune_share": 0.00015162037037037002,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.5909624085348825,
+       "items_done": 495,
+       "items_dropped": 14,
+       "mean_delay_s": 60.105898421891574,
+       "wasted_air_share": 0.039989141146615156,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 601.2121212121212,
+       "jain": 0.6550716932001378,
+       "items_done": 673,
+       "items_dropped": 16,
+       "mean_delay_s": 51.224228158259784,
+       "wasted_air_share": 0.08847475155237837,
+       "control_air_share": 0.0,
+       "retune_share": 7.175925925925919e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 431.5151515151515,
+       "jain": 0.5594258416459734,
+       "items_done": 480,
+       "items_dropped": 21,
+       "mean_delay_s": 53.58741774406791,
+       "wasted_air_share": 0.09527742751578974,
+       "control_air_share": 0.0,
+       "retune_share": 6.712962962962958e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5915534239275246,
+       "items_done": 484,
+       "items_dropped": 11,
+       "mean_delay_s": 62.81558624310106,
+       "wasted_air_share": 0.05360537927365677,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 716.6060606060606,
+       "jain": 0.6945365059582099,
+       "items_done": 801,
+       "items_dropped": 19,
+       "mean_delay_s": 33.84221967875374,
+       "wasted_air_share": 0.0841534673051412,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 511.5151515151515,
+     "ci95": 86.11572676830275,
+     "gain": 1.1904539693218037,
+     "gain_lo": 1.1006448465041485,
+     "gain_hi": 1.28759123124527,
+     "jain": 0.600190983997001,
+     "wasted": 0.06521354432759037,
+     "control": 0.0
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 422.7878787878788,
+       "jain": 0.5044742848044159,
+       "items_done": 463,
+       "items_dropped": 3,
+       "mean_delay_s": 66.10311161912891,
+       "wasted_air_share": 0.029554532323748654,
+       "control_air_share": 0.0,
+       "retune_share": 0.00010416666666666648,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 652.6060606060606,
+       "jain": 0.6727890661323122,
+       "items_done": 730,
+       "items_dropped": 10,
+       "mean_delay_s": 46.57177387325747,
+       "wasted_air_share": 0.0443225417982578,
+       "control_air_share": 0.0,
+       "retune_share": 0.0003067129629629642,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 692.3636363636364,
+       "jain": 0.7030931929894246,
+       "items_done": 773,
+       "items_dropped": 20,
+       "mean_delay_s": 39.600119299770746,
+       "wasted_air_share": 0.0475042825485233,
+       "control_air_share": 0.0,
+       "retune_share": 4.861111111111112e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 361.6969696969697,
+       "jain": 0.5896545878364061,
+       "items_done": 400,
+       "items_dropped": 0,
+       "mean_delay_s": 85.7881449463647,
+       "wasted_air_share": 0.003502533538714109,
+       "control_air_share": 0.0,
+       "retune_share": 0.00012731481481481456,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 356.8484848484849,
+       "jain": 0.4403488349407228,
+       "items_done": 394,
+       "items_dropped": 35,
+       "mean_delay_s": 76.3588542859818,
+       "wasted_air_share": 0.16575138627307853,
+       "control_air_share": 0.0,
+       "retune_share": 0.00015162037037037002,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.5909624085348825,
+       "items_done": 495,
+       "items_dropped": 14,
+       "mean_delay_s": 60.105898421891574,
+       "wasted_air_share": 0.039989141146615156,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 601.2121212121212,
+       "jain": 0.6550716932001378,
+       "items_done": 673,
+       "items_dropped": 16,
+       "mean_delay_s": 51.224228158259784,
+       "wasted_air_share": 0.08847475155237837,
+       "control_air_share": 0.0,
+       "retune_share": 7.175925925925919e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 431.5151515151515,
+       "jain": 0.5594258416459734,
+       "items_done": 480,
+       "items_dropped": 21,
+       "mean_delay_s": 53.58741774406791,
+       "wasted_air_share": 0.09527742751578974,
+       "control_air_share": 0.0,
+       "retune_share": 6.712962962962958e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5915534239275246,
+       "items_done": 484,
+       "items_dropped": 11,
+       "mean_delay_s": 62.81558624310106,
+       "wasted_air_share": 0.05360537927365677,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 716.6060606060606,
+       "jain": 0.6945365059582099,
+       "items_done": 801,
+       "items_dropped": 19,
+       "mean_delay_s": 33.84221967875374,
+       "wasted_air_share": 0.0841534673051412,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 511.5151515151515,
+     "ci95": 86.11572676830275,
+     "gain": 1.1904539693218037,
+     "gain_lo": 1.1006448465041485,
+     "gain_hi": 1.28759123124527,
+     "jain": 0.600190983997001,
+     "wasted": 0.06521354432759037,
+     "control": 0.0
+    }
+   },
+   "cells2": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 419.8787878787879,
+       "jain": 0.5040162369956181,
+       "items_done": 459,
+       "items_dropped": 3,
+       "mean_delay_s": 66.57123691730034,
+       "wasted_air_share": 0.030003213664269057,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 642.9090909090909,
+       "jain": 0.6675601507127875,
+       "items_done": 721,
+       "items_dropped": 16,
+       "mean_delay_s": 44.567255771505145,
+       "wasted_air_share": 0.04880651868879803,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 693.3333333333334,
+       "jain": 0.7039213607379249,
+       "items_done": 774,
+       "items_dropped": 21,
+       "mean_delay_s": 39.51838787878777,
+       "wasted_air_share": 0.04619373424108395,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 361.6969696969697,
+       "jain": 0.5896545878364061,
+       "items_done": 400,
+       "items_dropped": 0,
+       "mean_delay_s": 85.80732993295989,
+       "wasted_air_share": 0.0038192043364281445,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 354.90909090909093,
+       "jain": 0.44311979411317165,
+       "items_done": 394,
+       "items_dropped": 36,
+       "mean_delay_s": 76.28017254266936,
+       "wasted_air_share": 0.1703603048346679,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.5909624085348825,
+       "items_done": 495,
+       "items_dropped": 14,
+       "mean_delay_s": 60.105898421891574,
+       "wasted_air_share": 0.039989141146615156,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 603.1515151515151,
+       "jain": 0.6586133988852989,
+       "items_done": 674,
+       "items_dropped": 16,
+       "mean_delay_s": 50.976599579995025,
+       "wasted_air_share": 0.08450790474296413,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5638922049224048,
+       "items_done": 482,
+       "items_dropped": 18,
+       "mean_delay_s": 53.98363161495074,
+       "wasted_air_share": 0.08961779313805197,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5915534239275246,
+       "items_done": 484,
+       "items_dropped": 11,
+       "mean_delay_s": 62.81558624310106,
+       "wasted_air_share": 0.05360537927365677,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 716.6060606060606,
+       "jain": 0.6945365059582099,
+       "items_done": 801,
+       "items_dropped": 19,
+       "mean_delay_s": 33.84221967875374,
+       "wasted_air_share": 0.0841534673051412,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 510.54545454545456,
+     "ci95": 85.83609162199961,
+     "gain": 1.1882869426509923,
+     "gain_lo": 1.0983622628276903,
+     "gain_hi": 1.2855739002172544,
+     "jain": 0.600783007262423,
+     "wasted": 0.06510566613716763,
+     "control": 0.0
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 419.8787878787879,
+       "jain": 0.5040162369956181,
+       "items_done": 459,
+       "items_dropped": 3,
+       "mean_delay_s": 66.57123691730034,
+       "wasted_air_share": 0.030003213664269057,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 642.9090909090909,
+       "jain": 0.6675601507127875,
+       "items_done": 721,
+       "items_dropped": 16,
+       "mean_delay_s": 44.567255771505145,
+       "wasted_air_share": 0.04880651868879803,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 693.3333333333334,
+       "jain": 0.7039213607379249,
+       "items_done": 774,
+       "items_dropped": 21,
+       "mean_delay_s": 39.51838787878777,
+       "wasted_air_share": 0.04619373424108395,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 361.6969696969697,
+       "jain": 0.5896545878364061,
+       "items_done": 400,
+       "items_dropped": 0,
+       "mean_delay_s": 85.80732993295989,
+       "wasted_air_share": 0.0038192043364281445,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 354.90909090909093,
+       "jain": 0.44311979411317165,
+       "items_done": 394,
+       "items_dropped": 36,
+       "mean_delay_s": 76.28017254266936,
+       "wasted_air_share": 0.1703603048346679,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.5909624085348825,
+       "items_done": 495,
+       "items_dropped": 14,
+       "mean_delay_s": 60.105898421891574,
+       "wasted_air_share": 0.039989141146615156,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 603.1515151515151,
+       "jain": 0.6586133988852989,
+       "items_done": 674,
+       "items_dropped": 16,
+       "mean_delay_s": 50.976599579995025,
+       "wasted_air_share": 0.08450790474296413,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5638922049224048,
+       "items_done": 482,
+       "items_dropped": 18,
+       "mean_delay_s": 53.98363161495074,
+       "wasted_air_share": 0.08961779313805197,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5915534239275246,
+       "items_done": 484,
+       "items_dropped": 11,
+       "mean_delay_s": 62.81558624310106,
+       "wasted_air_share": 0.05360537927365677,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 716.6060606060606,
+       "jain": 0.6945365059582099,
+       "items_done": 801,
+       "items_dropped": 19,
+       "mean_delay_s": 33.84221967875374,
+       "wasted_air_share": 0.0841534673051412,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 510.54545454545456,
+     "ci95": 85.83609162199961,
+     "gain": 1.1882869426509923,
+     "gain_lo": 1.0983622628276903,
+     "gain_hi": 1.2855739002172544,
+     "jain": 0.600783007262423,
+     "wasted": 0.06510566613716763,
+     "control": 0.0
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 419.8787878787879,
+       "jain": 0.5040162369956181,
+       "items_done": 459,
+       "items_dropped": 3,
+       "mean_delay_s": 66.57123691730034,
+       "wasted_air_share": 0.030003213664269057,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 642.9090909090909,
+       "jain": 0.6675601507127875,
+       "items_done": 721,
+       "items_dropped": 16,
+       "mean_delay_s": 44.567255771505145,
+       "wasted_air_share": 0.04880651868879803,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 693.3333333333334,
+       "jain": 0.7039213607379249,
+       "items_done": 774,
+       "items_dropped": 21,
+       "mean_delay_s": 39.51838787878777,
+       "wasted_air_share": 0.04619373424108395,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 361.6969696969697,
+       "jain": 0.5896545878364061,
+       "items_done": 400,
+       "items_dropped": 0,
+       "mean_delay_s": 85.80732993295989,
+       "wasted_air_share": 0.0038192043364281445,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 354.90909090909093,
+       "jain": 0.44311979411317165,
+       "items_done": 394,
+       "items_dropped": 36,
+       "mean_delay_s": 76.28017254266936,
+       "wasted_air_share": 0.1703603048346679,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.5909624085348825,
+       "items_done": 495,
+       "items_dropped": 14,
+       "mean_delay_s": 60.105898421891574,
+       "wasted_air_share": 0.039989141146615156,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 603.1515151515151,
+       "jain": 0.6586133988852989,
+       "items_done": 674,
+       "items_dropped": 16,
+       "mean_delay_s": 50.976599579995025,
+       "wasted_air_share": 0.08450790474296413,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5638922049224048,
+       "items_done": 482,
+       "items_dropped": 18,
+       "mean_delay_s": 53.98363161495074,
+       "wasted_air_share": 0.08961779313805197,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5915534239275246,
+       "items_done": 484,
+       "items_dropped": 11,
+       "mean_delay_s": 62.81558624310106,
+       "wasted_air_share": 0.05360537927365677,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 716.6060606060606,
+       "jain": 0.6945365059582099,
+       "items_done": 801,
+       "items_dropped": 19,
+       "mean_delay_s": 33.84221967875374,
+       "wasted_air_share": 0.0841534673051412,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 510.54545454545456,
+     "ci95": 85.83609162199961,
+     "gain": 1.1882869426509923,
+     "gain_lo": 1.0983622628276903,
+     "gain_hi": 1.2855739002172544,
+     "jain": 0.600783007262423,
+     "wasted": 0.06510566613716763,
+     "control": 0.0
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 419.8787878787879,
+       "jain": 0.5040162369956181,
+       "items_done": 459,
+       "items_dropped": 3,
+       "mean_delay_s": 66.57123691730034,
+       "wasted_air_share": 0.030003213664269057,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 642.9090909090909,
+       "jain": 0.6675601507127875,
+       "items_done": 721,
+       "items_dropped": 16,
+       "mean_delay_s": 44.567255771505145,
+       "wasted_air_share": 0.04880651868879803,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 693.3333333333334,
+       "jain": 0.7039213607379249,
+       "items_done": 774,
+       "items_dropped": 21,
+       "mean_delay_s": 39.51838787878777,
+       "wasted_air_share": 0.04619373424108395,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 361.6969696969697,
+       "jain": 0.5896545878364061,
+       "items_done": 400,
+       "items_dropped": 0,
+       "mean_delay_s": 85.80732993295989,
+       "wasted_air_share": 0.0038192043364281445,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 354.90909090909093,
+       "jain": 0.44311979411317165,
+       "items_done": 394,
+       "items_dropped": 36,
+       "mean_delay_s": 76.28017254266936,
+       "wasted_air_share": 0.1703603048346679,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.5909624085348825,
+       "items_done": 495,
+       "items_dropped": 14,
+       "mean_delay_s": 60.105898421891574,
+       "wasted_air_share": 0.039989141146615156,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 603.1515151515151,
+       "jain": 0.6586133988852989,
+       "items_done": 674,
+       "items_dropped": 16,
+       "mean_delay_s": 50.976599579995025,
+       "wasted_air_share": 0.08450790474296413,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5638922049224048,
+       "items_done": 482,
+       "items_dropped": 18,
+       "mean_delay_s": 53.98363161495074,
+       "wasted_air_share": 0.08961779313805197,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.5915534239275246,
+       "items_done": 484,
+       "items_dropped": 11,
+       "mean_delay_s": 62.81558624310106,
+       "wasted_air_share": 0.05360537927365677,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 716.6060606060606,
+       "jain": 0.6945365059582099,
+       "items_done": 801,
+       "items_dropped": 19,
+       "mean_delay_s": 33.84221967875374,
+       "wasted_air_share": 0.0841534673051412,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 510.54545454545456,
+     "ci95": 85.83609162199961,
+     "gain": 1.1882869426509923,
+     "gain_lo": 1.0983622628276903,
+     "gain_hi": 1.2855739002172544,
+     "jain": 0.600783007262423,
+     "wasted": 0.06510566613716763,
+     "control": 0.0
+    }
+   },
+   "dynamic": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 328.72727272727275,
+       "jain": 0.4062678969137766,
+       "items_done": 365,
+       "items_dropped": 60,
+       "mean_delay_s": 52.24209093430606,
+       "wasted_air_share": 0.09529230787597869,
+       "control_air_share": 0.11222592029443701,
+       "retune_share": 0.003113425925925841,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 474.1818181818182,
+       "jain": 0.5061179652923732,
+       "items_done": 530,
+       "items_dropped": 60,
+       "mean_delay_s": 44.673542383914324,
+       "wasted_air_share": 0.14301115017700958,
+       "control_air_share": 0.10919832181796976,
+       "retune_share": 0.004060185185185316,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 604.1212121212121,
+       "jain": 0.6608442032748589,
+       "items_done": 675,
+       "items_dropped": 32,
+       "mean_delay_s": 43.571382082408014,
+       "wasted_air_share": 0.07367256371300633,
+       "control_air_share": 0.0790508540819357,
+       "retune_share": 0.003976851851851963,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 249.21212121212122,
+       "jain": 0.39642878578716756,
+       "items_done": 278,
+       "items_dropped": 62,
+       "mean_delay_s": 75.47223657564915,
+       "wasted_air_share": 0.12526427004270416,
+       "control_air_share": 0.07416651860316942,
+       "retune_share": 0.0028171296296295193,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 286.06060606060606,
+       "jain": 0.36570811428667477,
+       "items_done": 317,
+       "items_dropped": 67,
+       "mean_delay_s": 81.56680024280661,
+       "wasted_air_share": 0.2224775064213653,
+       "control_air_share": 0.05085034030653469,
+       "retune_share": 0.0031296296296295482,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 418.90909090909093,
+       "jain": 0.5983456235973068,
+       "items_done": 467,
+       "items_dropped": 29,
+       "mean_delay_s": 61.100150403182596,
+       "wasted_air_share": 0.05858121884650906,
+       "control_air_share": 0.053556345489000706,
+       "retune_share": 0.0028854166666665523,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 455.75757575757575,
+       "jain": 0.48236496401369583,
+       "items_done": 508,
+       "items_dropped": 75,
+       "mean_delay_s": 46.11367392814315,
+       "wasted_air_share": 0.22949459093650723,
+       "control_air_share": 0.06364515608819273,
+       "retune_share": 0.00412731481481496,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 306.42424242424244,
+       "jain": 0.4995997438360551,
+       "items_done": 339,
+       "items_dropped": 44,
+       "mean_delay_s": 68.91131438368862,
+       "wasted_air_share": 0.12984275311518165,
+       "control_air_share": 0.055532222475994014,
+       "retune_share": 0.0026736111111110086,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 282.1818181818182,
+       "jain": 0.45456546245101714,
+       "items_done": 314,
+       "items_dropped": 54,
+       "mean_delay_s": 76.07516756637177,
+       "wasted_air_share": 0.180230739961478,
+       "control_air_share": 0.057554816659574765,
+       "retune_share": 0.002849537037036925,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 663.2727272727273,
+       "jain": 0.7020858969356822,
+       "items_done": 740,
+       "items_dropped": 42,
+       "mean_delay_s": 36.76568128654965,
+       "wasted_air_share": 0.05854070340630474,
+       "control_air_share": 0.05930986994465546,
+       "retune_share": 0.003905092592592688,
+       "conflicts": 0
+      }
+     ],
+     "mean": 406.8848484848485,
+     "ci95": 88.35953710864996,
+     "gain": 0.9280850322461708,
+     "gain_lo": 0.9110491989345252,
+     "gain_hi": 0.9454394209299758,
+     "jain": 0.5072328656388608,
+     "wasted": 0.13164078044960448,
+     "control": 0.07150903657614642
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 378.1818181818182,
+       "jain": 0.5418596366227288,
+       "items_done": 422,
+       "items_dropped": 13,
+       "mean_delay_s": 74.04707311605505,
+       "wasted_air_share": 0.0549701186164587,
+       "control_air_share": 0.03988060171894532,
+       "retune_share": 0.0025138888888887956,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 570.1818181818181,
+       "jain": 0.6336439143470834,
+       "items_done": 634,
+       "items_dropped": 31,
+       "mean_delay_s": 50.532651364916426,
+       "wasted_air_share": 0.08180496569525783,
+       "control_air_share": 0.05896140777677829,
+       "retune_share": 0.004093750000000138,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 642.9090909090909,
+       "jain": 0.724939103129695,
+       "items_done": 717,
+       "items_dropped": 23,
+       "mean_delay_s": 45.892868048206175,
+       "wasted_air_share": 0.05465843165426367,
+       "control_air_share": 0.05449636946124566,
+       "retune_share": 0.004099537037037177,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 298.6666666666667,
+       "jain": 0.523127826182861,
+       "items_done": 330,
+       "items_dropped": 20,
+       "mean_delay_s": 93.73945811495922,
+       "wasted_air_share": 0.06419514953849914,
+       "control_air_share": 0.036480547976077714,
+       "retune_share": 0.0022314814814814042,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 363.6363636363636,
+       "jain": 0.5270703322651374,
+       "items_done": 404,
+       "items_dropped": 22,
+       "mean_delay_s": 84.1213035183738,
+       "wasted_air_share": 0.1312858980202794,
+       "control_air_share": 0.0351491260356217,
+       "retune_share": 0.002690972222222119,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 441.2121212121212,
+       "jain": 0.6488794859739853,
+       "items_done": 491,
+       "items_dropped": 4,
+       "mean_delay_s": 67.87510172320805,
+       "wasted_air_share": 0.035558853715450436,
+       "control_air_share": 0.033147803734306446,
+       "retune_share": 0.0026180555555554564,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 536.2424242424242,
+       "jain": 0.6291058854024163,
+       "items_done": 599,
+       "items_dropped": 4,
+       "mean_delay_s": 61.341445996858496,
+       "wasted_air_share": 0.12841549340453348,
+       "control_air_share": 0.04109787839883417,
+       "retune_share": 0.0034884259259259265,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 399.5151515151515,
+       "jain": 0.6536509476829709,
+       "items_done": 444,
+       "items_dropped": 3,
+       "mean_delay_s": 68.49625943363633,
+       "wasted_air_share": 0.0761884220421543,
+       "control_air_share": 0.03565129385819376,
+       "retune_share": 0.002474537037036946,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 376.24242424242425,
+       "jain": 0.6683121726005503,
+       "items_done": 417,
+       "items_dropped": 6,
+       "mean_delay_s": 80.24001493111717,
+       "wasted_air_share": 0.11305487054319477,
+       "control_air_share": 0.035865992766156804,
+       "retune_share": 0.002680555555555453,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 687.5151515151515,
+       "jain": 0.7498560496442261,
+       "items_done": 768,
+       "items_dropped": 17,
+       "mean_delay_s": 40.2017818383498,
+       "wasted_air_share": 0.052717079882393325,
+       "control_air_share": 0.053193507962493405,
+       "retune_share": 0.00393865740740751,
+       "conflicts": 0
+      }
+     ],
+     "mean": 469.43030303030304,
+     "ci95": 81.42270206746862,
+     "gain": 1.0903244010170512,
+     "gain_lo": 1.0236952582814798,
+     "gain_hi": 1.1612902275711352,
+     "jain": 0.6300445353851655,
+     "wasted": 0.0792849283112485,
+     "control": 0.042392452968865325
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 418.90909090909093,
+       "jain": 0.5825810076793407,
+       "items_done": 463,
+       "items_dropped": 1,
+       "mean_delay_s": 74.11273482304729,
+       "wasted_air_share": 0.045822898390122505,
+       "control_air_share": 0.03537323293649114,
+       "retune_share": 0.0026273148148147152,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 594.4242424242424,
+       "jain": 0.6705430990640531,
+       "items_done": 666,
+       "items_dropped": 14,
+       "mean_delay_s": 52.11859697514605,
+       "wasted_air_share": 0.05791390670173782,
+       "control_air_share": 0.05142836887013181,
+       "retune_share": 0.003900462962963057,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 664.2424242424242,
+       "jain": 0.761796913685475,
+       "items_done": 740,
+       "items_dropped": 9,
+       "mean_delay_s": 47.76951399293073,
+       "wasted_air_share": 0.046068028937395644,
+       "control_air_share": 0.0463863291525284,
+       "retune_share": 0.004012731481481601,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 318.06060606060606,
+       "jain": 0.5782842399483982,
+       "items_done": 355,
+       "items_dropped": 10,
+       "mean_delay_s": 92.36171344336621,
+       "wasted_air_share": 0.04004399056549215,
+       "control_air_share": 0.028631426667549902,
+       "retune_share": 0.0019918981481480847,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 403.3939393939394,
+       "jain": 0.5866782382295509,
+       "items_done": 448,
+       "items_dropped": 9,
+       "mean_delay_s": 79.6687271243928,
+       "wasted_air_share": 0.09434040857222098,
+       "control_air_share": 0.032155274792778715,
+       "retune_share": 0.002636574074073974,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 458.6666666666667,
+       "jain": 0.6633134691215276,
+       "items_done": 511,
+       "items_dropped": 0,
+       "mean_delay_s": 67.86206825916034,
+       "wasted_air_share": 0.019049768101644018,
+       "control_air_share": 0.03128980105238698,
+       "retune_share": 0.0025648148148147186,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 562.4242424242424,
+       "jain": 0.6740240276341838,
+       "items_done": 627,
+       "items_dropped": 0,
+       "mean_delay_s": 61.12691876109222,
+       "wasted_air_share": 0.0897813153438435,
+       "control_air_share": 0.039021165059591335,
+       "retune_share": 0.0034027777777777585,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 421.8181818181818,
+       "jain": 0.6679055878522189,
+       "items_done": 470,
+       "items_dropped": 0,
+       "mean_delay_s": 66.65937595332856,
+       "wasted_air_share": 0.048725078057223835,
+       "control_air_share": 0.034309289013740155,
+       "retune_share": 0.0024722222222221314,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 420.8484848484849,
+       "jain": 0.7240562773890983,
+       "items_done": 466,
+       "items_dropped": 0,
+       "mean_delay_s": 74.21442478712409,
+       "wasted_air_share": 0.07501910785783364,
+       "control_air_share": 0.032985087621717854,
+       "retune_share": 0.002599537037036939,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 712.7272727272727,
+       "jain": 0.7872360578814683,
+       "items_done": 797,
+       "items_dropped": 8,
+       "mean_delay_s": 40.45305914642626,
+       "wasted_air_share": 0.037719212108944994,
+       "control_air_share": 0.05056708075903301,
+       "retune_share": 0.003949074074074179,
+       "conflicts": 0
+      }
+     ],
+     "mean": 497.55151515151516,
+     "ci95": 79.50222505030787,
+     "gain": 1.1614661554112025,
+     "gain_lo": 1.0769415102521662,
+     "gain_hi": 1.2526247872549825,
+     "jain": 0.6696418918485315,
+     "wasted": 0.05544837146364591,
+     "control": 0.03821470559259493
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 438.3030303030303,
+       "jain": 0.5975897975897975,
+       "items_done": 488,
+       "items_dropped": 1,
+       "mean_delay_s": 71.02150967929228,
+       "wasted_air_share": 0.02217104434770977,
+       "control_air_share": 0.03135511638125947,
+       "retune_share": 0.0024999999999999077,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 647.7575757575758,
+       "jain": 0.7257114419445808,
+       "items_done": 721,
+       "items_dropped": 0,
+       "mean_delay_s": 52.55351900887979,
+       "wasted_air_share": 0.024230857137817585,
+       "control_air_share": 0.040982712612524105,
+       "retune_share": 0.003675925925925969,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 699.1515151515151,
+       "jain": 0.814530976529632,
+       "items_done": 777,
+       "items_dropped": 1,
+       "mean_delay_s": 48.200909171540594,
+       "wasted_air_share": 0.01979479711681102,
+       "control_air_share": 0.04202812961323465,
+       "retune_share": 0.0038703703703704575,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 345.2121212121212,
+       "jain": 0.6362248995983937,
+       "items_done": 384,
+       "items_dropped": 0,
+       "mean_delay_s": 89.57163739265437,
+       "wasted_air_share": 0.0265536519992136,
+       "control_air_share": 0.024653931539099554,
+       "retune_share": 0.001979166666666604,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 448.969696969697,
+       "jain": 0.6450660656413528,
+       "items_done": 497,
+       "items_dropped": 0,
+       "mean_delay_s": 77.60939106308214,
+       "wasted_air_share": 0.054749330503468925,
+       "control_air_share": 0.030053125612177184,
+       "retune_share": 0.0026388888888887884,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 468.3636363636364,
+       "jain": 0.6678948724555527,
+       "items_done": 521,
+       "items_dropped": 0,
+       "mean_delay_s": 66.45784988385402,
+       "wasted_air_share": 0.007165830872188922,
+       "control_air_share": 0.02943382685332107,
+       "retune_share": 0.0024930555555554637,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 597.3333333333334,
+       "jain": 0.7163088168113294,
+       "items_done": 664,
+       "items_dropped": 0,
+       "mean_delay_s": 57.46536109449481,
+       "wasted_air_share": 0.048114670259086445,
+       "control_air_share": 0.03614993923029452,
+       "retune_share": 0.0033333333333332984,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 445.09090909090907,
+       "jain": 0.6786200898680969,
+       "items_done": 495,
+       "items_dropped": 0,
+       "mean_delay_s": 63.038363508602025,
+       "wasted_air_share": 0.021158853278629212,
+       "control_air_share": 0.03224978952204805,
+       "retune_share": 0.0024120370370369496,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 461.57575757575756,
+       "jain": 0.7404444444444443,
+       "items_done": 513,
+       "items_dropped": 0,
+       "mean_delay_s": 67.63386762887814,
+       "wasted_air_share": 0.03648507765752409,
+       "control_air_share": 0.03153450079940305,
+       "retune_share": 0.002613425925925827,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 734.060606060606,
+       "jain": 0.8170190621480206,
+       "items_done": 820,
+       "items_dropped": 1,
+       "mean_delay_s": 41.52461094151722,
+       "wasted_air_share": 0.026346650308249,
+       "control_air_share": 0.047397118482082105,
+       "retune_share": 0.003993055555555671,
+       "conflicts": 0
+      }
+     ],
+     "mean": 528.5818181818182,
+     "ci95": 80.93024216426927,
+     "gain": 1.236753840468826,
+     "gain_lo": 1.1309477958651268,
+     "gain_hi": 1.3524585904907684,
+     "jain": 0.7039410467031201,
+     "wasted": 0.028677076348069857,
+     "control": 0.03458381906454438
+    }
+   },
+   "bound_mean": 593.6761904761905,
+   "bound_gain": {
+    "mean": 1.3888589988536055,
+    "lo": 1.255495607735989,
+    "hi": 1.5363887430677998
+   }
+  },
+  "medium": {
+   "bounds": [
+    740.5714285714286,
+    684.1904761904763,
+    702.4761904761906,
+    335.23809523809524,
+    691.8095238095237,
+    323.04761904761904,
+    518.0952380952381,
+    533.3333333333334,
+    597.3333333333334,
+    498.2857142857142
+   ],
+   "pairs": [
+    10,
+    11,
+    11,
+    9,
+    10,
+    9,
+    9,
+    11,
+    12,
+    10
+   ],
+   "single": {
+    "1": {
+     "runs": [
+      {
+       "throughput_Bps": 447.030303030303,
+       "jain": 0.5118644476023025,
+       "items_done": 495,
+       "items_dropped": 26,
+       "mean_delay_s": 39.90566879708986,
+       "wasted_air_share": 0.149757193221082,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 395.6363636363636,
+       "jain": 0.35035169026001084,
+       "items_done": 440,
+       "items_dropped": 41,
+       "mean_delay_s": 39.51673702290416,
+       "wasted_air_share": 0.31114142709214143,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 267.6363636363636,
+       "jain": 0.27671585187768355,
+       "items_done": 297,
+       "items_dropped": 60,
+       "mean_delay_s": 56.27138848848602,
+       "wasted_air_share": 0.35487932443757725,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 151.27272727272728,
+       "jain": 0.18983431620331373,
+       "items_done": 164,
+       "items_dropped": 41,
+       "mean_delay_s": 96.19968579296298,
+       "wasted_air_share": 0.25472906715017696,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 275.3939393939394,
+       "jain": 0.41421528348397696,
+       "items_done": 308,
+       "items_dropped": 41,
+       "mean_delay_s": 70.50179749814913,
+       "wasted_air_share": 0.31886707561924144,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 188.12121212121212,
+       "jain": 0.6475344964041155,
+       "items_done": 207,
+       "items_dropped": 10,
+       "mean_delay_s": 103.98230669422296,
+       "wasted_air_share": 0.15137678499038623,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 311.27272727272725,
+       "jain": 0.4211203884209364,
+       "items_done": 346,
+       "items_dropped": 31,
+       "mean_delay_s": 54.39011159483935,
+       "wasted_air_share": 0.26662247550772644,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 358.7878787878788,
+       "jain": 0.3276326684950915,
+       "items_done": 401,
+       "items_dropped": 27,
+       "mean_delay_s": 42.836675957038906,
+       "wasted_air_share": 0.20597323663397116,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 311.27272727272725,
+       "jain": 0.29675997926386727,
+       "items_done": 346,
+       "items_dropped": 60,
+       "mean_delay_s": 40.9764675513175,
+       "wasted_air_share": 0.252269087055657,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 227.87878787878788,
+       "jain": 0.6085399449035811,
+       "items_done": 250,
+       "items_dropped": 25,
+       "mean_delay_s": 92.97536707766996,
+       "wasted_air_share": 0.25542329874550423,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 293.43030303030304,
+     "ci95": 56.78131072073069,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.4044569066914879,
+     "wasted": 0.2521038970453464,
+     "control": 0.0
+    }
+   },
+   "cells": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 531.3939393939394,
+       "jain": 0.5448976629409202,
+       "items_done": 593,
+       "items_dropped": 25,
+       "mean_delay_s": 41.66690138802269,
+       "wasted_air_share": 0.1237568461549275,
+       "control_air_share": 0.0,
+       "retune_share": 7.060185185185179e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.4281979261945428,
+       "items_done": 497,
+       "items_dropped": 30,
+       "mean_delay_s": 53.09801862347551,
+       "wasted_air_share": 0.21914474762771396,
+       "control_air_share": 0.0,
+       "retune_share": 5.092592592592593e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 520.7272727272727,
+       "jain": 0.5715517395156352,
+       "items_done": 580,
+       "items_dropped": 34,
+       "mean_delay_s": 49.59156967201047,
+       "wasted_air_share": 0.2030938345260058,
+       "control_air_share": 0.0,
+       "retune_share": 0.00035185185185185373,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 193.93939393939394,
+       "jain": 0.2913243605430286,
+       "items_done": 212,
+       "items_dropped": 26,
+       "mean_delay_s": 92.18689267957097,
+       "wasted_air_share": 0.12842960326089706,
+       "control_air_share": 0.0,
+       "retune_share": 5.5555555555555545e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 409.2121212121212,
+       "jain": 0.6198106640679383,
+       "items_done": 453,
+       "items_dropped": 7,
+       "mean_delay_s": 64.04057372812579,
+       "wasted_air_share": 0.18686974298184997,
+       "control_air_share": 0.0,
+       "retune_share": 5.902777777777775e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 226.9090909090909,
+       "jain": 0.6073068476741864,
+       "items_done": 251,
+       "items_dropped": 15,
+       "mean_delay_s": 86.82821773726668,
+       "wasted_air_share": 0.14666123489095398,
+       "control_air_share": 0.0,
+       "retune_share": 5.092592592592593e-05,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 451.8787878787879,
+       "jain": 0.676094049664998,
+       "items_done": 503,
+       "items_dropped": 3,
+       "mean_delay_s": 55.02316450034067,
+       "wasted_air_share": 0.10449888528997106,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020717592592592576,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 447.030303030303,
+       "jain": 0.4646374764698037,
+       "items_done": 497,
+       "items_dropped": 7,
+       "mean_delay_s": 62.78519620772461,
+       "wasted_air_share": 0.09378905118955906,
+       "control_air_share": 0.0,
+       "retune_share": 7.060185185185179e-05,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 394.6666666666667,
+       "jain": 0.4127891909133499,
+       "items_done": 444,
+       "items_dropped": 51,
+       "mean_delay_s": 51.472485454035066,
+       "wasted_air_share": 0.19513411959377,
+       "control_air_share": 0.0,
+       "retune_share": 6.712962962962958e-05,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 309.3333333333333,
+       "jain": 0.6692601118053273,
+       "items_done": 345,
+       "items_dropped": 13,
+       "mean_delay_s": 69.05675988408923,
+       "wasted_air_share": 0.12441770763728092,
+       "control_air_share": 0.0,
+       "retune_share": 0.0002719907407407415,
+       "conflicts": 0
+      }
+     ],
+     "mean": 393.1151515151515,
+     "ci95": 71.31379668806825,
+     "gain": 1.3399075752094085,
+     "gain_lo": 1.215650677627416,
+     "gain_hi": 1.476865306082454,
+     "jain": 0.528587002978973,
+     "wasted": 0.15257957731529292,
+     "control": 0.0
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 531.3939393939394,
+       "jain": 0.5448976629409202,
+       "items_done": 593,
+       "items_dropped": 25,
+       "mean_delay_s": 41.66690138802269,
+       "wasted_air_share": 0.1237568461549275,
+       "control_air_share": 0.0,
+       "retune_share": 7.060185185185179e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.4281979261945428,
+       "items_done": 497,
+       "items_dropped": 30,
+       "mean_delay_s": 53.09801862347551,
+       "wasted_air_share": 0.21914474762771396,
+       "control_air_share": 0.0,
+       "retune_share": 5.092592592592593e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 526.5454545454545,
+       "jain": 0.5787923937175734,
+       "items_done": 587,
+       "items_dropped": 33,
+       "mean_delay_s": 49.12955017736713,
+       "wasted_air_share": 0.20421891787212434,
+       "control_air_share": 0.0,
+       "retune_share": 0.00035185185185185373,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 193.93939393939394,
+       "jain": 0.2913243605430286,
+       "items_done": 212,
+       "items_dropped": 26,
+       "mean_delay_s": 92.18689267957097,
+       "wasted_air_share": 0.12842960326089706,
+       "control_air_share": 0.0,
+       "retune_share": 5.5555555555555545e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 409.2121212121212,
+       "jain": 0.6198106640679383,
+       "items_done": 453,
+       "items_dropped": 7,
+       "mean_delay_s": 64.04057372812579,
+       "wasted_air_share": 0.18686974298184997,
+       "control_air_share": 0.0,
+       "retune_share": 5.902777777777775e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 224.0,
+       "jain": 0.5718005593596296,
+       "items_done": 249,
+       "items_dropped": 17,
+       "mean_delay_s": 87.50698606231778,
+       "wasted_air_share": 0.12382514915924236,
+       "control_air_share": 0.0,
+       "retune_share": 3.935185185185187e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 451.8787878787879,
+       "jain": 0.676094049664998,
+       "items_done": 503,
+       "items_dropped": 3,
+       "mean_delay_s": 55.02316450034067,
+       "wasted_air_share": 0.10449888528997106,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020717592592592576,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 447.030303030303,
+       "jain": 0.46441409843731896,
+       "items_done": 497,
+       "items_dropped": 7,
+       "mean_delay_s": 62.66208812540141,
+       "wasted_air_share": 0.09546343705589865,
+       "control_air_share": 0.0,
+       "retune_share": 7.060185185185179e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 452.8484848484849,
+       "jain": 0.44008241115173835,
+       "items_done": 507,
+       "items_dropped": 52,
+       "mean_delay_s": 48.42624401523,
+       "wasted_air_share": 0.17438330628817425,
+       "control_air_share": 0.0,
+       "retune_share": 0.00011574074074074051,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 309.3333333333333,
+       "jain": 0.6692601118053273,
+       "items_done": 345,
+       "items_dropped": 13,
+       "mean_delay_s": 69.05675988408923,
+       "wasted_air_share": 0.12441770763728092,
+       "control_air_share": 0.0,
+       "retune_share": 0.0002719907407407415,
+       "conflicts": 0
+      }
+     ],
+     "mean": 399.2242424242424,
+     "ci95": 72.99583786336977,
+     "gain": 1.358217294673335,
+     "gain_lo": 1.2287594984419528,
+     "gain_hi": 1.5013143108060378,
+     "jain": 0.5284674237883016,
+     "wasted": 0.148500834332808,
+     "control": 0.0
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 531.3939393939394,
+       "jain": 0.5448976629409202,
+       "items_done": 593,
+       "items_dropped": 25,
+       "mean_delay_s": 41.66690138802269,
+       "wasted_air_share": 0.1237568461549275,
+       "control_air_share": 0.0,
+       "retune_share": 7.060185185185179e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.4281979261945428,
+       "items_done": 497,
+       "items_dropped": 30,
+       "mean_delay_s": 53.09801862347551,
+       "wasted_air_share": 0.21914474762771396,
+       "control_air_share": 0.0,
+       "retune_share": 5.092592592592593e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 526.5454545454545,
+       "jain": 0.5787923937175734,
+       "items_done": 587,
+       "items_dropped": 33,
+       "mean_delay_s": 49.12955017736713,
+       "wasted_air_share": 0.20421891787212434,
+       "control_air_share": 0.0,
+       "retune_share": 0.00035185185185185373,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 193.93939393939394,
+       "jain": 0.2913243605430286,
+       "items_done": 212,
+       "items_dropped": 26,
+       "mean_delay_s": 92.18689267957097,
+       "wasted_air_share": 0.12842960326089706,
+       "control_air_share": 0.0,
+       "retune_share": 5.5555555555555545e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 409.2121212121212,
+       "jain": 0.6198106640679383,
+       "items_done": 453,
+       "items_dropped": 7,
+       "mean_delay_s": 64.04057372812579,
+       "wasted_air_share": 0.18686974298184997,
+       "control_air_share": 0.0,
+       "retune_share": 5.902777777777775e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 224.0,
+       "jain": 0.5718005593596296,
+       "items_done": 249,
+       "items_dropped": 17,
+       "mean_delay_s": 87.50698606231778,
+       "wasted_air_share": 0.12382514915924236,
+       "control_air_share": 0.0,
+       "retune_share": 3.935185185185187e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 451.8787878787879,
+       "jain": 0.676094049664998,
+       "items_done": 503,
+       "items_dropped": 3,
+       "mean_delay_s": 55.02316450034067,
+       "wasted_air_share": 0.10449888528997106,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020717592592592576,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 447.030303030303,
+       "jain": 0.46441409843731896,
+       "items_done": 497,
+       "items_dropped": 7,
+       "mean_delay_s": 62.66208812540141,
+       "wasted_air_share": 0.09546343705589865,
+       "control_air_share": 0.0,
+       "retune_share": 7.060185185185179e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 452.8484848484849,
+       "jain": 0.44008241115173835,
+       "items_done": 507,
+       "items_dropped": 52,
+       "mean_delay_s": 48.42624401523,
+       "wasted_air_share": 0.17438330628817425,
+       "control_air_share": 0.0,
+       "retune_share": 0.00011574074074074051,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 309.3333333333333,
+       "jain": 0.6692601118053273,
+       "items_done": 345,
+       "items_dropped": 13,
+       "mean_delay_s": 69.05675988408923,
+       "wasted_air_share": 0.12441770763728092,
+       "control_air_share": 0.0,
+       "retune_share": 0.0002719907407407415,
+       "conflicts": 0
+      }
+     ],
+     "mean": 399.2242424242424,
+     "ci95": 72.99583786336977,
+     "gain": 1.358217294673335,
+     "gain_lo": 1.2287594984419528,
+     "gain_hi": 1.5013143108060378,
+     "jain": 0.5284674237883016,
+     "wasted": 0.148500834332808,
+     "control": 0.0
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 531.3939393939394,
+       "jain": 0.5448976629409202,
+       "items_done": 593,
+       "items_dropped": 25,
+       "mean_delay_s": 41.66690138802269,
+       "wasted_air_share": 0.1237568461549275,
+       "control_air_share": 0.0,
+       "retune_share": 7.060185185185179e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.4281979261945428,
+       "items_done": 497,
+       "items_dropped": 30,
+       "mean_delay_s": 53.09801862347551,
+       "wasted_air_share": 0.21914474762771396,
+       "control_air_share": 0.0,
+       "retune_share": 5.092592592592593e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 526.5454545454545,
+       "jain": 0.5787923937175734,
+       "items_done": 587,
+       "items_dropped": 33,
+       "mean_delay_s": 49.12955017736713,
+       "wasted_air_share": 0.20421891787212434,
+       "control_air_share": 0.0,
+       "retune_share": 0.00035185185185185373,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 193.93939393939394,
+       "jain": 0.2913243605430286,
+       "items_done": 212,
+       "items_dropped": 26,
+       "mean_delay_s": 92.18689267957097,
+       "wasted_air_share": 0.12842960326089706,
+       "control_air_share": 0.0,
+       "retune_share": 5.5555555555555545e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 409.2121212121212,
+       "jain": 0.6198106640679383,
+       "items_done": 453,
+       "items_dropped": 7,
+       "mean_delay_s": 64.04057372812579,
+       "wasted_air_share": 0.18686974298184997,
+       "control_air_share": 0.0,
+       "retune_share": 5.902777777777775e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 224.0,
+       "jain": 0.5718005593596296,
+       "items_done": 249,
+       "items_dropped": 17,
+       "mean_delay_s": 87.50698606231778,
+       "wasted_air_share": 0.12382514915924236,
+       "control_air_share": 0.0,
+       "retune_share": 3.935185185185187e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 451.8787878787879,
+       "jain": 0.676094049664998,
+       "items_done": 503,
+       "items_dropped": 3,
+       "mean_delay_s": 55.02316450034067,
+       "wasted_air_share": 0.10449888528997106,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020717592592592576,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 447.030303030303,
+       "jain": 0.46441409843731896,
+       "items_done": 497,
+       "items_dropped": 7,
+       "mean_delay_s": 62.66208812540141,
+       "wasted_air_share": 0.09546343705589865,
+       "control_air_share": 0.0,
+       "retune_share": 7.060185185185179e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 452.8484848484849,
+       "jain": 0.44008241115173835,
+       "items_done": 507,
+       "items_dropped": 52,
+       "mean_delay_s": 48.42624401523,
+       "wasted_air_share": 0.17438330628817425,
+       "control_air_share": 0.0,
+       "retune_share": 0.00011574074074074051,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 309.3333333333333,
+       "jain": 0.6692601118053273,
+       "items_done": 345,
+       "items_dropped": 13,
+       "mean_delay_s": 69.05675988408923,
+       "wasted_air_share": 0.12441770763728092,
+       "control_air_share": 0.0,
+       "retune_share": 0.0002719907407407415,
+       "conflicts": 0
+      }
+     ],
+     "mean": 399.2242424242424,
+     "ci95": 72.99583786336977,
+     "gain": 1.358217294673335,
+     "gain_lo": 1.2287594984419528,
+     "gain_hi": 1.5013143108060378,
+     "jain": 0.5284674237883016,
+     "wasted": 0.148500834332808,
+     "control": 0.0
+    }
+   },
+   "cells2": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 527.5151515151515,
+       "jain": 0.539694350220666,
+       "items_done": 588,
+       "items_dropped": 24,
+       "mean_delay_s": 43.078465698076535,
+       "wasted_air_share": 0.12269600545986967,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 448.969696969697,
+       "jain": 0.43219469315586057,
+       "items_done": 500,
+       "items_dropped": 26,
+       "mean_delay_s": 53.741788157598826,
+       "wasted_air_share": 0.21812659839773538,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 519.7575757575758,
+       "jain": 0.5722070410528916,
+       "items_done": 581,
+       "items_dropped": 26,
+       "mean_delay_s": 50.18013099376102,
+       "wasted_air_share": 0.18838359291765644,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 197.8181818181818,
+       "jain": 0.3019065030033951,
+       "items_done": 217,
+       "items_dropped": 21,
+       "mean_delay_s": 91.90144497578731,
+       "wasted_air_share": 0.10436370384838087,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 409.2121212121212,
+       "jain": 0.6184760714037648,
+       "items_done": 456,
+       "items_dropped": 7,
+       "mean_delay_s": 62.16266443087721,
+       "wasted_air_share": 0.18855739547702186,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 227.87878787878788,
+       "jain": 0.6162610335553992,
+       "items_done": 254,
+       "items_dropped": 12,
+       "mean_delay_s": 85.918637667435,
+       "wasted_air_share": 0.14432736073590458,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 444.1212121212121,
+       "jain": 0.6789138104023045,
+       "items_done": 494,
+       "items_dropped": 3,
+       "mean_delay_s": 56.007820817371304,
+       "wasted_air_share": 0.1108799896637582,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 451.8787878787879,
+       "jain": 0.47151654116400465,
+       "items_done": 502,
+       "items_dropped": 6,
+       "mean_delay_s": 62.50823587554623,
+       "wasted_air_share": 0.09508764812748159,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 407.27272727272725,
+       "jain": 0.42554423344140807,
+       "items_done": 456,
+       "items_dropped": 46,
+       "mean_delay_s": 50.226973773826366,
+       "wasted_air_share": 0.18862731609269665,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 308.3636363636364,
+       "jain": 0.667573277000264,
+       "items_done": 343,
+       "items_dropped": 13,
+       "mean_delay_s": 69.6695158507175,
+       "wasted_air_share": 0.12455485578596592,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 394.27878787878785,
+     "ci95": 70.47191666989235,
+     "gain": 1.3457018442893993,
+     "gain_lo": 1.223807523895667,
+     "gain_hi": 1.4797371468671217,
+     "jain": 0.5324287554399958,
+     "wasted": 0.1485604466506471,
+     "control": 0.0
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 527.5151515151515,
+       "jain": 0.539694350220666,
+       "items_done": 588,
+       "items_dropped": 24,
+       "mean_delay_s": 43.078465698076535,
+       "wasted_air_share": 0.12269600545986967,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 448.969696969697,
+       "jain": 0.43219469315586057,
+       "items_done": 500,
+       "items_dropped": 26,
+       "mean_delay_s": 53.741788157598826,
+       "wasted_air_share": 0.21812659839773538,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 521.6969696969697,
+       "jain": 0.5723472160153765,
+       "items_done": 584,
+       "items_dropped": 33,
+       "mean_delay_s": 48.343888569116935,
+       "wasted_air_share": 0.20133603491998253,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 197.8181818181818,
+       "jain": 0.3019065030033951,
+       "items_done": 217,
+       "items_dropped": 21,
+       "mean_delay_s": 91.90144497578731,
+       "wasted_air_share": 0.10436370384838087,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 409.2121212121212,
+       "jain": 0.6184760714037648,
+       "items_done": 456,
+       "items_dropped": 7,
+       "mean_delay_s": 62.16266443087721,
+       "wasted_air_share": 0.18855739547702186,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 241.45454545454547,
+       "jain": 0.6371034865439749,
+       "items_done": 269,
+       "items_dropped": 15,
+       "mean_delay_s": 84.83976997866353,
+       "wasted_air_share": 0.13865132503223127,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 444.1212121212121,
+       "jain": 0.6789138104023045,
+       "items_done": 494,
+       "items_dropped": 3,
+       "mean_delay_s": 56.007820817371304,
+       "wasted_air_share": 0.1108799896637582,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 447.030303030303,
+       "jain": 0.4648834406287665,
+       "items_done": 497,
+       "items_dropped": 6,
+       "mean_delay_s": 62.87648167790168,
+       "wasted_air_share": 0.10264890078919106,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.4317662422461639,
+       "items_done": 500,
+       "items_dropped": 52,
+       "mean_delay_s": 48.25443443782894,
+       "wasted_air_share": 0.18332548023189224,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 308.3636363636364,
+       "jain": 0.667573277000264,
+       "items_done": 343,
+       "items_dropped": 13,
+       "mean_delay_s": 69.6695158507175,
+       "wasted_air_share": 0.12455485578596592,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 399.22424242424245,
+     "ci95": 69.82988066295918,
+     "gain": 1.3649165498388318,
+     "gain_lo": 1.2422292273144917,
+     "gain_hi": 1.4997209428500191,
+     "jain": 0.5344859090620537,
+     "wasted": 0.1495140289606029,
+     "control": 0.0
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 527.5151515151515,
+       "jain": 0.539694350220666,
+       "items_done": 588,
+       "items_dropped": 24,
+       "mean_delay_s": 43.078465698076535,
+       "wasted_air_share": 0.12269600545986967,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 448.969696969697,
+       "jain": 0.43219469315586057,
+       "items_done": 500,
+       "items_dropped": 26,
+       "mean_delay_s": 53.741788157598826,
+       "wasted_air_share": 0.21812659839773538,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 521.6969696969697,
+       "jain": 0.5723472160153765,
+       "items_done": 584,
+       "items_dropped": 33,
+       "mean_delay_s": 48.343888569116935,
+       "wasted_air_share": 0.20133603491998253,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 197.8181818181818,
+       "jain": 0.3019065030033951,
+       "items_done": 217,
+       "items_dropped": 21,
+       "mean_delay_s": 91.90144497578731,
+       "wasted_air_share": 0.10436370384838087,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 409.2121212121212,
+       "jain": 0.6184760714037648,
+       "items_done": 456,
+       "items_dropped": 7,
+       "mean_delay_s": 62.16266443087721,
+       "wasted_air_share": 0.18855739547702186,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 241.45454545454547,
+       "jain": 0.6371034865439749,
+       "items_done": 269,
+       "items_dropped": 15,
+       "mean_delay_s": 84.83976997866353,
+       "wasted_air_share": 0.13865132503223127,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 444.1212121212121,
+       "jain": 0.6789138104023045,
+       "items_done": 494,
+       "items_dropped": 3,
+       "mean_delay_s": 56.007820817371304,
+       "wasted_air_share": 0.1108799896637582,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 447.030303030303,
+       "jain": 0.4648834406287665,
+       "items_done": 497,
+       "items_dropped": 6,
+       "mean_delay_s": 62.87648167790168,
+       "wasted_air_share": 0.10264890078919106,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.4317662422461639,
+       "items_done": 500,
+       "items_dropped": 52,
+       "mean_delay_s": 48.25443443782894,
+       "wasted_air_share": 0.18332548023189224,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 308.3636363636364,
+       "jain": 0.667573277000264,
+       "items_done": 343,
+       "items_dropped": 13,
+       "mean_delay_s": 69.6695158507175,
+       "wasted_air_share": 0.12455485578596592,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 399.22424242424245,
+     "ci95": 69.82988066295918,
+     "gain": 1.3649165498388318,
+     "gain_lo": 1.2422292273144917,
+     "gain_hi": 1.4997209428500191,
+     "jain": 0.5344859090620537,
+     "wasted": 0.1495140289606029,
+     "control": 0.0
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 527.5151515151515,
+       "jain": 0.539694350220666,
+       "items_done": 588,
+       "items_dropped": 24,
+       "mean_delay_s": 43.078465698076535,
+       "wasted_air_share": 0.12269600545986967,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 448.969696969697,
+       "jain": 0.43219469315586057,
+       "items_done": 500,
+       "items_dropped": 26,
+       "mean_delay_s": 53.741788157598826,
+       "wasted_air_share": 0.21812659839773538,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 521.6969696969697,
+       "jain": 0.5723472160153765,
+       "items_done": 584,
+       "items_dropped": 33,
+       "mean_delay_s": 48.343888569116935,
+       "wasted_air_share": 0.20133603491998253,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 197.8181818181818,
+       "jain": 0.3019065030033951,
+       "items_done": 217,
+       "items_dropped": 21,
+       "mean_delay_s": 91.90144497578731,
+       "wasted_air_share": 0.10436370384838087,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 409.2121212121212,
+       "jain": 0.6184760714037648,
+       "items_done": 456,
+       "items_dropped": 7,
+       "mean_delay_s": 62.16266443087721,
+       "wasted_air_share": 0.18855739547702186,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 241.45454545454547,
+       "jain": 0.6371034865439749,
+       "items_done": 269,
+       "items_dropped": 15,
+       "mean_delay_s": 84.83976997866353,
+       "wasted_air_share": 0.13865132503223127,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 444.1212121212121,
+       "jain": 0.6789138104023045,
+       "items_done": 494,
+       "items_dropped": 3,
+       "mean_delay_s": 56.007820817371304,
+       "wasted_air_share": 0.1108799896637582,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 447.030303030303,
+       "jain": 0.4648834406287665,
+       "items_done": 497,
+       "items_dropped": 6,
+       "mean_delay_s": 62.87648167790168,
+       "wasted_air_share": 0.10264890078919106,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.4317662422461639,
+       "items_done": 500,
+       "items_dropped": 52,
+       "mean_delay_s": 48.25443443782894,
+       "wasted_air_share": 0.18332548023189224,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 308.3636363636364,
+       "jain": 0.667573277000264,
+       "items_done": 343,
+       "items_dropped": 13,
+       "mean_delay_s": 69.6695158507175,
+       "wasted_air_share": 0.12455485578596592,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 399.22424242424245,
+     "ci95": 69.82988066295918,
+     "gain": 1.3649165498388318,
+     "gain_lo": 1.2422292273144917,
+     "gain_hi": 1.4997209428500191,
+     "jain": 0.5344859090620537,
+     "wasted": 0.1495140289606029,
+     "control": 0.0
+    }
+   },
+   "dynamic": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 449.93939393939394,
+       "jain": 0.5536309401357744,
+       "items_done": 500,
+       "items_dropped": 51,
+       "mean_delay_s": 39.19112304132353,
+       "wasted_air_share": 0.08856152526636407,
+       "control_air_share": 0.14356328290788922,
+       "retune_share": 0.003206018518518455,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 358.7878787878788,
+       "jain": 0.34538087765595116,
+       "items_done": 401,
+       "items_dropped": 104,
+       "mean_delay_s": 38.856262227542956,
+       "wasted_air_share": 0.2649978247126261,
+       "control_air_share": 0.12740486647652294,
+       "retune_share": 0.0037615740740741367,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 255.03030303030303,
+       "jain": 0.28606937396346427,
+       "items_done": 281,
+       "items_dropped": 119,
+       "mean_delay_s": 46.070146865701005,
+       "wasted_air_share": 0.3442519223894802,
+       "control_air_share": 0.1233009744301247,
+       "retune_share": 0.0035995370370370625,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 135.75757575757575,
+       "jain": 0.18245457253500144,
+       "items_done": 149,
+       "items_dropped": 82,
+       "mean_delay_s": 81.83247206675543,
+       "wasted_air_share": 0.18350891769354796,
+       "control_air_share": 0.10911828650282963,
+       "retune_share": 0.0023136574074073255,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 287.030303030303,
+       "jain": 0.4283563117238683,
+       "items_done": 317,
+       "items_dropped": 58,
+       "mean_delay_s": 60.09602154553248,
+       "wasted_air_share": 0.257468593464752,
+       "control_air_share": 0.11561908571326429,
+       "retune_share": 0.003144675925925848,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 173.57575757575756,
+       "jain": 0.5677102712663229,
+       "items_done": 190,
+       "items_dropped": 43,
+       "mean_delay_s": 97.28791506226023,
+       "wasted_air_share": 0.14786295597832044,
+       "control_air_share": 0.10100245925735116,
+       "retune_share": 0.001831018518518464,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 293.8181818181818,
+       "jain": 0.4329980050087015,
+       "items_done": 327,
+       "items_dropped": 65,
+       "mean_delay_s": 53.31925023548842,
+       "wasted_air_share": 0.19398669768252527,
+       "control_air_share": 0.07158273478995272,
+       "retune_share": 0.002901620370370255,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 349.09090909090907,
+       "jain": 0.35025323092390104,
+       "items_done": 389,
+       "items_dropped": 84,
+       "mean_delay_s": 43.157278686042226,
+       "wasted_air_share": 0.13433987784560716,
+       "control_air_share": 0.1547100261406494,
+       "retune_share": 0.002951388888888771,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 282.1818181818182,
+       "jain": 0.2856868142990162,
+       "items_done": 311,
+       "items_dropped": 105,
+       "mean_delay_s": 42.94269884742558,
+       "wasted_air_share": 0.23418736478195282,
+       "control_air_share": 0.15715589091742288,
+       "retune_share": 0.003960648148148256,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 272.4848484848485,
+       "jain": 0.6304271457085828,
+       "items_done": 300,
+       "items_dropped": 57,
+       "mean_delay_s": 72.10067234221736,
+       "wasted_air_share": 0.12006641980594711,
+       "control_air_share": 0.0801991184552617,
+       "retune_share": 0.002200231481481406,
+       "conflicts": 0
+      }
+     ],
+     "mean": 285.76969696969695,
+     "ci95": 55.66180468775922,
+     "gain": 0.9712920138473865,
+     "gain_lo": 0.9199818288777778,
+     "gain_hi": 1.0254639239065297,
+     "jain": 0.4062967543220584,
+     "wasted": 0.19692320996211232,
+     "control": 0.11836567255912686
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 458.6666666666667,
+       "jain": 0.6140833859413168,
+       "items_done": 511,
+       "items_dropped": 48,
+       "mean_delay_s": 46.68008605913645,
+       "wasted_air_share": 0.10671841541755923,
+       "control_air_share": 0.08685546445640452,
+       "retune_share": 0.003525462962962972,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 440.24242424242425,
+       "jain": 0.48127133564026764,
+       "items_done": 492,
+       "items_dropped": 48,
+       "mean_delay_s": 54.477792854744735,
+       "wasted_air_share": 0.19113523484662318,
+       "control_air_share": 0.08056668415567049,
+       "retune_share": 0.003791666666666736,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 348.1212121212121,
+       "jain": 0.4708239720897949,
+       "items_done": 389,
+       "items_dropped": 60,
+       "mean_delay_s": 66.37332838461747,
+       "wasted_air_share": 0.2893272955405028,
+       "control_air_share": 0.07420147303239208,
+       "retune_share": 0.003756944444444506,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 195.87878787878788,
+       "jain": 0.3431041151640515,
+       "items_done": 215,
+       "items_dropped": 36,
+       "mean_delay_s": 106.04929896207804,
+       "wasted_air_share": 0.13107103237933979,
+       "control_air_share": 0.07518613192587051,
+       "retune_share": 0.0021539351851851125,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 426.6666666666667,
+       "jain": 0.7146020965598702,
+       "items_done": 481,
+       "items_dropped": 10,
+       "mean_delay_s": 65.34343227707909,
+       "wasted_air_share": 0.1510717113381695,
+       "control_air_share": 0.05988793080323782,
+       "retune_share": 0.0033078703703703295,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 221.0909090909091,
+       "jain": 0.7608008429926238,
+       "items_done": 243,
+       "items_dropped": 14,
+       "mean_delay_s": 105.87136796142882,
+       "wasted_air_share": 0.10527034455644145,
+       "control_air_share": 0.0691936914199422,
+       "retune_share": 0.001722222222222174,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 398.54545454545456,
+       "jain": 0.6451823588051288,
+       "items_done": 444,
+       "items_dropped": 17,
+       "mean_delay_s": 63.4045704026836,
+       "wasted_air_share": 0.10820473635877229,
+       "control_air_share": 0.05218485563452686,
+       "retune_share": 0.0026724537037036014,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 375.27272727272725,
+       "jain": 0.4124492937615836,
+       "items_done": 419,
+       "items_dropped": 64,
+       "mean_delay_s": 59.507132553200876,
+       "wasted_air_share": 0.11011620716038228,
+       "control_air_share": 0.06731441868545539,
+       "retune_share": 0.003267361111111061,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 350.06060606060606,
+       "jain": 0.41282104889699817,
+       "items_done": 384,
+       "items_dropped": 77,
+       "mean_delay_s": 61.09801749620734,
+       "wasted_air_share": 0.20040159487724182,
+       "control_air_share": 0.08133103667970684,
+       "retune_share": 0.003829861111111189,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 286.06060606060606,
+       "jain": 0.7685684006005475,
+       "items_done": 315,
+       "items_dropped": 36,
+       "mean_delay_s": 86.59660597809007,
+       "wasted_air_share": 0.14460122264723343,
+       "control_air_share": 0.05505606013885021,
+       "retune_share": 0.0026423611111110108,
+       "conflicts": 0
+      }
+     ],
+     "mean": 350.06060606060606,
+     "ci95": 55.930803161875076,
+     "gain": 1.2080468715179882,
+     "gain_lo": 1.1190805597008384,
+     "gain_hi": 1.3040859580069295,
+     "jain": 0.5623706850452183,
+     "wasted": 0.15379177951222658,
+     "control": 0.07017777469320569
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 484.8484848484849,
+       "jain": 0.6489461115148999,
+       "items_done": 542,
+       "items_dropped": 29,
+       "mean_delay_s": 50.371244426062226,
+       "wasted_air_share": 0.10585093812649186,
+       "control_air_share": 0.06456612898031622,
+       "retune_share": 0.0036840277777778225,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 498.42424242424244,
+       "jain": 0.5611902000518291,
+       "items_done": 556,
+       "items_dropped": 27,
+       "mean_delay_s": 55.036390793076215,
+       "wasted_air_share": 0.12973722997286397,
+       "control_air_share": 0.06360003623062266,
+       "retune_share": 0.0037962962962963666,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 426.6666666666667,
+       "jain": 0.5999863639462739,
+       "items_done": 476,
+       "items_dropped": 29,
+       "mean_delay_s": 65.89093072679653,
+       "wasted_air_share": 0.223219300320305,
+       "control_air_share": 0.05777262189068233,
+       "retune_share": 0.0036597222222222617,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 231.75757575757575,
+       "jain": 0.4396797906323365,
+       "items_done": 256,
+       "items_dropped": 19,
+       "mean_delay_s": 105.26865398582603,
+       "wasted_air_share": 0.08652979942564544,
+       "control_air_share": 0.04080167837017463,
+       "retune_share": 0.0021203703703702994,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 474.1818181818182,
+       "jain": 0.7694468578048074,
+       "items_done": 531,
+       "items_dropped": 7,
+       "mean_delay_s": 61.206253554771074,
+       "wasted_air_share": 0.10210674683092043,
+       "control_air_share": 0.04891596891854187,
+       "retune_share": 0.0033796296296296053,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 233.6969696969697,
+       "jain": 0.7513615606525141,
+       "items_done": 259,
+       "items_dropped": 27,
+       "mean_delay_s": 99.5920966652555,
+       "wasted_air_share": 0.07484749807594672,
+       "control_air_share": 0.04616848631252543,
+       "retune_share": 0.0017581018518518015,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 435.3939393939394,
+       "jain": 0.6992823373118693,
+       "items_done": 483,
+       "items_dropped": 3,
+       "mean_delay_s": 62.6652078740736,
+       "wasted_air_share": 0.05926298193039001,
+       "control_air_share": 0.04046717745311476,
+       "retune_share": 0.0027303240740739684,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 403.3939393939394,
+       "jain": 0.46025287099536705,
+       "items_done": 449,
+       "items_dropped": 41,
+       "mean_delay_s": 65.4520183037386,
+       "wasted_air_share": 0.08258680112402722,
+       "control_air_share": 0.05064584451937068,
+       "retune_share": 0.0030983796296295413,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 394.6666666666667,
+       "jain": 0.4886228216110344,
+       "items_done": 437,
+       "items_dropped": 47,
+       "mean_delay_s": 65.01063697378183,
+       "wasted_air_share": 0.15127093330924116,
+       "control_air_share": 0.06022213181137697,
+       "retune_share": 0.0036296296296296623,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 336.4848484848485,
+       "jain": 0.9044467813415459,
+       "items_done": 372,
+       "items_dropped": 13,
+       "mean_delay_s": 86.69989527362624,
+       "wasted_air_share": 0.12873697059477784,
+       "control_air_share": 0.041459777485088355,
+       "retune_share": 0.002680555555555453,
+       "conflicts": 0
+      }
+     ],
+     "mean": 391.95151515151514,
+     "ci95": 59.7869431177832,
+     "gain": 1.3559943089156248,
+     "gain_lo": 1.2337977681895909,
+     "gain_hi": 1.4902933148514312,
+     "jain": 0.6323215695862477,
+     "wasted": 0.11441491997106096,
+     "control": 0.05146198519718139
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 555.6363636363636,
+       "jain": 0.7007640919471537,
+       "items_done": 623,
+       "items_dropped": 8,
+       "mean_delay_s": 50.37590845243206,
+       "wasted_air_share": 0.07526468990013765,
+       "control_air_share": 0.05148805582965044,
+       "retune_share": 0.0035995370370370625,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 562.4242424242424,
+       "jain": 0.6460583526664312,
+       "items_done": 630,
+       "items_dropped": 7,
+       "mean_delay_s": 56.825205727060165,
+       "wasted_air_share": 0.066718376832447,
+       "control_air_share": 0.04488287624313,
+       "retune_share": 0.003548611111111125,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 530.4242424242424,
+       "jain": 0.7384102446403935,
+       "items_done": 595,
+       "items_dropped": 2,
+       "mean_delay_s": 63.22766602829654,
+       "wasted_air_share": 0.11940753750154608,
+       "control_air_share": 0.043799355454229104,
+       "retune_share": 0.0034884259259259265,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 260.8484848484849,
+       "jain": 0.5209012705611346,
+       "items_done": 293,
+       "items_dropped": 3,
+       "mean_delay_s": 104.40185897050284,
+       "wasted_air_share": 0.0572064069733884,
+       "control_air_share": 0.031397793588232734,
+       "retune_share": 0.0019143518518517928,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 564.3636363636364,
+       "jain": 0.8175814627081824,
+       "items_done": 630,
+       "items_dropped": 1,
+       "mean_delay_s": 53.70049380976153,
+       "wasted_air_share": 0.05153481342549515,
+       "control_air_share": 0.043095536219943394,
+       "retune_share": 0.003372685185185159,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 266.6666666666667,
+       "jain": 0.8130409073805303,
+       "items_done": 293,
+       "items_dropped": 7,
+       "mean_delay_s": 101.41312416023209,
+       "wasted_air_share": 0.054572719827902245,
+       "control_air_share": 0.028785282011635997,
+       "retune_share": 0.001671296296296251,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 464.4848484848485,
+       "jain": 0.7270753912798233,
+       "items_done": 517,
+       "items_dropped": 1,
+       "mean_delay_s": 59.04189633146133,
+       "wasted_air_share": 0.02572042619023208,
+       "control_air_share": 0.03595286615479135,
+       "retune_share": 0.0026273148148147152,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 458.6666666666667,
+       "jain": 0.5576148046607265,
+       "items_done": 509,
+       "items_dropped": 7,
+       "mean_delay_s": 71.11297412403984,
+       "wasted_air_share": 0.03782376180221384,
+       "control_air_share": 0.03773112946729659,
+       "retune_share": 0.0029097222222221066,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 465.45454545454544,
+       "jain": 0.6102212051868801,
+       "items_done": 516,
+       "items_dropped": 7,
+       "mean_delay_s": 77.8083976931609,
+       "wasted_air_share": 0.09389846084823353,
+       "control_air_share": 0.039378695013495266,
+       "retune_share": 0.0032766203703703226,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 384.969696969697,
+       "jain": 0.9560752198968759,
+       "items_done": 431,
+       "items_dropped": 4,
+       "mean_delay_s": 78.16343077803785,
+       "wasted_air_share": 0.07789990034960034,
+       "control_air_share": 0.036956074901715506,
+       "retune_share": 0.002606481481481383,
+       "conflicts": 0
+      }
+     ],
+     "mean": 451.3939393939394,
+     "ci95": 70.81001151712951,
+     "gain": 1.5584798116774028,
+     "gain_lo": 1.4023893374078487,
+     "gain_hi": 1.7319436611629497,
+     "jain": 0.7087742950928132,
+     "wasted": 0.06600470936511964,
+     "control": 0.03934676648841204
+    }
+   },
+   "bound_mean": 562.4380952380952,
+   "bound_gain": {
+    "mean": 1.9377291263763898,
+    "lo": 1.7185112621944332,
+    "hi": 2.1849110039655866
+   }
+  },
+  "dense": {
+   "bounds": [
+    621.7142857142857,
+    845.7142857142858,
+    527.2380952380952,
+    522.6666666666666,
+    618.6666666666666,
+    624.7619047619047,
+    612.5714285714286,
+    339.80952380952374,
+    614.0952380952381,
+    771.047619047619
+   ],
+   "pairs": [
+    11,
+    12,
+    12,
+    10,
+    11,
+    10,
+    11,
+    11,
+    11,
+    11
+   ],
+   "single": {
+    "1": {
+     "runs": [
+      {
+       "throughput_Bps": 367.5151515151515,
+       "jain": 0.37680775435789143,
+       "items_done": 409,
+       "items_dropped": 25,
+       "mean_delay_s": 42.87818665378321,
+       "wasted_air_share": 0.22308547996975292,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 441.2121212121212,
+       "jain": 0.4002153555880329,
+       "items_done": 493,
+       "items_dropped": 32,
+       "mean_delay_s": 39.32508645346482,
+       "wasted_air_share": 0.22452633049007956,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 74.66666666666667,
+       "jain": 0.2226603575184016,
+       "items_done": 80,
+       "items_dropped": 59,
+       "mean_delay_s": 94.57551102388646,
+       "wasted_air_share": 0.5424532856917659,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 104.72727272727273,
+       "jain": 0.3887999999999999,
+       "items_done": 111,
+       "items_dropped": 48,
+       "mean_delay_s": 111.2609686972098,
+       "wasted_air_share": 0.4166687506037267,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 226.9090909090909,
+       "jain": 0.2668499078920436,
+       "items_done": 254,
+       "items_dropped": 71,
+       "mean_delay_s": 39.1942439317354,
+       "wasted_air_share": 0.442777416876959,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 284.1212121212121,
+       "jain": 0.29259057291844176,
+       "items_done": 316,
+       "items_dropped": 46,
+       "mean_delay_s": 39.44218327984153,
+       "wasted_air_share": 0.3412625397823774,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 402.42424242424244,
+       "jain": 0.3993169471758572,
+       "items_done": 450,
+       "items_dropped": 21,
+       "mean_delay_s": 37.65034164914832,
+       "wasted_air_share": 0.25311337137769224,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 31.03030303030303,
+       "jain": 0.2983682983682984,
+       "items_done": 34,
+       "items_dropped": 55,
+       "mean_delay_s": 189.31193399090867,
+       "wasted_air_share": 0.47446866341123994,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 136.72727272727272,
+       "jain": 0.1366626568138855,
+       "items_done": 153,
+       "items_dropped": 73,
+       "mean_delay_s": 44.29580265618443,
+       "wasted_air_share": 0.48852752035126173,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 322.90909090909093,
+       "jain": 0.4032811210072481,
+       "items_done": 361,
+       "items_dropped": 26,
+       "mean_delay_s": 47.05832050230685,
+       "wasted_air_share": 0.30978197203867575,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 239.22424242424242,
+     "ci95": 90.54771765172175,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.31855529716401004,
+     "wasted": 0.3716665330593531,
+     "control": 0.0
+    }
+   },
+   "cells": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 408.24242424242425,
+       "jain": 0.4391490605821095,
+       "items_done": 453,
+       "items_dropped": 24,
+       "mean_delay_s": 43.0252912550183,
+       "wasted_air_share": 0.20848171957956835,
+       "control_air_share": 0.0,
+       "retune_share": 0.00017476851851851808,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 521.6969696969697,
+       "jain": 0.442981328435874,
+       "items_done": 582,
+       "items_dropped": 38,
+       "mean_delay_s": 35.21639266685247,
+       "wasted_air_share": 0.20584850763246546,
+       "control_air_share": 0.0,
+       "retune_share": 2.546296296296297e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.24023464458247068,
+       "items_done": 123,
+       "items_dropped": 72,
+       "mean_delay_s": 79.02942315735997,
+       "wasted_air_share": 0.5030743382303597,
+       "control_air_share": 0.0,
+       "retune_share": 0.00015393518518518482,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 160.0,
+       "jain": 0.4760447630704669,
+       "items_done": 176,
+       "items_dropped": 31,
+       "mean_delay_s": 90.67017717823036,
+       "wasted_air_share": 0.2662967542357131,
+       "control_air_share": 0.0,
+       "retune_share": 0.00018749999999999954,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 239.5151515151515,
+       "jain": 0.2707215662260325,
+       "items_done": 268,
+       "items_dropped": 67,
+       "mean_delay_s": 51.05165733389638,
+       "wasted_air_share": 0.4325663420315622,
+       "control_air_share": 0.0,
+       "retune_share": 0.00010532407407407388,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 395.6363636363636,
+       "jain": 0.4824484117783445,
+       "items_done": 440,
+       "items_dropped": 25,
+       "mean_delay_s": 50.886355295793,
+       "wasted_air_share": 0.16870640057523692,
+       "control_air_share": 0.0,
+       "retune_share": 0.00017592592592592548,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 449.93939393939394,
+       "jain": 0.4092581891176739,
+       "items_done": 502,
+       "items_dropped": 28,
+       "mean_delay_s": 33.75061464449854,
+       "wasted_air_share": 0.22240196250531433,
+       "control_air_share": 0.0,
+       "retune_share": 3.935185185185187e-05,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 129.93939393939394,
+       "jain": 0.16353071893043844,
+       "items_done": 143,
+       "items_dropped": 40,
+       "mean_delay_s": 74.27211351881935,
+       "wasted_air_share": 0.3155043505584346,
+       "control_air_share": 0.0,
+       "retune_share": 5.5555555555555545e-05,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 212.36363636363637,
+       "jain": 0.22752653076715074,
+       "items_done": 233,
+       "items_dropped": 64,
+       "mean_delay_s": 44.56313970056603,
+       "wasted_air_share": 0.3919157089775452,
+       "control_air_share": 0.0,
+       "retune_share": 8.217592592592582e-05,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 384.969696969697,
+       "jain": 0.4723909831225778,
+       "items_done": 427,
+       "items_dropped": 26,
+       "mean_delay_s": 46.54227928385138,
+       "wasted_air_share": 0.27072480062323806,
+       "control_air_share": 0.0,
+       "retune_share": 8.101851851851852e-06,
+       "conflicts": 0
+      }
+     ],
+     "mean": 301.6727272727273,
+     "ci95": 90.99493226346448,
+     "gain": 1.4431566847174335,
+     "gain_lo": 1.1247224482332183,
+     "gain_hi": 1.8517468197742886,
+     "jain": 0.3624286196613139,
+     "wasted": 0.2985520884949438,
+     "control": 0.0
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 414.06060606060606,
+       "jain": 0.46008170639696994,
+       "items_done": 457,
+       "items_dropped": 17,
+       "mean_delay_s": 51.01473081186751,
+       "wasted_air_share": 0.19167476821908302,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020833333333333316,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 521.6969696969697,
+       "jain": 0.442981328435874,
+       "items_done": 582,
+       "items_dropped": 38,
+       "mean_delay_s": 35.21639266685247,
+       "wasted_air_share": 0.20584850763246546,
+       "control_air_share": 0.0,
+       "retune_share": 2.546296296296297e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 185.21212121212122,
+       "jain": 0.3361808396918427,
+       "items_done": 205,
+       "items_dropped": 71,
+       "mean_delay_s": 70.5456901453894,
+       "wasted_air_share": 0.40993824952148583,
+       "control_air_share": 0.0,
+       "retune_share": 0.00016898148148148106,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 204.6060606060606,
+       "jain": 0.6502263765152623,
+       "items_done": 223,
+       "items_dropped": 19,
+       "mean_delay_s": 86.5073325633095,
+       "wasted_air_share": 0.16171359927881065,
+       "control_air_share": 0.0,
+       "retune_share": 0.00021527777777777772,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 334.54545454545456,
+       "jain": 0.3477568550684412,
+       "items_done": 372,
+       "items_dropped": 62,
+       "mean_delay_s": 44.47384842887602,
+       "wasted_air_share": 0.28409474233447224,
+       "control_air_share": 0.0,
+       "retune_share": 0.00017245370370370328,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 460.6060606060606,
+       "jain": 0.568138896582983,
+       "items_done": 513,
+       "items_dropped": 17,
+       "mean_delay_s": 52.65131823745282,
+       "wasted_air_share": 0.1385990271655037,
+       "control_air_share": 0.0,
+       "retune_share": 0.00026736111111111177,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 449.93939393939394,
+       "jain": 0.4092581891176739,
+       "items_done": 502,
+       "items_dropped": 35,
+       "mean_delay_s": 33.790420267517604,
+       "wasted_air_share": 0.22823497905697723,
+       "control_air_share": 0.0,
+       "retune_share": 4.861111111111112e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 170.66666666666666,
+       "jain": 0.2229965156794425,
+       "items_done": 189,
+       "items_dropped": 30,
+       "mean_delay_s": 73.20471352699343,
+       "wasted_air_share": 0.2708324124854508,
+       "control_air_share": 0.0,
+       "retune_share": 0.00010069444444444427,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 366.54545454545456,
+       "jain": 0.3921699941263978,
+       "items_done": 409,
+       "items_dropped": 41,
+       "mean_delay_s": 40.79379735119442,
+       "wasted_air_share": 0.22106352234753116,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020949074074074058,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 384.969696969697,
+       "jain": 0.4723909831225778,
+       "items_done": 427,
+       "items_dropped": 26,
+       "mean_delay_s": 46.54227928385138,
+       "wasted_air_share": 0.27072480062323806,
+       "control_air_share": 0.0,
+       "retune_share": 8.101851851851852e-06,
+       "conflicts": 0
+      }
+     ],
+     "mean": 349.2848484848485,
+     "ci95": 76.74663066641743,
+     "gain": 1.7708597407194608,
+     "gain_lo": 1.28957015598706,
+     "gain_hi": 2.4317748101891272,
+     "jain": 0.4302181684737465,
+     "wasted": 0.2382724608665018,
+     "control": 0.0
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 414.06060606060606,
+       "jain": 0.46008170639696994,
+       "items_done": 457,
+       "items_dropped": 17,
+       "mean_delay_s": 51.01473081186751,
+       "wasted_air_share": 0.19167476821908302,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020833333333333316,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 521.6969696969697,
+       "jain": 0.442981328435874,
+       "items_done": 582,
+       "items_dropped": 38,
+       "mean_delay_s": 35.21639266685247,
+       "wasted_air_share": 0.20584850763246546,
+       "control_air_share": 0.0,
+       "retune_share": 2.546296296296297e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 225.93939393939394,
+       "jain": 0.39186516529522164,
+       "items_done": 248,
+       "items_dropped": 53,
+       "mean_delay_s": 69.47260386617158,
+       "wasted_air_share": 0.3589056464308401,
+       "control_air_share": 0.0,
+       "retune_share": 0.0002002314814814812,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 204.6060606060606,
+       "jain": 0.6502263765152623,
+       "items_done": 223,
+       "items_dropped": 19,
+       "mean_delay_s": 86.5073325633095,
+       "wasted_air_share": 0.16171359927881065,
+       "control_air_share": 0.0,
+       "retune_share": 0.00021527777777777772,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 334.54545454545456,
+       "jain": 0.3477568550684412,
+       "items_done": 372,
+       "items_dropped": 62,
+       "mean_delay_s": 44.47384842887602,
+       "wasted_air_share": 0.28409474233447224,
+       "control_air_share": 0.0,
+       "retune_share": 0.00017245370370370328,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 460.6060606060606,
+       "jain": 0.568138896582983,
+       "items_done": 513,
+       "items_dropped": 17,
+       "mean_delay_s": 52.65131823745282,
+       "wasted_air_share": 0.1385990271655037,
+       "control_air_share": 0.0,
+       "retune_share": 0.00026736111111111177,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 449.93939393939394,
+       "jain": 0.4092581891176739,
+       "items_done": 502,
+       "items_dropped": 35,
+       "mean_delay_s": 33.790420267517604,
+       "wasted_air_share": 0.22823497905697723,
+       "control_air_share": 0.0,
+       "retune_share": 4.861111111111112e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 170.66666666666666,
+       "jain": 0.2229965156794425,
+       "items_done": 189,
+       "items_dropped": 30,
+       "mean_delay_s": 73.20471352699343,
+       "wasted_air_share": 0.2708324124854508,
+       "control_air_share": 0.0,
+       "retune_share": 0.00010069444444444427,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 366.54545454545456,
+       "jain": 0.3921699941263978,
+       "items_done": 409,
+       "items_dropped": 41,
+       "mean_delay_s": 40.79379735119442,
+       "wasted_air_share": 0.22106352234753116,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020949074074074058,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 384.969696969697,
+       "jain": 0.4723909831225778,
+       "items_done": 427,
+       "items_dropped": 26,
+       "mean_delay_s": 46.54227928385138,
+       "wasted_air_share": 0.27072480062323806,
+       "control_air_share": 0.0,
+       "retune_share": 8.101851851851852e-06,
+       "conflicts": 0
+      }
+     ],
+     "mean": 353.3575757575758,
+     "ci95": 73.37105286167295,
+     "gain": 1.806410379633425,
+     "gain_lo": 1.3007951894603478,
+     "gain_hi": 2.5085566783200686,
+     "jain": 0.4357866010340844,
+     "wasted": 0.23316920055743726,
+     "control": 0.0
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 414.06060606060606,
+       "jain": 0.46008170639696994,
+       "items_done": 457,
+       "items_dropped": 17,
+       "mean_delay_s": 51.01473081186751,
+       "wasted_air_share": 0.19167476821908302,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020833333333333316,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 521.6969696969697,
+       "jain": 0.442981328435874,
+       "items_done": 582,
+       "items_dropped": 38,
+       "mean_delay_s": 35.21639266685247,
+       "wasted_air_share": 0.20584850763246546,
+       "control_air_share": 0.0,
+       "retune_share": 2.546296296296297e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 225.93939393939394,
+       "jain": 0.39186516529522164,
+       "items_done": 248,
+       "items_dropped": 53,
+       "mean_delay_s": 69.47260386617158,
+       "wasted_air_share": 0.3589056464308401,
+       "control_air_share": 0.0,
+       "retune_share": 0.0002002314814814812,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 204.6060606060606,
+       "jain": 0.6502263765152623,
+       "items_done": 223,
+       "items_dropped": 19,
+       "mean_delay_s": 86.5073325633095,
+       "wasted_air_share": 0.16171359927881065,
+       "control_air_share": 0.0,
+       "retune_share": 0.00021527777777777772,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 334.54545454545456,
+       "jain": 0.3477568550684412,
+       "items_done": 372,
+       "items_dropped": 62,
+       "mean_delay_s": 44.47384842887602,
+       "wasted_air_share": 0.28409474233447224,
+       "control_air_share": 0.0,
+       "retune_share": 0.00017245370370370328,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 460.6060606060606,
+       "jain": 0.568138896582983,
+       "items_done": 513,
+       "items_dropped": 17,
+       "mean_delay_s": 52.65131823745282,
+       "wasted_air_share": 0.1385990271655037,
+       "control_air_share": 0.0,
+       "retune_share": 0.00026736111111111177,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 449.93939393939394,
+       "jain": 0.4092581891176739,
+       "items_done": 502,
+       "items_dropped": 35,
+       "mean_delay_s": 33.790420267517604,
+       "wasted_air_share": 0.22823497905697723,
+       "control_air_share": 0.0,
+       "retune_share": 4.861111111111112e-05,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 170.66666666666666,
+       "jain": 0.2229965156794425,
+       "items_done": 189,
+       "items_dropped": 30,
+       "mean_delay_s": 73.20471352699343,
+       "wasted_air_share": 0.2708324124854508,
+       "control_air_share": 0.0,
+       "retune_share": 0.00010069444444444427,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 366.54545454545456,
+       "jain": 0.3921699941263978,
+       "items_done": 409,
+       "items_dropped": 41,
+       "mean_delay_s": 40.79379735119442,
+       "wasted_air_share": 0.22106352234753116,
+       "control_air_share": 0.0,
+       "retune_share": 0.00020949074074074058,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 384.969696969697,
+       "jain": 0.4723909831225778,
+       "items_done": 427,
+       "items_dropped": 26,
+       "mean_delay_s": 46.54227928385138,
+       "wasted_air_share": 0.27072480062323806,
+       "control_air_share": 0.0,
+       "retune_share": 8.101851851851852e-06,
+       "conflicts": 0
+      }
+     ],
+     "mean": 353.3575757575758,
+     "ci95": 73.37105286167295,
+     "gain": 1.806410379633425,
+     "gain_lo": 1.3007951894603478,
+     "gain_hi": 2.5085566783200686,
+     "jain": 0.4357866010340844,
+     "wasted": 0.23316920055743726,
+     "control": 0.0
+    }
+   },
+   "cells2": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 406.3030303030303,
+       "jain": 0.4365570969963869,
+       "items_done": 451,
+       "items_dropped": 24,
+       "mean_delay_s": 42.55497686950927,
+       "wasted_air_share": 0.21066834396109815,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 522.6666666666666,
+       "jain": 0.44514467305299665,
+       "items_done": 583,
+       "items_dropped": 36,
+       "mean_delay_s": 35.43833486689062,
+       "wasted_air_share": 0.2068057506362781,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 107.63636363636364,
+       "jain": 0.235439119468012,
+       "items_done": 118,
+       "items_dropped": 73,
+       "mean_delay_s": 82.02298977419461,
+       "wasted_air_share": 0.515612551091717,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 160.96969696969697,
+       "jain": 0.4697579270371633,
+       "items_done": 179,
+       "items_dropped": 29,
+       "mean_delay_s": 88.36983369310121,
+       "wasted_air_share": 0.24628389363849365,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 263.75757575757575,
+       "jain": 0.29255407489422275,
+       "items_done": 292,
+       "items_dropped": 62,
+       "mean_delay_s": 45.416469779935944,
+       "wasted_air_share": 0.39908186132932855,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 394.6666666666667,
+       "jain": 0.4833221486301171,
+       "items_done": 439,
+       "items_dropped": 21,
+       "mean_delay_s": 55.47700881365839,
+       "wasted_air_share": 0.1716066354530399,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 448.969696969697,
+       "jain": 0.40840981011150973,
+       "items_done": 501,
+       "items_dropped": 27,
+       "mean_delay_s": 33.72833228541696,
+       "wasted_air_share": 0.21176642008343785,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 127.03030303030303,
+       "jain": 0.17191084397695966,
+       "items_done": 138,
+       "items_dropped": 35,
+       "mean_delay_s": 84.29652172619086,
+       "wasted_air_share": 0.342177837466642,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 2
+      },
+      {
+       "throughput_Bps": 202.66666666666666,
+       "jain": 0.21293366936564967,
+       "items_done": 225,
+       "items_dropped": 68,
+       "mean_delay_s": 41.664009111123036,
+       "wasted_air_share": 0.4066223665670842,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 384.969696969697,
+       "jain": 0.4723909831225778,
+       "items_done": 427,
+       "items_dropped": 26,
+       "mean_delay_s": 46.46770895816342,
+       "wasted_air_share": 0.2698659005247368,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 301.96363636363634,
+     "ci95": 91.52610505836006,
+     "gain": 1.438028939813188,
+     "gain_lo": 1.130871824027909,
+     "gain_hi": 1.8286132767679664,
+     "jain": 0.36284203466555953,
+     "wasted": 0.2980491560751856,
+     "control": 0.0
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 415.030303030303,
+       "jain": 0.450278253003756,
+       "items_done": 462,
+       "items_dropped": 14,
+       "mean_delay_s": 49.26891084297086,
+       "wasted_air_share": 0.18252240321993413,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 522.6666666666666,
+       "jain": 0.44514467305299665,
+       "items_done": 583,
+       "items_dropped": 36,
+       "mean_delay_s": 35.43833486689062,
+       "wasted_air_share": 0.2068057506362781,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 192.0,
+       "jain": 0.3174310143801011,
+       "items_done": 212,
+       "items_dropped": 60,
+       "mean_delay_s": 64.51982231592775,
+       "wasted_air_share": 0.37415780401567933,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 1
+      },
+      {
+       "throughput_Bps": 204.6060606060606,
+       "jain": 0.5575579211020663,
+       "items_done": 227,
+       "items_dropped": 17,
+       "mean_delay_s": 84.00221315956634,
+       "wasted_air_share": 0.20727486558655164,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 369.45454545454544,
+       "jain": 0.400365721472484,
+       "items_done": 407,
+       "items_dropped": 45,
+       "mean_delay_s": 41.40533059210085,
+       "wasted_air_share": 0.22585974020122493,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 472.24242424242425,
+       "jain": 0.5763383635877621,
+       "items_done": 526,
+       "items_dropped": 25,
+       "mean_delay_s": 48.11302417129729,
+       "wasted_air_share": 0.14686267512872045,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 448.969696969697,
+       "jain": 0.40840981011150973,
+       "items_done": 501,
+       "items_dropped": 32,
+       "mean_delay_s": 33.765497988293866,
+       "wasted_air_share": 0.22850857595742052,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 169.6969696969697,
+       "jain": 0.22410777663132167,
+       "items_done": 189,
+       "items_dropped": 30,
+       "mean_delay_s": 72.86882457951977,
+       "wasted_air_share": 0.2660955618042218,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 308.3636363636364,
+       "jain": 0.30938584199673247,
+       "items_done": 343,
+       "items_dropped": 61,
+       "mean_delay_s": 38.14647323469667,
+       "wasted_air_share": 0.27705893521479036,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 384.969696969697,
+       "jain": 0.4723909831225778,
+       "items_done": 427,
+       "items_dropped": 26,
+       "mean_delay_s": 46.46770895816342,
+       "wasted_air_share": 0.2698659005247368,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 348.8,
+     "ci95": 77.50033085731944,
+     "gain": 1.7679748375465971,
+     "gain_lo": 1.299190157458953,
+     "gain_hi": 2.405910334412822,
+     "jain": 0.41614103584613077,
+     "wasted": 0.2385012212289558,
+     "control": 0.0
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 415.030303030303,
+       "jain": 0.450278253003756,
+       "items_done": 462,
+       "items_dropped": 14,
+       "mean_delay_s": 49.26891084297086,
+       "wasted_air_share": 0.18252240321993413,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 522.6666666666666,
+       "jain": 0.44514467305299665,
+       "items_done": 583,
+       "items_dropped": 36,
+       "mean_delay_s": 35.43833486689062,
+       "wasted_air_share": 0.2068057506362781,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 226.9090909090909,
+       "jain": 0.38344537815126056,
+       "items_done": 252,
+       "items_dropped": 49,
+       "mean_delay_s": 67.1646092747848,
+       "wasted_air_share": 0.2998198903540281,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 204.6060606060606,
+       "jain": 0.5575579211020663,
+       "items_done": 227,
+       "items_dropped": 17,
+       "mean_delay_s": 84.00221315956634,
+       "wasted_air_share": 0.20727486558655164,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 369.45454545454544,
+       "jain": 0.400365721472484,
+       "items_done": 407,
+       "items_dropped": 45,
+       "mean_delay_s": 41.40533059210085,
+       "wasted_air_share": 0.22585974020122493,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 472.24242424242425,
+       "jain": 0.5763383635877621,
+       "items_done": 526,
+       "items_dropped": 25,
+       "mean_delay_s": 48.11302417129729,
+       "wasted_air_share": 0.14686267512872045,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 448.969696969697,
+       "jain": 0.40840981011150973,
+       "items_done": 501,
+       "items_dropped": 32,
+       "mean_delay_s": 33.765497988293866,
+       "wasted_air_share": 0.22850857595742052,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 169.6969696969697,
+       "jain": 0.22410777663132167,
+       "items_done": 189,
+       "items_dropped": 30,
+       "mean_delay_s": 72.86882457951977,
+       "wasted_air_share": 0.2660955618042218,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 308.3636363636364,
+       "jain": 0.30938584199673247,
+       "items_done": 343,
+       "items_dropped": 61,
+       "mean_delay_s": 38.14647323469667,
+       "wasted_air_share": 0.27705893521479036,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 384.969696969697,
+       "jain": 0.4723909831225778,
+       "items_done": 427,
+       "items_dropped": 26,
+       "mean_delay_s": 46.46770895816342,
+       "wasted_air_share": 0.2698659005247368,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 352.2909090909091,
+     "ci95": 74.73840490344897,
+     "gain": 1.7977576537987099,
+     "gain_lo": 1.307616959961259,
+     "gain_hi": 2.47162026858966,
+     "jain": 0.42274247222324673,
+     "wasted": 0.2310674298627907,
+     "control": 0.0
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 415.030303030303,
+       "jain": 0.450278253003756,
+       "items_done": 462,
+       "items_dropped": 14,
+       "mean_delay_s": 49.26891084297086,
+       "wasted_air_share": 0.18252240321993413,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 522.6666666666666,
+       "jain": 0.44514467305299665,
+       "items_done": 583,
+       "items_dropped": 36,
+       "mean_delay_s": 35.43833486689062,
+       "wasted_air_share": 0.2068057506362781,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 226.9090909090909,
+       "jain": 0.38344537815126056,
+       "items_done": 252,
+       "items_dropped": 49,
+       "mean_delay_s": 67.1646092747848,
+       "wasted_air_share": 0.2998198903540281,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 204.6060606060606,
+       "jain": 0.5575579211020663,
+       "items_done": 227,
+       "items_dropped": 17,
+       "mean_delay_s": 84.00221315956634,
+       "wasted_air_share": 0.20727486558655164,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 369.45454545454544,
+       "jain": 0.400365721472484,
+       "items_done": 407,
+       "items_dropped": 45,
+       "mean_delay_s": 41.40533059210085,
+       "wasted_air_share": 0.22585974020122493,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 472.24242424242425,
+       "jain": 0.5763383635877621,
+       "items_done": 526,
+       "items_dropped": 25,
+       "mean_delay_s": 48.11302417129729,
+       "wasted_air_share": 0.14686267512872045,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 448.969696969697,
+       "jain": 0.40840981011150973,
+       "items_done": 501,
+       "items_dropped": 32,
+       "mean_delay_s": 33.765497988293866,
+       "wasted_air_share": 0.22850857595742052,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 169.6969696969697,
+       "jain": 0.22410777663132167,
+       "items_done": 189,
+       "items_dropped": 30,
+       "mean_delay_s": 72.86882457951977,
+       "wasted_air_share": 0.2660955618042218,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 308.3636363636364,
+       "jain": 0.30938584199673247,
+       "items_done": 343,
+       "items_dropped": 61,
+       "mean_delay_s": 38.14647323469667,
+       "wasted_air_share": 0.27705893521479036,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 384.969696969697,
+       "jain": 0.4723909831225778,
+       "items_done": 427,
+       "items_dropped": 26,
+       "mean_delay_s": 46.46770895816342,
+       "wasted_air_share": 0.2698659005247368,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 352.2909090909091,
+     "ci95": 74.73840490344897,
+     "gain": 1.7977576537987099,
+     "gain_lo": 1.307616959961259,
+     "gain_hi": 2.47162026858966,
+     "jain": 0.42274247222324673,
+     "wasted": 0.2310674298627907,
+     "control": 0.0
+    }
+   },
+   "dynamic": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 355.8787878787879,
+       "jain": 0.4273955302263445,
+       "items_done": 395,
+       "items_dropped": 49,
+       "mean_delay_s": 45.44456302678581,
+       "wasted_air_share": 0.18112394251094413,
+       "control_air_share": 0.1861959108716725,
+       "retune_share": 0.0027152777777776733,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 433.45454545454544,
+       "jain": 0.4117294330011622,
+       "items_done": 482,
+       "items_dropped": 90,
+       "mean_delay_s": 39.19829766266219,
+       "wasted_air_share": 0.16022203070677335,
+       "control_air_share": 0.16703340715489992,
+       "retune_share": 0.0038217592592593354,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 76.60606060606061,
+       "jain": 0.25887672142027546,
+       "items_done": 86,
+       "items_dropped": 126,
+       "mean_delay_s": 103.23532694638533,
+       "wasted_air_share": 0.4779097753411519,
+       "control_air_share": 0.2710860866513233,
+       "retune_share": 0.0030208333333332275,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 93.0909090909091,
+       "jain": 0.3901778154106689,
+       "items_done": 95,
+       "items_dropped": 91,
+       "mean_delay_s": 112.49192065818727,
+       "wasted_air_share": 0.3615579294793623,
+       "control_air_share": 0.19668099462674712,
+       "retune_share": 0.002856481481481369,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 231.75757575757575,
+       "jain": 0.29008536851674105,
+       "items_done": 255,
+       "items_dropped": 90,
+       "mean_delay_s": 41.62374482796553,
+       "wasted_air_share": 0.31041905426556243,
+       "control_air_share": 0.24334477435288468,
+       "retune_share": 0.0028229166666665557,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 257.93939393939394,
+       "jain": 0.2895326949832228,
+       "items_done": 285,
+       "items_dropped": 103,
+       "mean_delay_s": 41.308255630802414,
+       "wasted_air_share": 0.31922338671061284,
+       "control_air_share": 0.16048145079350593,
+       "retune_share": 0.003395833333333313,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 410.1818181818182,
+       "jain": 0.41342668006793065,
+       "items_done": 456,
+       "items_dropped": 80,
+       "mean_delay_s": 36.9338097354059,
+       "wasted_air_share": 0.18367498749365252,
+       "control_air_share": 0.17719651968596775,
+       "retune_share": 0.0030127314814813737,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 33.93939393939394,
+       "jain": 0.3447790599493385,
+       "items_done": 35,
+       "items_dropped": 135,
+       "mean_delay_s": 204.86614259557436,
+       "wasted_air_share": 0.4143564417158659,
+       "control_air_share": 0.24231938455236568,
+       "retune_share": 0.0024108796296295424,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 110.54545454545455,
+       "jain": 0.17862935371251062,
+       "items_done": 124,
+       "items_dropped": 127,
+       "mean_delay_s": 57.60488925218632,
+       "wasted_air_share": 0.47880285670610867,
+       "control_air_share": 0.20801840008816114,
+       "retune_share": 0.003384259259259236,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 320.969696969697,
+       "jain": 0.39100580650456984,
+       "items_done": 358,
+       "items_dropped": 84,
+       "mean_delay_s": 46.25441110088336,
+       "wasted_air_share": 0.2502133591625538,
+       "control_air_share": 0.18255431887666193,
+       "retune_share": 0.0031562499999999247,
+       "conflicts": 0
+      }
+     ],
+     "mean": 232.43636363636364,
+     "ci95": 90.92547862443028,
+     "gain": 0.9677836304864059,
+     "gain_lo": 0.9168193776792143,
+     "gain_hi": 1.0215808895840734,
+     "jain": 0.33956384637927645,
+     "wasted": 0.3137503764092588,
+     "control": 0.203491124765419
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 390.7878787878788,
+       "jain": 0.47601168860478277,
+       "items_done": 431,
+       "items_dropped": 65,
+       "mean_delay_s": 47.86500403923968,
+       "wasted_air_share": 0.1489228026153236,
+       "control_air_share": 0.11806037223976003,
+       "retune_share": 0.003306712962962922,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 562.4242424242424,
+       "jain": 0.5543032651823728,
+       "items_done": 616,
+       "items_dropped": 62,
+       "mean_delay_s": 40.765846596517065,
+       "wasted_air_share": 0.1005832917829136,
+       "control_air_share": 0.12421279397715644,
+       "retune_share": 0.003924768518518618,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 189.0909090909091,
+       "jain": 0.40187064045656307,
+       "items_done": 205,
+       "items_dropped": 113,
+       "mean_delay_s": 82.45288141577825,
+       "wasted_air_share": 0.35189673425007656,
+       "control_air_share": 0.1458705684753177,
+       "retune_share": 0.0031782407407406708,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 213.33333333333334,
+       "jain": 0.6876953680022735,
+       "items_done": 230,
+       "items_dropped": 53,
+       "mean_delay_s": 90.7656291871509,
+       "wasted_air_share": 0.2186850423288337,
+       "control_air_share": 0.11260870066874715,
+       "retune_share": 0.0028124999999998897,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 295.75757575757575,
+       "jain": 0.37681317924600916,
+       "items_done": 330,
+       "items_dropped": 78,
+       "mean_delay_s": 53.78608665493132,
+       "wasted_air_share": 0.22013747024895386,
+       "control_air_share": 0.14199082160770582,
+       "retune_share": 0.003211805555555493,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 327.75757575757575,
+       "jain": 0.4278481012658227,
+       "items_done": 365,
+       "items_dropped": 60,
+       "mean_delay_s": 58.851309711213915,
+       "wasted_air_share": 0.25367379246998645,
+       "control_air_share": 0.09337558116200612,
+       "retune_share": 0.0033993055555555356,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 416.0,
+       "jain": 0.45044826750666334,
+       "items_done": 463,
+       "items_dropped": 70,
+       "mean_delay_s": 42.662669914985365,
+       "wasted_air_share": 0.18317740716365472,
+       "control_air_share": 0.13779383320997163,
+       "retune_share": 0.003395833333333313,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 133.8181818181818,
+       "jain": 0.34890623282400784,
+       "items_done": 145,
+       "items_dropped": 99,
+       "mean_delay_s": 114.61281740286468,
+       "wasted_air_share": 0.2352326122969455,
+       "control_air_share": 0.12472198689028349,
+       "retune_share": 0.0023576388888888046,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 235.63636363636363,
+       "jain": 0.4091220874240461,
+       "items_done": 256,
+       "items_dropped": 73,
+       "mean_delay_s": 77.30831084136685,
+       "wasted_air_share": 0.31043382693769456,
+       "control_air_share": 0.13579099211374984,
+       "retune_share": 0.0033402777777777446,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 409.2121212121212,
+       "jain": 0.4931298978207294,
+       "items_done": 455,
+       "items_dropped": 69,
+       "mean_delay_s": 45.53142822482568,
+       "wasted_air_share": 0.22704493751760899,
+       "control_air_share": 0.13696925505363652,
+       "retune_share": 0.0037418981481482064,
+       "conflicts": 0
+      }
+     ],
+     "mean": 317.3818181818182,
+     "ci95": 80.50339994449047,
+     "gain": 1.588602343347405,
+     "gain_lo": 1.1976031392655415,
+     "gain_hi": 2.107256838719177,
+     "jain": 0.4626148728333271,
+     "wasted": 0.22497879176119914,
+     "control": 0.12713949053983348
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 416.969696969697,
+       "jain": 0.5221511838062534,
+       "items_done": 464,
+       "items_dropped": 48,
+       "mean_delay_s": 59.57654893796979,
+       "wasted_air_share": 0.11965187402631071,
+       "control_air_share": 0.07013907475959458,
+       "retune_share": 0.0034004629629629433,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 563.3939393939394,
+       "jain": 0.5796312322707822,
+       "items_done": 628,
+       "items_dropped": 46,
+       "mean_delay_s": 45.55791422592154,
+       "wasted_air_share": 0.13823095214046316,
+       "control_air_share": 0.10225948605260181,
+       "retune_share": 0.004262731481481658,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 217.21212121212122,
+       "jain": 0.4498959902446022,
+       "items_done": 239,
+       "items_dropped": 90,
+       "mean_delay_s": 89.91547587571681,
+       "wasted_air_share": 0.31368995209500095,
+       "control_air_share": 0.11271469135003957,
+       "retune_share": 0.003184027777777709,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 216.24242424242425,
+       "jain": 0.7208146108131614,
+       "items_done": 237,
+       "items_dropped": 50,
+       "mean_delay_s": 99.05047344685093,
+       "wasted_air_share": 0.21192699159835773,
+       "control_air_share": 0.08281470080990418,
+       "retune_share": 0.0028888888888887743,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 362.6666666666667,
+       "jain": 0.4572784810126582,
+       "items_done": 403,
+       "items_dropped": 59,
+       "mean_delay_s": 56.44885698841634,
+       "wasted_air_share": 0.15495989273995023,
+       "control_air_share": 0.10558617499020377,
+       "retune_share": 0.0033159722222221833,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 374.3030303030303,
+       "jain": 0.5278305228850786,
+       "items_done": 418,
+       "items_dropped": 31,
+       "mean_delay_s": 65.82815505536374,
+       "wasted_air_share": 0.1931386664946654,
+       "control_air_share": 0.07911972710691195,
+       "retune_share": 0.0033437499999999674,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 417.93939393939394,
+       "jain": 0.4803414294838477,
+       "items_done": 466,
+       "items_dropped": 67,
+       "mean_delay_s": 48.73425666423296,
+       "wasted_air_share": 0.15234201799344696,
+       "control_air_share": 0.08934892850660854,
+       "retune_share": 0.003574074074074094,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 156.12121212121212,
+       "jain": 0.4443625392145099,
+       "items_done": 171,
+       "items_dropped": 77,
+       "mean_delay_s": 117.21635403549176,
+       "wasted_air_share": 0.21897814650426423,
+       "control_air_share": 0.09645623486219711,
+       "retune_share": 0.002393518518518432,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 263.75757575757575,
+       "jain": 0.49946667026720504,
+       "items_done": 293,
+       "items_dropped": 65,
+       "mean_delay_s": 84.62136843514212,
+       "wasted_air_share": 0.2980411233391609,
+       "control_air_share": 0.08048671832134528,
+       "retune_share": 0.003559027777777794,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 446.06060606060606,
+       "jain": 0.5575757575757576,
+       "items_done": 493,
+       "items_dropped": 63,
+       "mean_delay_s": 52.01366226568869,
+       "wasted_air_share": 0.21062211111482818,
+       "control_air_share": 0.07766030773348928,
+       "retune_share": 0.003909722222222319,
+       "conflicts": 0
+      }
+     ],
+     "mean": 343.4666666666667,
+     "ci95": 78.6011869055378,
+     "gain": 1.7405144258690362,
+     "gain_lo": 1.2888733678064987,
+     "gain_hi": 2.350417459407873,
+     "jain": 0.5239348417573856,
+     "wasted": 0.20115817280464485,
+     "control": 0.08965860444928961
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 470.3030303030303,
+       "jain": 0.6274858683966933,
+       "items_done": 520,
+       "items_dropped": 18,
+       "mean_delay_s": 64.6922515788171,
+       "wasted_air_share": 0.08158190344140125,
+       "control_air_share": 0.04945266665999159,
+       "retune_share": 0.0033298611111110756,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 651.6363636363636,
+       "jain": 0.6750618878484554,
+       "items_done": 720,
+       "items_dropped": 25,
+       "mean_delay_s": 48.61485426218753,
+       "wasted_air_share": 0.0904916268174169,
+       "control_air_share": 0.061025303467368924,
+       "retune_share": 0.004466435185185408,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 318.06060606060606,
+       "jain": 0.5563692027636423,
+       "items_done": 354,
+       "items_dropped": 44,
+       "mean_delay_s": 86.59281329071194,
+       "wasted_air_share": 0.19706681656479716,
+       "control_air_share": 0.055963939055248844,
+       "retune_share": 0.0031886574074073398,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 308.3636363636364,
+       "jain": 0.8204121369462924,
+       "items_done": 342,
+       "items_dropped": 22,
+       "mean_delay_s": 87.10067621637407,
+       "wasted_air_share": 0.12685399007682993,
+       "control_air_share": 0.05478674287869476,
+       "retune_share": 0.0028958333333332182,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 440.24242424242425,
+       "jain": 0.5800463775946688,
+       "items_done": 486,
+       "items_dropped": 15,
+       "mean_delay_s": 70.75208846505748,
+       "wasted_air_share": 0.10919789652022391,
+       "control_air_share": 0.05180428393744074,
+       "retune_share": 0.00337731481481479,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 472.24242424242425,
+       "jain": 0.702660504251474,
+       "items_done": 526,
+       "items_dropped": 7,
+       "mean_delay_s": 63.400698916382034,
+       "wasted_air_share": 0.1239902103127393,
+       "control_air_share": 0.047357408302766094,
+       "retune_share": 0.003310185185185145,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 474.1818181818182,
+       "jain": 0.5672974954271439,
+       "items_done": 526,
+       "items_dropped": 39,
+       "mean_delay_s": 58.130237812224465,
+       "wasted_air_share": 0.09851957479106642,
+       "control_air_share": 0.05578321790517912,
+       "retune_share": 0.0035509259259259404,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 223.03030303030303,
+       "jain": 0.559456829815136,
+       "items_done": 244,
+       "items_dropped": 38,
+       "mean_delay_s": 122.60334686895484,
+       "wasted_air_share": 0.12134248511569798,
+       "control_air_share": 0.04082785539973131,
+       "retune_share": 0.002187499999999925,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 366.54545454545456,
+       "jain": 0.638051603568845,
+       "items_done": 411,
+       "items_dropped": 24,
+       "mean_delay_s": 78.92201175105718,
+       "wasted_air_share": 0.1813887133571582,
+       "control_air_share": 0.05426515192626165,
+       "retune_share": 0.003355324074074044,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 530.4242424242424,
+       "jain": 0.6610323016797048,
+       "items_done": 593,
+       "items_dropped": 16,
+       "mean_delay_s": 56.749161220929665,
+       "wasted_air_share": 0.15350848561383754,
+       "control_air_share": 0.05491369069280811,
+       "retune_share": 0.0038680555555556423,
+       "conflicts": 0
+      }
+     ],
+     "mean": 425.5030303030303,
+     "ci95": 76.9325851131563,
+     "gain": 2.215645435253361,
+     "gain_lo": 1.5506469988118752,
+     "gain_hi": 3.165829939709333,
+     "jain": 0.6387874208292056,
+     "wasted": 0.12839417026111685,
+     "control": 0.052618026022549114
+    }
+   },
+   "bound_mean": 609.8285714285714,
+   "bound_gain": {
+    "mean": 3.227049446713938,
+    "lo": 2.1431217457885032,
+    "hi": 4.859195774575672
+   }
+  },
+  "cluster": {
+   "bounds": [
+    685.7142857142858,
+    685.7142857142858,
+    685.7142857142858,
+    685.7142857142858,
+    685.7142857142858,
+    685.7142857142858,
+    685.7142857142858,
+    685.7142857142858,
+    685.7142857142858,
+    685.7142857142858
+   ],
+   "pairs": [
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6
+   ],
+   "single": {
+    "1": {
+     "runs": [
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9880900822867043,
+       "items_done": 124,
+       "items_dropped": 0,
+       "mean_delay_s": 82.4235775594411,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9923879947803392,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.30049030920577,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9846784635304273,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 91.5861100779894,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9900455062571102,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 93.66296958094433,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9971130826644133,
+       "items_done": 127,
+       "items_dropped": 0,
+       "mean_delay_s": 95.34163749616567,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9796049806784028,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.62762959794199,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9800112612612611,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 99.81622158771515,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9968499427262314,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 89.82384589051928,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9821750589540851,
+       "items_done": 123,
+       "items_dropped": 0,
+       "mean_delay_s": 93.9682893770562,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9889466840052016,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 89.63881867204402,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 114.13333333333333,
+     "ci95": 0.4948069289624898,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.9879903057144176,
+     "wasted": 0.0,
+     "control": 0.0
+    }
+   },
+   "cells": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9880900822867043,
+       "items_done": 124,
+       "items_dropped": 0,
+       "mean_delay_s": 82.4235775594411,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9923879947803392,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.30049030920577,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9846784635304273,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 91.5861100779894,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9900455062571102,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 93.66296958094433,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9971130826644133,
+       "items_done": 127,
+       "items_dropped": 0,
+       "mean_delay_s": 95.34163749616567,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9796049806784028,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.62762959794199,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9800112612612611,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 99.81622158771515,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9968499427262314,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 89.82384589051928,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9821750589540851,
+       "items_done": 123,
+       "items_dropped": 0,
+       "mean_delay_s": 93.9682893770562,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9889466840052016,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 89.63881867204402,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 114.13333333333333,
+     "ci95": 0.4948069289624898,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.9879903057144176,
+     "wasted": 0.0,
+     "control": 0.0
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9880900822867043,
+       "items_done": 124,
+       "items_dropped": 0,
+       "mean_delay_s": 82.4235775594411,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9923879947803392,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.30049030920577,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9846784635304273,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 91.5861100779894,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9900455062571102,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 93.66296958094433,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9971130826644133,
+       "items_done": 127,
+       "items_dropped": 0,
+       "mean_delay_s": 95.34163749616567,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9796049806784028,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.62762959794199,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9800112612612611,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 99.81622158771515,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9968499427262314,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 89.82384589051928,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9821750589540851,
+       "items_done": 123,
+       "items_dropped": 0,
+       "mean_delay_s": 93.9682893770562,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9889466840052016,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 89.63881867204402,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 114.13333333333333,
+     "ci95": 0.4948069289624898,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.9879903057144176,
+     "wasted": 0.0,
+     "control": 0.0
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9880900822867043,
+       "items_done": 124,
+       "items_dropped": 0,
+       "mean_delay_s": 82.4235775594411,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9923879947803392,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.30049030920577,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9846784635304273,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 91.5861100779894,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9900455062571102,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 93.66296958094433,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9971130826644133,
+       "items_done": 127,
+       "items_dropped": 0,
+       "mean_delay_s": 95.34163749616567,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9796049806784028,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.62762959794199,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9800112612612611,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 99.81622158771515,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9968499427262314,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 89.82384589051928,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9821750589540851,
+       "items_done": 123,
+       "items_dropped": 0,
+       "mean_delay_s": 93.9682893770562,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9889466840052016,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 89.63881867204402,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 114.13333333333333,
+     "ci95": 0.4948069289624898,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.9879903057144176,
+     "wasted": 0.0,
+     "control": 0.0
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9880900822867043,
+       "items_done": 124,
+       "items_dropped": 0,
+       "mean_delay_s": 82.4235775594411,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9923879947803392,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.30049030920577,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9846784635304273,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 91.5861100779894,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9900455062571102,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 93.66296958094433,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9971130826644133,
+       "items_done": 127,
+       "items_dropped": 0,
+       "mean_delay_s": 95.34163749616567,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9796049806784028,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.62762959794199,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9800112612612611,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 99.81622158771515,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9968499427262314,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 89.82384589051928,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9821750589540851,
+       "items_done": 123,
+       "items_dropped": 0,
+       "mean_delay_s": 93.9682893770562,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9889466840052016,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 89.63881867204402,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 114.13333333333333,
+     "ci95": 0.4948069289624898,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.9879903057144176,
+     "wasted": 0.0,
+     "control": 0.0
+    }
+   },
+   "cells2": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9880900822867043,
+       "items_done": 124,
+       "items_dropped": 0,
+       "mean_delay_s": 82.4235775594411,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9923879947803392,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.30049030920577,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9846784635304273,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 91.5861100779894,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9900455062571102,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 93.66296958094433,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9971130826644133,
+       "items_done": 127,
+       "items_dropped": 0,
+       "mean_delay_s": 95.34163749616567,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9796049806784028,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.62762959794199,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9800112612612611,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 99.81622158771515,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9968499427262314,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 89.82384589051928,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9821750589540851,
+       "items_done": 123,
+       "items_dropped": 0,
+       "mean_delay_s": 93.9682893770562,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9889466840052016,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 89.63881867204402,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 114.13333333333333,
+     "ci95": 0.4948069289624898,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.9879903057144176,
+     "wasted": 0.0,
+     "control": 0.0
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9880900822867043,
+       "items_done": 124,
+       "items_dropped": 0,
+       "mean_delay_s": 82.4235775594411,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9923879947803392,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.30049030920577,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9846784635304273,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 91.5861100779894,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9900455062571102,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 93.66296958094433,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9971130826644133,
+       "items_done": 127,
+       "items_dropped": 0,
+       "mean_delay_s": 95.34163749616567,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9796049806784028,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.62762959794199,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9800112612612611,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 99.81622158771515,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9968499427262314,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 89.82384589051928,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9821750589540851,
+       "items_done": 123,
+       "items_dropped": 0,
+       "mean_delay_s": 93.9682893770562,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9889466840052016,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 89.63881867204402,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 114.13333333333333,
+     "ci95": 0.4948069289624898,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.9879903057144176,
+     "wasted": 0.0,
+     "control": 0.0
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9880900822867043,
+       "items_done": 124,
+       "items_dropped": 0,
+       "mean_delay_s": 82.4235775594411,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9923879947803392,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.30049030920577,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9846784635304273,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 91.5861100779894,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9900455062571102,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 93.66296958094433,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9971130826644133,
+       "items_done": 127,
+       "items_dropped": 0,
+       "mean_delay_s": 95.34163749616567,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9796049806784028,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.62762959794199,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9800112612612611,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 99.81622158771515,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9968499427262314,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 89.82384589051928,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9821750589540851,
+       "items_done": 123,
+       "items_dropped": 0,
+       "mean_delay_s": 93.9682893770562,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9889466840052016,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 89.63881867204402,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 114.13333333333333,
+     "ci95": 0.4948069289624898,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.9879903057144176,
+     "wasted": 0.0,
+     "control": 0.0
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9880900822867043,
+       "items_done": 124,
+       "items_dropped": 0,
+       "mean_delay_s": 82.4235775594411,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9923879947803392,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.30049030920577,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9846784635304273,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 91.5861100779894,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9900455062571102,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 93.66296958094433,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9971130826644133,
+       "items_done": 127,
+       "items_dropped": 0,
+       "mean_delay_s": 95.34163749616567,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9796049806784028,
+       "items_done": 126,
+       "items_dropped": 0,
+       "mean_delay_s": 97.62762959794199,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9800112612612611,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 99.81622158771515,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 114.42424242424242,
+       "jain": 0.9968499427262314,
+       "items_done": 128,
+       "items_dropped": 0,
+       "mean_delay_s": 89.82384589051928,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 115.39393939393939,
+       "jain": 0.9821750589540851,
+       "items_done": 123,
+       "items_dropped": 0,
+       "mean_delay_s": 93.9682893770562,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 113.45454545454545,
+       "jain": 0.9889466840052016,
+       "items_done": 125,
+       "items_dropped": 0,
+       "mean_delay_s": 89.63881867204402,
+       "wasted_air_share": 0.0,
+       "control_air_share": 0.0,
+       "retune_share": 0.0,
+       "conflicts": 0
+      }
+     ],
+     "mean": 114.13333333333333,
+     "ci95": 0.4948069289624898,
+     "gain": 1.0,
+     "gain_lo": 1.0,
+     "gain_hi": 1.0,
+     "jain": 0.9879903057144176,
+     "wasted": 0.0,
+     "control": 0.0
+    }
+   },
+   "dynamic": {
+    "2": {
+     "runs": [
+      {
+       "throughput_Bps": 101.81818181818181,
+       "jain": 0.687944590041183,
+       "items_done": 104,
+       "items_dropped": 41,
+       "mean_delay_s": 53.36291666540134,
+       "wasted_air_share": 0.09719869367141011,
+       "control_air_share": 0.17389366495191802,
+       "retune_share": 0.002097222222222202,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 104.72727272727273,
+       "jain": 0.9768844221105526,
+       "items_done": 82,
+       "items_dropped": 34,
+       "mean_delay_s": 74.68674652947128,
+       "wasted_air_share": 0.08126719950263771,
+       "control_air_share": 0.1568801457496264,
+       "retune_share": 0.002199074074074048,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 102.78787878787878,
+       "jain": 0.988736360436466,
+       "items_done": 89,
+       "items_dropped": 25,
+       "mean_delay_s": 73.23629267389795,
+       "wasted_air_share": 0.07842516851897148,
+       "control_air_share": 0.15467135341051116,
+       "retune_share": 0.002252314814814786,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 104.72727272727273,
+       "jain": 0.9749247743229689,
+       "items_done": 86,
+       "items_dropped": 29,
+       "mean_delay_s": 71.89705020139618,
+       "wasted_air_share": 0.07593973615704891,
+       "control_air_share": 0.15194235194989678,
+       "retune_share": 0.0022337962962962685,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 101.81818181818181,
+       "jain": 0.9884346422807961,
+       "items_done": 91,
+       "items_dropped": 22,
+       "mean_delay_s": 69.90289686063306,
+       "wasted_air_share": 0.07616851095218417,
+       "control_air_share": 0.1536617462023936,
+       "retune_share": 0.0022893518518518207,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 104.72727272727273,
+       "jain": 0.8725314183123876,
+       "items_done": 89,
+       "items_dropped": 38,
+       "mean_delay_s": 65.35133454863751,
+       "wasted_air_share": 0.09169946568472849,
+       "control_air_share": 0.16439331969159285,
+       "retune_share": 0.002141203703703681,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 103.75757575757575,
+       "jain": 0.9700898152855448,
+       "items_done": 93,
+       "items_dropped": 24,
+       "mean_delay_s": 64.11783161110478,
+       "wasted_air_share": 0.07467716537419372,
+       "control_air_share": 0.15157855837005096,
+       "retune_share": 0.0022546296296296004,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 101.81818181818181,
+       "jain": 0.948631905007744,
+       "items_done": 87,
+       "items_dropped": 35,
+       "mean_delay_s": 65.37495122041771,
+       "wasted_air_share": 0.08298220172550241,
+       "control_air_share": 0.15656000095463332,
+       "retune_share": 0.0021828703703703455,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 103.75757575757575,
+       "jain": 0.933088834555827,
+       "items_done": 83,
+       "items_dropped": 36,
+       "mean_delay_s": 69.73154084823896,
+       "wasted_air_share": 0.08829057282020437,
+       "control_air_share": 0.16070918641277576,
+       "retune_share": 0.0021504629629629395,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 104.72727272727273,
+       "jain": 0.9768844221105528,
+       "items_done": 87,
+       "items_dropped": 27,
+       "mean_delay_s": 71.41532610106962,
+       "wasted_air_share": 0.07761006936427894,
+       "control_air_share": 0.15364601632218677,
+       "retune_share": 0.0022407407407407124,
+       "conflicts": 0
+      }
+     ],
+     "mean": 103.46666666666667,
+     "ci95": 0.8038662457949464,
+     "gain": 0.9064977044066741,
+     "gain_lo": 0.8975245810707755,
+     "gain_hi": 0.9155605377562028,
+     "jain": 0.9318151184464023,
+     "wasted": 0.08242587837711603,
+     "control": 0.15779363440155855
+    },
+    "3": {
+     "runs": [
+      {
+       "throughput_Bps": 143.5151515151515,
+       "jain": 0.989877078814172,
+       "items_done": 151,
+       "items_dropped": 7,
+       "mean_delay_s": 63.83379465285678,
+       "wasted_air_share": 0.05341268330951472,
+       "control_air_share": 0.1267840637233574,
+       "retune_share": 0.002631944444444394,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 163.87878787878788,
+       "jain": 0.9849299951720807,
+       "items_done": 173,
+       "items_dropped": 8,
+       "mean_delay_s": 55.45889533304557,
+       "wasted_air_share": 0.04758730573737402,
+       "control_air_share": 0.12029840327240875,
+       "retune_share": 0.0029027777777777116,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 168.72727272727272,
+       "jain": 0.9897999215378581,
+       "items_done": 182,
+       "items_dropped": 4,
+       "mean_delay_s": 52.04277498049285,
+       "wasted_air_share": 0.04441949637346377,
+       "control_air_share": 0.117693240657071,
+       "retune_share": 0.0029490740740740055,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 160.96969696969697,
+       "jain": 0.9897988505747126,
+       "items_done": 175,
+       "items_dropped": 1,
+       "mean_delay_s": 57.91735665871432,
+       "wasted_air_share": 0.040722463783067805,
+       "control_air_share": 0.1143866602197278,
+       "retune_share": 0.002819444444444383,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 160.96969696969697,
+       "jain": 0.9876702508960572,
+       "items_done": 165,
+       "items_dropped": 10,
+       "mean_delay_s": 55.938931232149606,
+       "wasted_air_share": 0.04834216030172119,
+       "control_air_share": 0.12052684513897965,
+       "retune_share": 0.0027453703703703134,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 165.8181818181818,
+       "jain": 0.9815709969788519,
+       "items_done": 175,
+       "items_dropped": 7,
+       "mean_delay_s": 54.039461501309155,
+       "wasted_air_share": 0.04595132117242607,
+       "control_air_share": 0.11970563875058256,
+       "retune_share": 0.0029398148148147467,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 157.0909090909091,
+       "jain": 0.9798387096774195,
+       "items_done": 165,
+       "items_dropped": 8,
+       "mean_delay_s": 56.50495194307869,
+       "wasted_air_share": 0.05105433272713024,
+       "control_air_share": 0.12524635530074998,
+       "retune_share": 0.002833333333333271,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 155.15151515151516,
+       "jain": 0.9640006025003766,
+       "items_done": 166,
+       "items_dropped": 11,
+       "mean_delay_s": 59.50414839727572,
+       "wasted_air_share": 0.05223611949428574,
+       "control_air_share": 0.12147511979292079,
+       "retune_share": 0.002821759259259198,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 161.93939393939394,
+       "jain": 0.9908690400056847,
+       "items_done": 175,
+       "items_dropped": 8,
+       "mean_delay_s": 58.26764970162087,
+       "wasted_air_share": 0.045923623418815535,
+       "control_air_share": 0.11931217540430891,
+       "retune_share": 0.0028888888888888237,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 162.9090909090909,
+       "jain": 0.9779625779625778,
+       "items_done": 175,
+       "items_dropped": 4,
+       "mean_delay_s": 54.93526800069086,
+       "wasted_air_share": 0.04589399128248641,
+       "control_air_share": 0.11938630168616986,
+       "retune_share": 0.0029074074074073412,
+       "conflicts": 0
+      }
+     ],
+     "mean": 160.0969696969697,
+     "ci95": 4.347456050427295,
+     "gain": 1.4014904577190117,
+     "gain_lo": 1.3623025681778844,
+     "gain_hi": 1.4418056230376057,
+     "jain": 0.9836318024119791,
+     "wasted": 0.04755434976002855,
+     "control": 0.12048148039462767
+    },
+    "4": {
+     "runs": [
+      {
+       "throughput_Bps": 226.9090909090909,
+       "jain": 0.9991241515217868,
+       "items_done": 253,
+       "items_dropped": 1,
+       "mean_delay_s": 43.16922123645122,
+       "wasted_air_share": 0.0304099033655713,
+       "control_air_share": 0.10227041490336843,
+       "retune_share": 0.0037268518518517395,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 224.0,
+       "jain": 0.9867413735715077,
+       "items_done": 248,
+       "items_dropped": 0,
+       "mean_delay_s": 46.58494849643711,
+       "wasted_air_share": 0.028928527046051308,
+       "control_air_share": 0.10064147536704313,
+       "retune_share": 0.003657407407407299,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 242.42424242424244,
+       "jain": 0.9823337105494783,
+       "items_done": 268,
+       "items_dropped": 2,
+       "mean_delay_s": 42.71097696781264,
+       "wasted_air_share": 0.03024562439961045,
+       "control_air_share": 0.09816584254796068,
+       "retune_share": 0.0038333333333332147,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 218.1818181818182,
+       "jain": 0.9800789871065165,
+       "items_done": 243,
+       "items_dropped": 3,
+       "mean_delay_s": 44.59859338090561,
+       "wasted_air_share": 0.03390252484680364,
+       "control_air_share": 0.10580289862769919,
+       "retune_share": 0.0036296296296295227,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 228.84848484848484,
+       "jain": 0.9911025695779059,
+       "items_done": 250,
+       "items_dropped": 4,
+       "mean_delay_s": 43.30229748497897,
+       "wasted_air_share": 0.029936255864711176,
+       "control_air_share": 0.10237373585041239,
+       "retune_share": 0.0038055555555554384,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 245.33333333333334,
+       "jain": 0.9866056290267886,
+       "items_done": 270,
+       "items_dropped": 2,
+       "mean_delay_s": 43.83655017141221,
+       "wasted_air_share": 0.025680624094745245,
+       "control_air_share": 0.09660360993591159,
+       "retune_share": 0.003861111111110991,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 220.12121212121212,
+       "jain": 0.9938857385333487,
+       "items_done": 240,
+       "items_dropped": 6,
+       "mean_delay_s": 46.68290223036858,
+       "wasted_air_share": 0.03265193681897764,
+       "control_air_share": 0.10403759795282295,
+       "retune_share": 0.0035879629629628584,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 221.0909090909091,
+       "jain": 0.9942621069543263,
+       "items_done": 240,
+       "items_dropped": 7,
+       "mean_delay_s": 44.42408512828065,
+       "wasted_air_share": 0.03450629480574395,
+       "control_air_share": 0.10529953429157089,
+       "retune_share": 0.003555555555555453,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 222.06060606060606,
+       "jain": 0.9868089270257049,
+       "items_done": 245,
+       "items_dropped": 3,
+       "mean_delay_s": 42.223707149305625,
+       "wasted_air_share": 0.03475214975432154,
+       "control_air_share": 0.1060358632531719,
+       "retune_share": 0.003611111111111005,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 225.93939393939394,
+       "jain": 0.9917972889035038,
+       "items_done": 251,
+       "items_dropped": 0,
+       "mean_delay_s": 45.01769553700067,
+       "wasted_air_share": 0.0327874861489202,
+       "control_air_share": 0.1008832253359938,
+       "retune_share": 0.003657407407407299,
+       "conflicts": 0
+      }
+     ],
+     "mean": 227.4909090909091,
+     "ci95": 5.73130690991356,
+     "gain": 1.9918038809249414,
+     "gain_lo": 1.9388319387170088,
+     "gain_hi": 2.0462231000243087,
+     "jain": 0.9892740482770868,
+     "wasted": 0.03138013271454564,
+     "control": 0.1022114198065955
+    },
+    "7": {
+     "runs": [
+      {
+       "throughput_Bps": 343.27272727272725,
+       "jain": 0.9955195424213537,
+       "items_done": 390,
+       "items_dropped": 0,
+       "mean_delay_s": 35.63590468674191,
+       "wasted_air_share": 0.014787276383109725,
+       "control_air_share": 0.08343555012161377,
+       "retune_share": 0.004944444444444263,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 332.6060606060606,
+       "jain": 0.9964005623591985,
+       "items_done": 373,
+       "items_dropped": 0,
+       "mean_delay_s": 36.67924110212394,
+       "wasted_air_share": 0.016072987095665577,
+       "control_air_share": 0.08485433769383506,
+       "retune_share": 0.0047685185185183466,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 318.06060606060606,
+       "jain": 0.9908635425876806,
+       "items_done": 352,
+       "items_dropped": 0,
+       "mean_delay_s": 36.79018762392231,
+       "wasted_air_share": 0.01913228410764178,
+       "control_air_share": 0.08873153488894467,
+       "retune_share": 0.004643518518518354,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 337.45454545454544,
+       "jain": 0.9963471221245928,
+       "items_done": 375,
+       "items_dropped": 0,
+       "mean_delay_s": 36.11336777879458,
+       "wasted_air_share": 0.015718639250020847,
+       "control_air_share": 0.08499426036095932,
+       "retune_share": 0.004870370370370193,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 325.8181818181818,
+       "jain": 0.9981962864721484,
+       "items_done": 358,
+       "items_dropped": 0,
+       "mean_delay_s": 37.242264116069904,
+       "wasted_air_share": 0.019919957182533258,
+       "control_air_share": 0.08654715753449854,
+       "retune_share": 0.004638888888888725,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 326.7878787878788,
+       "jain": 0.9920942746824608,
+       "items_done": 362,
+       "items_dropped": 2,
+       "mean_delay_s": 36.05963515823516,
+       "wasted_air_share": 0.01821390659353952,
+       "control_air_share": 0.08676933270971562,
+       "retune_share": 0.0046666666666665005,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 337.45454545454544,
+       "jain": 0.9928184948352189,
+       "items_done": 375,
+       "items_dropped": 0,
+       "mean_delay_s": 35.38399003480668,
+       "wasted_air_share": 0.016763312610268144,
+       "control_air_share": 0.08522026569122684,
+       "retune_share": 0.004749999999999829,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 350.06060606060606,
+       "jain": 0.9926496351476928,
+       "items_done": 388,
+       "items_dropped": 0,
+       "mean_delay_s": 35.769970741377946,
+       "wasted_air_share": 0.013975992843806625,
+       "control_air_share": 0.08204973197734448,
+       "retune_share": 0.0047824074074072345,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 333.57575757575756,
+       "jain": 0.9869228716306377,
+       "items_done": 376,
+       "items_dropped": 1,
+       "mean_delay_s": 35.479240527064846,
+       "wasted_air_share": 0.017106085212357888,
+       "control_air_share": 0.08575589530400567,
+       "retune_share": 0.004803240740740567,
+       "conflicts": 0
+      },
+      {
+       "throughput_Bps": 350.06060606060606,
+       "jain": 0.988763448202607,
+       "items_done": 388,
+       "items_dropped": 0,
+       "mean_delay_s": 35.506266702836804,
+       "wasted_air_share": 0.014360588306397531,
+       "control_air_share": 0.08246617273767945,
+       "retune_share": 0.004824074074073899,
+       "conflicts": 0
+      }
+     ],
+     "mean": 335.5151515151515,
+     "ci95": 6.460818260455339,
+     "gain": 2.938463147995111,
+     "gain_lo": 2.880291161741479,
+     "gain_hi": 2.9978100085217476,
+     "jain": 0.9930575780463591,
+     "wasted": 0.01660510295853409,
+     "control": 0.08508242390198234
+    }
+   },
+   "bound_mean": 685.7142857142858,
+   "bound_gain": {
+    "mean": 6.008142623710555,
+    "lo": 5.982200725328515,
+    "hi": 6.0341970195032575
+   }
+  }
+ }
+}

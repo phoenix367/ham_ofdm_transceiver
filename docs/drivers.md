@@ -18,8 +18,8 @@ station run **on the device**, and the host speaks the
 
 ## `demoapp/driver.py` — the virtual channel
 
-Exposes two station devices and a control device as Unix sockets
-(default `/tmp/ofdmchan/`):
+Exposes two station devices (more with `--stations N`) and a control
+device as Unix sockets (default `/tmp/ofdmchan/`):
 
 | device | protocol |
 |---|---|
@@ -32,13 +32,33 @@ Channel model per direction, independently realized: propagation delay
 active signal → half-duplex mute (a transmitting station hears only its
 own noise floor).
 
-`--stations N` (default 2) exposes `s1.sock` … `sN.sock` on ONE shared
-channel for station addressing (`ofdm_console ... --id K`,
+`--stations N` (default 2) exposes `s1.sock` … `sN.sock` for station
+addressing (`ofdm_console ... --id K`,
 [link.md](link.md#addressing-several-stations-on-one-channel)): every
-receiver hears the sum of the other stations, so two keying at once
-collide. Fading and delay are then per transmitter (one realization
-heard by every receiver) rather than per pair; with two stations the
-model above is unchanged. `--audio` stays two-station (L/R).
+receiver hears the sum of the other stations it can hear, so two keying
+at once collide. Fading and delay are then per transmitter (one
+realization heard by every receiver) rather than per pair; with two
+stations the model above is unchanged. `--audio` stays two-station (L/R).
+
+**Topology** (for mesh work, [mesh-design.md](mesh-design.md) §11): who
+hears whom is a per-pair **link gain** in dB, transmitter → receiver, on
+top of `snr_db` (a link at −10 dB is heard 10 dB below the nominal
+level), or **off** (not heard at all). The noise reference stays the
+nominal level, so a weak link is a low-SNR link.
+
+| `--topology` | Who hears whom |
+|---|---|
+| `full` (default) | every pair at 0 dB: the driver's output is bit-identical to before topologies existed (checked against the previous version, 2-4 stations, with and without fading) |
+| `chain` | neighbours only, in s1..sN order: s1 and s3 are hidden from each other behind s2 |
+| `star` | s1 is the hub; the others hear only s1 |
+| `ring` | a chain closed sN–s1 |
+| `FILE.json` | `{"links": {"s1-s3": "off", "s1>s2": -6}, "channels": {"s3": 1}}`; `a-b` sets both directions, `a>b` only a heard at b |
+
+**Channels**: each station's radio sits on a channel (an integer,
+default 0), and a receiver hears only transmitters on its own channel.
+Changing a station's channel makes it deaf and silent for `retune_ms`
+(a synthesizer settling; 0 by default). The station's host retunes it
+through `ctl.sock`, as a mesh daemon would through a CAT radio.
 
 Configuration at runtime through `chanctl.py`:
 
@@ -46,7 +66,17 @@ Configuration at runtime through `chanctl.py`:
 python3 driver.py --dir /tmp/ofdmchan --time-scale 8 &
 ./chanctl.py                         # print current config
 ./chanctl.py snr_db=-5 fading_hz=0.2 delay_ms=25
+./chanctl.py topology=chain          # a preset: full, chain, star, ring
+./chanctl.py links.s1-s3=off 'links.s1>s2=-6'   # quote the >
+./chanctl.py channel.s2=1 retune_ms=50
 ```
+
+`demoapp/test_driver.py` checks the topologies, link gains, channels,
+the retune deafness and the control path without sockets.
+`demoapp/hidden_terminal.py` runs the full C stack over a three-station
+`full` and `chain` topology, s1 and s3 both sending to s2, and reports
+the cost of hidden terminals (delivery time, timeouts, failed receptions
+at s2).
 
 **The time-scale trap**: pacing is `TICK` samples every
 `TICK/fs/time_scale` wall seconds. Protocol time is sample-derived, so

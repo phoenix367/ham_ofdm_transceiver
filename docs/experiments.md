@@ -45,6 +45,7 @@ flowchart TD
 | `retry_limit.py` | the Python station's retransmission limit, hold-off, sequence jump and ack rung cap over a pass-through PHY (twin of the C `test_link.c` cases) | ~1 s |
 | `station_addressing.py [--quick]` | the Python station's addressing: switching, busy drops, stale partials, the peer table, the header seed on both PHYs (19 checks over a pass-through PHY that keeps the real header CRC, the last one three stations over the float PHY; twin of the C `test_link.c` "addressing" cases) | ~20 s |
 | `link_adaptation.py` | controller-level two-station sim over a fading timeline | ~2 min |
+| `channel_assignment.py [--quick] [--seeds N]` | frequency reuse for the mesh: aggregate throughput vs number of channels for one channel, cellular cells (1 or 2 radios at gateways) and dynamic per-transfer channels, over random topologies at three densities and one dense cluster, against the every-pair-alone bound; the network model in `mesh/` (calibration and invariants: `mesh/test_netsim.py`, ~1 s); results in `results/channel_assignment.{json,png,md}` | ~20 s (`--quick` 3 s) |
 | `simplex_session.py` | whole-system simplex test, bit-exact delivery assert | ~5 min |
 | `demo_wav.py [--snr X] [--phy fixed]` | records the system demo WAV over the RF chain + blind transcript + timeline plot; `--phy fixed` runs stations and monitor on the full fixed-point pipeline | ~3–8 min |
 | `make_wav.py --mode M` | per-mode test WAVs (clean + at sensitivity limit), decode-verified | ~1 min |
