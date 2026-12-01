@@ -77,8 +77,9 @@ NOT described here except where its state is surfaced to the host (§10,
 This specification applies to any program that opens the modem's USB
 interface, and to the framed stream the `usb_modem_emu` bench speaks on
 stdio, which is the same stream without the bus. It assumes a reliable,
-ordered, lossless byte stream in each direction (USB bulk provides this;
-so does a pipe) and does not itself recover from loss -- a resynchronising
+ordered, lossless byte stream in each direction (USB bulk provides this,
+provided the host never cancels a read that may hold data -- §4.2; so
+does a pipe) and does not itself recover from loss -- a resynchronising
 parser (§4.2) tolerates a *truncated* transfer, not a missing one. It is
 a point-to-point host interface: there is one host per board and no
 addressing in the frame. It is not a transport for audio samples; the
@@ -293,8 +294,14 @@ Both directions carry an identical, self-delimiting byte stream:
   (`ST_MSG_MAX` = 3328 on the boards) plus its QoS byte crosses in one
   frame. A frame that would exceed `UP_MAX_FRAME` = 3341 MUST be refused
   by the encoder, never truncated.
-- There is **no checksum**. USB CRCs and retries every packet; a second
-  integrity layer would answer a question the bus already answered.
+- There is **no checksum**. USB CRCs and retries every packet, so the bus
+  itself does not lose data. A host that cancels a partially filled
+  read can lose data, though, and then a frame is delivered CORRUPTED,
+  not dropped: the parser fills the hole from the next frames' bytes.
+  §4.2 makes not cancelling a requirement.
+
+Two sync bytes rather than one make resynchronisation after a truncated
+transfer cheap and, in practice, unambiguous.
 
 Two sync bytes rather than one make resynchronisation after a truncated
 transfer cheap and, in practice, unambiguous.
@@ -313,6 +320,31 @@ chunks the bus delivers and frames come out whole. The reference parser:
 `resyncs` is a **fault counter**, not a statistic: it is 0 on a healthy
 link, and a rising count means the stream lost alignment. A receiver MUST
 tolerate frames coalesced into one read and frames split across reads.
+
+**Reading the IN endpoint.** A host MUST NOT cancel a bulk IN transfer
+that may hold data. A synchronous read with a timeout does exactly that
+whenever the board stalls mid-frame, and the board stalls for up to
+2.3 s inside a decode.
+- **What goes wrong.** On the cancel, the host controller can report a
+  length of 0 for packets it had already taken. Measured on the stand
+  (xHCI, the boards behind a USB 2.0 hub): a received file part lacked
+  exactly 128 bytes, two 64-byte packets at frame offset 64. The parser
+  spliced the next frames into it and the file failed its DEFLATE
+  check.
+- **What a host does instead.**
+  - The C host (`demoapp/usb_host.c`) keeps sixteen one-packet transfers
+    queued with no timeout of their own. A caller's timeout bounds only
+    the wait for events, and transfers are cancelled only at close.
+  - The Python host (`host/ofdm_modem.py`) reads one packet per transfer
+    in a thread, at a 3 s timeout no healthy board reaches. pyusb
+    discards a timed-out read's data outright, so a short timeout on the
+    bus is not an option there.
+- **The check.** `demoapp/build/usb_soak` and `host/usb_soak.py` stream
+  the audio tap and count resyncs. With 5 ms reads over 30 s:
+  - C: the cancelling reader gave 6708 resyncs and lost 29 frames; the
+    queued reader gave 0.
+  - Python: the old reader gave 44991 resyncs and lost 204 of 1956 audio
+    frames; the thread gave 0.
 
 ### 4.3 Unknown types
 

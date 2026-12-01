@@ -1808,6 +1808,38 @@ Cross-module invariants that are easy to break:
   too). The C console shares the header and was unaffected, which is
   what made it look like a board-side problem. Same rule for
   `USB_MSG_CAP` in `demoapp/app.c` vs `ST_MSG_MAX`.
+- The host must NEVER CANCEL A BULK IN TRANSFER THAT MAY HOLD DATA
+  (`demoapp/usb_host.c`, modem-protocol.md §4.2). The framing has no
+  checksum, so lost bytes do not drop a frame, they CORRUPT one: the
+  parser fills the hole from the following frames.
+  * Measured: a 4-part file arrived as "corrupt compressed stream" with
+    `usb resyncs 43`. Inflating the original with exactly 128 bytes (two
+    64-byte packets) removed at frame offset 64 of part 4 reproduces all
+    85884 received bytes byte for byte.
+  * Mechanism: the old reader was one 512-byte transfer with the
+    caller's 50 ms timeout. The board stalls up to 2.3 s mid-frame in a
+    decode, the read timed out holding packets, and on the cancel the
+    xHCI reported 0 for them.
+  * The reader now keeps 16 one-packet transfers queued with no timeout;
+    only the wait for events is timed. `make -C demoapp` builds
+    `usb_soak SERIAL SECONDS [DECIM] [TIMEOUT_MS]`. Under the audio tap
+    with 5 ms reads it measured 6708 resyncs and 29 frames lost with the
+    old reader (`OFDM_USB_SYNC_READ=1` brings it back for the A/B), and
+    0 with the new one.
+  * The loss is rare per stall at the console's 50 ms. A 30 kB B->A
+    file (10 parts, rung 12) arrived byte-identical with 0 resyncs on
+    BOTH readers (2026-12-01). So a clean transfer does not clear a
+    reader; `usb_soak` at 5 ms does.
+  * The PYTHON transport (`host/ofdm_modem.py`) had it worse: pyusb
+    discards a timed-out read's data outright, and its callers read
+    4096 B at 0.05-0.2 s. A thread now reads one packet per transfer at
+    `READER_TIMEOUT_MS` 3000 (no healthy board is silent that long: status
+    every 0.5 s, stalls up to 2.3 s), and `read(timeout)` waits on its
+    queue. Past `RX_QUEUE_MAX` the thread stops reading -- backpressure
+    into the device, never a drop. `host/usb_soak.py` at 5 ms measured
+    44991 resyncs and 204/1956 frames lost with the old reader, and 0 with
+    the thread. `test_modem.py` pins one-packet reads at the long timeout,
+    order across timeouts, error after data, and backpressure.
 - Host WRITE timeouts must exceed the device's worst blocking receive
   burst (2283 ms measured, the end-of-frame commit that sizes the
   capture FIFO): a healthy board mid-decode simply is not reading its

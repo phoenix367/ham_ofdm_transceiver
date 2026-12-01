@@ -33,7 +33,7 @@ ifeq ($(NCURSES_LIBS),)
 TUI_DEFS = -DTUI_NONE
 endif
 
-all: $(BUILD)/ofdm_console
+all: $(BUILD)/ofdm_console $(BUILD)/usb_soak
 
 $(CPORT)/src/rom_tables.h:
 	$(MAKE) -C $(CPORT) src/rom_tables.h
@@ -48,6 +48,12 @@ $(BUILD)/ofdm_console: app.c tui.h $(BUILD)/tui.o $(CSRC) $(CPORT)/src/rom_table
 	$(CC) $(CFLAGS) $$(pkg-config --cflags libusb-1.0) $(LDFLAGS) \
 	    -o $@ app.c $(BUILD)/tui.o $(CSRC) -lm -lz \
 	    $$(pkg-config --libs libusb-1.0) $(NCURSES_LIBS)
+
+# usb_soak SERIAL SECONDS [TAP_DECIM] [READ_TIMEOUT_MS]: counts losses in
+# the board -> host stream under the audio tap (usb_host.c's reader rule)
+$(BUILD)/usb_soak: usb_soak.c usb_host.c usb_host.h $(CPORT)/src/usb_proto.c | $(BUILD)
+	$(CC) $(CFLAGS) $$(pkg-config --cflags libusb-1.0) -o $@ usb_soak.c \
+	    usb_host.c $(CPORT)/src/usb_proto.c $$(pkg-config --libs libusb-1.0)
 
 clean:
 	rm -rf $(BUILD)

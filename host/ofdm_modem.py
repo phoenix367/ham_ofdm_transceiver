@@ -28,6 +28,7 @@ round trip exercises both ends of the real protocol.
 
 import argparse
 import errno
+import os
 import select
 import struct
 import subprocess
@@ -328,6 +329,28 @@ class _PipeTransport:
 # timeout that clears the stall.
 WRITE_TIMEOUT_MS = 5000
 
+# READING NEVER CANCELS A TRANSFER THAT MAY HOLD DATA (modem-protocol.md
+# §4.2; the C twin is demoapp/usb_host.c). The old read() was one 4096-byte
+# transfer with the CALLER's timeout (0.05-0.2 s in the bridges and the
+# consoles). The board stalls up to 2.3 s mid-frame inside a decode, so
+# such a read regularly timed out holding packets, and pyusb raises on a
+# timeout and DISCARDS what was transferred -- on top of the host
+# controller losing packets on the cancel, which is what corrupted a file
+# part in the C console (128 bytes gone at a packet boundary). The
+# framing has no checksum: lost bytes do not drop a frame, the parser
+# fills the hole from the next frames and delivers it corrupted.
+#
+# So a reader thread reads ONE PACKET per transfer with a timeout longer
+# than any healthy silence (the board pushes status every 0.5 s and
+# stalls at most 2.3 s): in normal operation no read ever times out, and
+# when one does nothing was in flight. read(timeout) waits on the queue,
+# never on the bus. Past RX_QUEUE_MAX unread bytes the thread stops
+# reading, so the backlog waits in the device (USB flow control) rather
+# than being dropped here. OFDM_USB_SYNC_READ=1 restores the old reader,
+# for an A/B only (host/usb_soak.py).
+READER_TIMEOUT_MS = 3000
+RX_QUEUE_MAX = 16 << 20
+
 try:                       # pyusb is optional -- the emulator needs none
     from usb.core import USBTimeoutError
 except ImportError:        # pragma: no cover - exercised without pyusb
@@ -472,6 +495,59 @@ class _UsbTransport:
         self.serial = usb.util.get_string(self.dev, self.dev.iSerialNumber)
         self.desc = f"usb:{VID:04x}:{PID:04x}/{self.serial}"
         self.stale = self._drain()
+        self.sync_read = bool(os.environ.get("OFDM_USB_SYNC_READ"))
+        if not self.sync_read:
+            self._start_reader(self._max_packet())
+
+    def _max_packet(self):
+        """EP_IN's wMaxPacketSize (64 at full speed), or 64"""
+        try:
+            import usb.util
+            intf = self.dev.get_active_configuration()[(0, 0)]
+            ep = usb.util.find_descriptor(intf, bEndpointAddress=EP_IN)
+            if ep is not None and 0 < ep.wMaxPacketSize <= 512:
+                return ep.wMaxPacketSize
+        except Exception:
+            pass
+        return 64
+
+    def _start_reader(self, mps):
+        self.mps = mps
+        self._rxq = deque()
+        self._rxq_bytes = 0
+        self._rx_err = None
+        self._rx_stop = False
+        self._cv = threading.Condition()
+        self._reader = threading.Thread(target=self._read_loop,
+                                        name="usb-rx", daemon=True)
+        self._reader.start()
+
+    def _read_loop(self):
+        while True:
+            with self._cv:
+                while (self._rxq_bytes > RX_QUEUE_MAX
+                       and not self._rx_stop):
+                    self._cv.wait(0.5)      # backpressure, never a drop
+                if self._rx_stop:
+                    return
+            try:
+                data = bytes(self.dev.read(EP_IN, self.mps,
+                                           timeout=READER_TIMEOUT_MS))
+            except USBTimeoutError:
+                continue                    # nothing was in flight
+            except Exception as e:          # noqa: BLE001 -- handed over
+                if getattr(e, "errno", None) == errno.ETIMEDOUT:
+                    continue
+                with self._cv:
+                    if not self._rx_stop:
+                        self._rx_err = e    # read() raises it, after the
+                    self._cv.notify_all()   # data that came before it
+                return
+            if data:
+                with self._cv:
+                    self._rxq.append(data)
+                    self._rxq_bytes += len(data)
+                    self._cv.notify_all()
 
     def _drain(self, quiet_s=0.15, max_s=2.0):
         """Read EP_IN until it goes quiet; returns bytes discarded.
@@ -504,6 +580,22 @@ class _UsbTransport:
             raise
 
     def read(self, timeout):
+        """Whatever has arrived, waiting up to `timeout` s for something;
+        b"" when quiet. A device error is raised once the data received
+        before it has been handed out."""
+        if not self.sync_read:
+            with self._cv:
+                if not self._rxq and self._rx_err is None and timeout > 0:
+                    self._cv.wait(timeout)
+                if self._rxq:
+                    data = b"".join(self._rxq)
+                    self._rxq.clear()
+                    self._rxq_bytes = 0
+                    self._cv.notify_all()   # releases the backpressure
+                    return data
+                if self._rx_err is not None:
+                    raise self._rx_err
+                return b""
         import usb.core
         try:
             # Clamp to >=1 ms: libusb reads timeout=0 as "block forever",
@@ -527,7 +619,18 @@ class _UsbTransport:
 
     def close(self):
         import usb.util
+        reader = getattr(self, "_reader", None)
+        if reader is not None:
+            with self._cv:
+                self._rx_stop = True
+                self._cv.notify_all()
+            # the board pushes status every 0.5 s, so the pending one-packet
+            # read completes and the thread sees the flag
+            reader.join(READER_TIMEOUT_MS / 1000 + 1)
         usb.util.release_interface(self.dev, 0)
+        if reader is not None and reader.is_alive():
+            reader.join(2)   # the release killed its transfer; do not
+                             # free the handle under it
         usb.util.dispose_resources(self.dev)
 
 

@@ -13,6 +13,8 @@ adaptation, simplex access from `cport/station.c`).
 | `driver.py` | virtual channel daemon: exposes the devices, moves 12 kHz int16 audio in paced ticks, applies propagation delay + Rayleigh fading + AWGN, enforces half-duplex |
 | `app.c` → `build/ofdm_console` | the console station app: virtual-channel mode (runs the whole stack locally) and `--usb` mode (terminal onto a board's own station). Full-screen on a terminal, a line console when piped ([console.md](../docs/console.md#full-screen-mode)) |
 | `tui.c`, `tui.h` | the console's full-screen mode (ncursesw; without it the build makes a line-only console) |
+| `usb_host.c` | the libusb transport of `--usb` mode: reads through queued one-packet transfers that are never cancelled mid-data ([modem-protocol.md §4.2](../docs/modem-protocol.md)) |
+| `usb_soak.c` → `build/usb_soak` | `usb_soak SERIAL SECONDS [DECIM] [TIMEOUT_MS]`: streams a board's audio tap and counts lost bytes as parser resyncs (0 when healthy; `OFDM_USB_SYNC_READ=1` runs the old cancelling reader for an A/B) |
 | `chanctl.py` | channel configuration CLI (third device) |
 | `smoke_test.sh` | automated end-to-end test at 25× time scale |
 | `board_console.py` | the same console against a **real board**, chosen by USB serial |

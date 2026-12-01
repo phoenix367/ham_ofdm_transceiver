@@ -10,10 +10,14 @@ failure so every later attempt fails instantly.
 """
 import os
 import sys
+import time
+from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ofdm_modem  # noqa: E402
 from ofdm_modem import (_read_serial, Parser, encode, MAX_PAYLOAD,  # noqa: E402
-                        OfdmModem, CMD_DISCONNECT)
+                        OfdmModem, CMD_DISCONNECT, _UsbTransport,
+                        USBTimeoutError, READER_TIMEOUT_MS, EP_IN)
 
 PASS = FAIL = 0
 
@@ -135,10 +139,100 @@ def test_disconnect():
     check("close(notify=False) is silent", m.t.writes == [] and m.t.closed)
 
 
+class ScriptDev:
+    """A pyusb device whose EP_IN plays a script: bytes, "timeout", or an
+    exception; then silence (timeouts)."""
+
+    def __init__(self, script):
+        self.script = deque(script)
+        self.reads = []
+
+    def read(self, ep, size, timeout):
+        self.reads.append((ep, size, timeout))
+        if not self.script:
+            time.sleep(0.005)
+            raise USBTimeoutError("timeout")
+        item = self.script.popleft()
+        if isinstance(item, Exception):
+            raise item
+        if item == "timeout":
+            raise USBTimeoutError("timeout")
+        return item
+
+
+def reader(script, mps=64):
+    t = _UsbTransport.__new__(_UsbTransport)
+    t.dev = ScriptDev(script)
+    t.sync_read = False
+    t._start_reader(mps)
+    return t
+
+
+def collect(t, n, secs=2.0):
+    out, end = b"", time.time() + secs
+    while len(out) < n and time.time() < end:
+        out += t.read(0.1)
+    return out
+
+
+def stop(t):
+    with t._cv:
+        t._rx_stop = True
+        t._cv.notify_all()
+    t._reader.join(1)
+
+
+def test_reader():
+    """The never-cancelling reader (modem-protocol.md §4.2): what a
+    timed-out bulk read loses is what corrupted a file part on the
+    stand, so the bus is read one packet at a time with a timeout no
+    healthy board reaches, and the caller's timeout only waits on the
+    queue."""
+    a, b, c = bytes(range(64)), bytes(range(64, 128)), b"tail-of-a-frame"
+    t = reader([a, "timeout", b, "timeout", "timeout", c])
+    got = collect(t, 64 + 64 + len(c))
+    check("every byte, in order, across bus timeouts", got == a + b + c)
+    check("the bus is read one packet at a time, at the long timeout",
+          all(r == (EP_IN, 64, READER_TIMEOUT_MS) for r in t.dev.reads))
+    q0 = time.time()
+    quiet = t.read(0.05)
+    check("a caller's short timeout returns b'' when quiet",
+          quiet == b"" and time.time() - q0 < 0.5)
+    stop(t)
+
+    err = OSError(19, "No such device")
+    t = reader([a, err])
+    first = collect(t, 64)
+    try:
+        t.read(0.5)
+        raised = False
+    except OSError as e:
+        raised = e.errno == 19
+    check("a device error is raised after the data that preceded it",
+          first == a and raised)
+
+    old = ofdm_modem.RX_QUEUE_MAX
+    ofdm_modem.RX_QUEUE_MAX = 200
+    try:
+        t = reader([bytes([k]) * 64 for k in range(20)])
+        time.sleep(0.3)
+        held = len(t.dev.reads)
+        time.sleep(0.3)
+        stalled = len(t.dev.reads) == held
+        got = collect(t, 20 * 64, secs=5.0)
+        check("past the queue cap the reader stops reading and drops "
+              "nothing", stalled and held < 20
+              and got == b"".join(bytes([k]) * 64 for k in range(20)))
+        stop(t)
+    finally:
+        ofdm_modem.RX_QUEUE_MAX = old
+
+
 def main():
     test_serial_read()
     test_framing()
     test_disconnect()
+    test_reader()
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 
