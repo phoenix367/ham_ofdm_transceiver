@@ -24,3 +24,6 @@ results/board_bench_work/
 
 # KiCad lock files (an open editor session)
 ~*.lck
+# KiCad per-user state and its automatic local history (not the design)
+*.kicad_prl
+.history/

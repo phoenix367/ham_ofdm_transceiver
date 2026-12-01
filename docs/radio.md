@@ -105,7 +105,7 @@ PA6, mic_gain 0 and no lead.
 | `reply_decode.py` | FM-demodulates a recording and decodes it with the boards' C streaming receiver (`make -C cport interfrx`) |
 | `mic_sweep.py` | the frame-level `mic_gain` sweep below, end to end |
 | `chirp_measure.py` | the chirp linearity measurement below: records, or `--analyze` a recording |
-| `frontend_sim.py`, `kicad/` | the receive RC front end: simulation and schematic (the PDF predates PA0 and still says PA6) |
+| `frontend_sim.py`, `kicad/` | the radio interface: the receive RC front end's simulation, and one schematic of both directions (RC front end; the AIOC mic network and PTT driver) with its two-layer board |
 | `band_response.py` | the END-TO-END path from a widened test chirp recorded by the far board: amplitude, group delay, harmonics, noise under the carrier, and every 23-subcarrier placement ranked |
 | `tap_spectrogram.py` | spectrograms of an audio-tap recording: full length per board, every received transmission zoomed, average spectrum in and out of transmissions |
 | `carrier_snr.py` | per-subcarrier SNR of each recorded frame, from the float demodulator's own estimate |
@@ -383,7 +383,6 @@ whose headers decoded, not keying.
 - **Rank the clean levels with NORMAL replies**: the EXTREME estimate
   rails at 16.2 dB; a message asking for a NORMAL reply would read the
   real frame SNR.
-- The receive front end's schematic PDF still shows PA6.
 - **The system band is chosen for these FM radios.** An SSB channel's
   300–2700 Hz filter would clip its top carriers (2719 Hz); the SDR path
   would need a band of its own.
