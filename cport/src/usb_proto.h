@@ -330,6 +330,23 @@ typedef struct {
     uint8_t  dst;            /* default destination (UP_CFG_PEER); the
                               * peer_* fields above describe ITS record */
     uint8_t  active;         /* the peer the station is talking to now */
+    /* BULK DELIVERY. The queue depth above drops when a message starts
+     * transmitting, not when it arrives, so a host could not tell a file
+     * part delivered from one in flight -- nor the last part from a
+     * finished file. All six are absent from an older firmware's frame:
+     * decoders then clear `xfer` (and the fields). */
+    uint8_t  xfer;           /* decoded only: 1 = the fields below were sent */
+    uint16_t bulk_acked;     /* bulk messages the peer acknowledged WHOLE;
+                              * WRAPS at 2^16 -- hosts take differences */
+    uint16_t bulk_dropped;   /* bulk messages given up on (stats.dropped's
+                              * bulk share); wraps likewise */
+    uint16_t tx_done, tx_len;/* the bulk message being sent: bytes the
+                              * peer has acknowledged, its length;
+                              * tx_len 0 = none in flight */
+    uint16_t rx_done, rx_len;/* the bulk message being received: bytes
+                              * held, its length (station_rx_progress:
+                              * an upper bound until a burst's last
+                              * fragment, 0 for stop-and-wait) */
 } up_status_t;
 
 /* "no reading" -- must equal TEMP_Q8_NONE in src/temp.h */
@@ -342,7 +359,7 @@ typedef struct {
  * refused the frame, and the board simply stopped pushing status --
  * enumeration and commands all still worked, which is what made it
  * look like a firmware hang rather than an arithmetic slip. */
-#define UP_STATUS_LEN 49
+#define UP_STATUS_LEN 61
 
 /* the status frame carried no rung_now (firmware older than this field) */
 #define UP_RUNG_ABSENT ((int8_t)-128)

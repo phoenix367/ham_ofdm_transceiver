@@ -115,6 +115,12 @@ int up_encode_status(const up_status_t *st, uint8_t *out, int out_cap)
         q[46] = st->station_id;
         q[47] = st->dst;
         q[48] = st->active;
+        put_u16(q + 49, st->bulk_acked);
+        put_u16(q + 51, st->bulk_dropped);
+        put_u16(q + 53, st->tx_done);
+        put_u16(q + 55, st->tx_len);
+        put_u16(q + 57, st->rx_done);
+        put_u16(q + 59, st->rx_len);
         return up_encode(UP_EVT_STATUS, q, UP_STATUS_LEN, out, out_cap);
     }
 }
@@ -323,5 +329,13 @@ int up_decode_status(const uint8_t *payload, int len, up_status_t *out)
         out->dropped = 0;
         out->station_id = out->dst = out->active = 0;
     }
+    /* bulk delivery: all six or none */
+    out->xfer = len >= 61;
+    out->bulk_acked = out->xfer ? get_u16(payload + 49) : 0;
+    out->bulk_dropped = out->xfer ? get_u16(payload + 51) : 0;
+    out->tx_done = out->xfer ? get_u16(payload + 53) : 0;
+    out->tx_len = out->xfer ? get_u16(payload + 55) : 0;
+    out->rx_done = out->xfer ? get_u16(payload + 57) : 0;
+    out->rx_len = out->xfer ? get_u16(payload + 59) : 0;
     return 0;
 }

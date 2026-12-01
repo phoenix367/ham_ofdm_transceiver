@@ -549,6 +549,17 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
         s.station_id = (uint8_t)m->st->my_id;
         s.dst = (uint8_t)m->st->default_dst;
         s.active = (uint8_t)m->st->peer_id;
+        {
+            int d, l;
+            s.bulk_acked = (uint16_t)m->st->stats.msgs_acked[QOS_BULK];
+            s.bulk_dropped = (uint16_t)m->st->stats.msgs_dropped[QOS_BULK];
+            station_tx_progress(m->st, &d, &l);
+            s.tx_done = (uint16_t)d;
+            s.tx_len = (uint16_t)l;
+            station_rx_progress(m->st, &d, &l);
+            s.rx_done = (uint16_t)d;
+            s.rx_len = (uint16_t)l;
+        }
         if (m->st->my_id && m->st->default_dst
             && m->st->default_dst != m->st->peer_id) {
             /* the peer_* fields describe the default destination -- the

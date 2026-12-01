@@ -332,6 +332,13 @@ typedef struct {
      * was in progress (the sender retries), frames refused (bad source,
      * peer table full), and switches of the active peer */
     int rx_busy_drops, rx_refused, peer_switches;
+    /* per QoS class: messages the peer acknowledged WHOLE, and messages
+     * given up on (retransmission limit, unreachable destination, abort,
+     * dropped traffic). A host maps these onto what it submitted -- each
+     * class is sent in queue order, one message at a time -- to tell a
+     * message DELIVERED from one merely taken off the queue (the queue
+     * depth drops when transmission starts). */
+    int msgs_acked[3], msgs_dropped[3];
 } station_stats_t;
 
 typedef struct {
@@ -668,6 +675,15 @@ int station_pool_double_free(void);
  * submission half way through a file. */
 int station_pool_free(const station_t *st);
 int station_has_traffic(const station_t *st);
+/* Progress of the bulk message being SENT: bytes the peer has
+ * acknowledged and its length (0, 0 = none in flight). */
+void station_tx_progress(const station_t *st, int *done, int *len);
+/* Progress of the bulk message being RECEIVED: bytes held and its
+ * length. A burst knows its fragment count, so the length is exact once
+ * the last fragment is in and n * fragment size (an upper bound) before;
+ * a stop-and-wait transfer carries none, so it reads 0 there. 0, 0 =
+ * nothing being reassembled. */
+void station_rx_progress(const station_t *st, int *done, int *len);
 /* Which FEC/interleaver the frame being built right now should use, for
  * the PHY's build callbacks: ST_FEC_CC2 (header ver 3, the spreading
  * interleaver) when the peer DECLARED CAP_IL2 and the frame is not a

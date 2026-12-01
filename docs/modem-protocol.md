@@ -416,7 +416,7 @@ below it.
 
 <rsp-info>    := <info-struct>[26]
 <evt-message> := <qos>[1] <data>[len-1]
-<evt-status>  := <status-struct>[49]
+<evt-status>  := <status-struct>[61]
 <evt-diag>    := <ev>[1] <a>[4] <b>[4] <c>[4] <d>[4] <t_ms>[4]
 <rsp-pong>    := <token>[4]
 <evt-log>     := <utf8-octet>*                          (len <= 512)
@@ -847,7 +847,7 @@ Minimum decodable length: **24**. `msg_max` absent (older firmware)
 1024 while boards grew to 3328, and its parser then resynchronised past
 every delivered file part as garbage.
 
-### 8.2 `up_status_t` -- 49 bytes
+### 8.2 `up_status_t` -- 61 bytes
 
 | offset | field | type | meaning |
 |---|---|---|---|
@@ -875,6 +875,12 @@ every delivered file part as garbage.
 | 46 | `station_id` | u8 | station addressing: this station's id; 0 = off |
 | 47 | `dst` | u8 | the default destination (key 27); with addressing on, the `peer_*` fields and `rung_now` above describe **its** link -- the record a file is split against -- rather than the station currently being talked to |
 | 48 | `active` | u8 | the station the link is talking to now; 0 = none yet |
+| 49 | `bulk_acked` | u16le | bulk messages the peer acknowledged **whole**, since boot; **wraps** at 2^16 (take differences mod 65536) |
+| 51 | `bulk_dropped` | u16le | bulk messages given up on (retransmission limit, unreachable destination, dropped traffic); wraps likewise |
+| 53 | `tx_done` | u16le | the bulk message being **sent**: bytes the peer has acknowledged |
+| 55 | `tx_len` | u16le | its length; 0 = none in flight |
+| 57 | `rx_done` | u16le | the bulk message being **received**: bytes held |
+| 59 | `rx_len` | u16le | its length: exact once a burst's last fragment is in, fragments × fragment size (an upper bound) before; 0 for a stop-and-wait transfer, which carries no length |
 
 Minimum decodable length: **32**. Decoding rules for shorter frames
 (older firmware):
@@ -889,12 +895,27 @@ Minimum decodable length: **32**. Decoding rules for shorter frames
   predates the field had no retransmission limit and never dropped a
   message.
 - `len` < 49: `station_id`, `dst`, `active` = 0 (no addressing).
+- `len` < 61: the six delivery fields are ABSENT -- all or none. The C
+  decoder clears `xfer` (a decoded-only flag), Python's `decode_status`
+  gives `"xfer": None`. A host MUST then say it cannot see delivery
+  rather than show zeros as progress.
 
 A message can leave the queues WITHOUT arriving. When `dropped`
 rises, the station gave up on one, and the same moment produces an
 `EVT_LOG` line (`message dropped: N bytes <qos>, M acknowledged, no
 answer after K tries`). A host that waits for "queues empty and
 nothing pending" to mean "delivered" MUST also check `dropped`.
+
+**Delivery is reported, not inferred.** `q_bulk` drops when a message
+STARTS transmitting, so it cannot tell a part in flight from a part
+delivered -- or the last part of a file from a finished file. A host
+that wants to show delivery keeps its own FIFO of the bulk messages it
+submitted and retires one per step of `bulk_acked` (delivered) or
+`bulk_dropped` (lost): the station sends its bulk queue in order, one
+message at a time. While the head of that FIFO is in flight, `tx_done`
+/ `tx_len` (matched by length) is its progress. The reference console
+does exactly this (`demoapp/app.c` "transfer view"). Counters that go
+BACKWARDS mean the station restarted, with whatever it held.
 
 `snr_q8` = −25344 is a sentinel (`LC_SNR_NONE`), emitted whenever no
 SNR sample younger than 60 s exists -- at boot and whenever the peer has
@@ -1473,7 +1494,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | structure | full length | minimum accepted |
 |---|---|---|
 | `up_info_t` | 26 | 24 |
-| `up_status_t` | 49 | 32 |
+| `up_status_t` | 61 | 32 |
 | `EVT_DIAG` | 21 | 21 |
 | `EVT_BEACON` | 20 | 20 |
 | capability record (air) | 11 | 10 |

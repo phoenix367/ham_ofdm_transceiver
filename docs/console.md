@@ -47,16 +47,36 @@ same layout:
 - **Status.** USB mode shows the board, link, peer, queues and frame
   counters from the status frame the board pushes every 0.5 s. Socket
   mode shows the same from this process's own station, plus carrier
-  sense. Both add whatever is in transit: a file part by part, or a
-  broadcast.
+  sense. A file in transit gets a line per direction, for as long as it
+  lasts: `send` / `receive`, the part in flight, a progress bar, bytes,
+  B/s and, on the sending side, the time left.
+
+  ```
+  send    baofeng_rx_frontend.kicad_sch  part 2/4  █████▍░░░░░░░░░░░░░░  27%  3.2/11.8 kB  70 B/s  2:02 left
+  receive baofeng_rx_frontend.kicad_sch  part 2/4  ███████▊░░░░░░░░░░░░  39%  5.0/~12.8 kB  121 B/s
+  ```
+
+  The sending side counts what the PEER has acknowledged -- the board's
+  delivery report (modem-protocol.md §8.2), not the queue depth, which
+  drops as soon as a part starts transmitting. A firmware without that
+  report gets "handed N/M parts to the board" and a note that delivery
+  cannot be seen. The receiving side estimates the total from the first
+  part (`~`).
 - **Events.** The link chatter and the debug stream go here, never into
   the chat. That covers every keyed frame, the board's log lines, file
   part progress and `debug on` output. Timeouts, failures and drops show
-  in yellow.
+  in yellow. A file logs every part on both ends, the last one included:
+  `part k/N delivered` as the peer acknowledges it, `part k/N` as it is
+  stored.
 - **Chat.** Sent messages are cyan and received ones green (`#3` when
   addressing names the sender). Other text is coloured too: files,
   broadcasts and beacons that arrived are green, transfers queued are
-  cyan, errors red, and command replies stay plain.
+  cyan, errors red, and command replies stay plain. A file is a start and
+  a verdict in the chat: `queued file ...` then `file ... delivered: ...
+  (B/s)` -- or `NOT delivered`, naming the part given up on -- on the
+  sending side; `receiving file ...: N parts` then `stored as ...` on the
+  receiving one. One file at a time: `sendfile` refuses a second while
+  the first is in flight.
   - Text from the peer is sanitised: no control character reaches the
     terminal.
   - A binary payload (a `bulk` pattern) shows as its size.

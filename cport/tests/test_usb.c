@@ -224,6 +224,12 @@ int main(void)
         in.station_id = 5;
         in.dst = 7;
         in.active = 9;
+        in.bulk_acked = 65535;          /* wraps: carried as is */
+        in.bulk_dropped = 2;
+        in.tx_done = 1600;
+        in.tx_len = 3200;
+        in.rx_done = 400;
+        in.rx_len = 3184;
         n = up_encode_status(&in, exact, (int)sizeof(exact));
         memset(&out3, 0, sizeof(out3));
         check("status encodes into UP_FRAME_LEN(UP_STATUS_LEN) exactly",
@@ -264,6 +270,18 @@ int main(void)
                   up_decode_status(exact + UP_HDR_LEN, 46, &o43) == 0
                   && o43.station_id == 0 && o43.dst == 0 && o43.active == 0
                   && o43.dropped == 1234);
+            /* bulk delivery: six u16 at 49..60, all or none */
+            check("bulk delivery counters and progress round-trip",
+                  up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
+                                   &o43) == 0 && o43.xfer == 1
+                  && o43.bulk_acked == 65535 && o43.bulk_dropped == 2
+                  && o43.tx_done == 1600 && o43.tx_len == 3200
+                  && o43.rx_done == 400 && o43.rx_len == 3184);
+            check("a 49-byte status decodes, bulk delivery absent",
+                  up_decode_status(exact + UP_HDR_LEN, 49, &o43) == 0
+                  && o43.xfer == 0 && o43.bulk_acked == 0
+                  && o43.tx_len == 0 && o43.rx_len == 0
+                  && o43.active == 9);
             check("a 44-byte status decodes, dropped absent = 0",
                   up_decode_status(exact + UP_HDR_LEN, 44, &o43) == 0
                   && o43.dropped == 0 && o43.rung_now == 9);

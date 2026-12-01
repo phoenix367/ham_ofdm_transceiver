@@ -675,9 +675,9 @@ Cross-module invariants that are easy to break:
     status record.
   * The radio image's flash went 125528 -> 130240 B of the 131072-B
     sector 0 with this and the finder fix (`arm-none-eabi-size`):
-    832 B left. The next
-    feature will need the linker region widened past sector 0, which
-    changes the flashing procedure.
+    832 B left then, 256 B since the frame CRC and the bulk delivery
+    report (130816 B). The next feature will need the linker region
+    widened past sector 0, which changes the flashing procedure.
   * No station frame: the `test_link` frame-hash pin is unchanged.
   * MEASURED on the wire (2026-11-29): rung-0 beacons at +16.2 dB
     across net keys both ways; a 20 kB file byte-exact with IDs between
@@ -1831,6 +1831,29 @@ Cross-module invariants that are easy to break:
     field failure: v2 drops the holed part and delivers every status
     frame, and v1, as the control, delivers it corrupted.
   * Cost: +64 B of the radio image (130304 of the 131072-B sector 0).
+- BULK DELIVERY REPORT (status frame bytes 49-60, `UP_STATUS_LEN` 61;
+  `station.stats.msgs_acked[3]` / `msgs_dropped[3]`,
+  `station_tx_progress` / `station_rx_progress`; console "transfer
+  view" in `demoapp/app.c`). `q_bulk` drops when a message STARTS
+  transmitting, so the sender's console could not tell a part in flight
+  from one delivered: its last word on a file was "all parts handed to
+  the board". Invariants:
+  * `bulk_acked` counts a message once, when the peer holds ALL of it,
+    on both paths (the legacy last-fragment ack, the burst's final
+    bitmap); `bulk_dropped` counts every give-up. Both WRAP at 2^16;
+    hosts take differences, and a step backwards means the station
+    restarted.
+  * The host maps them FIFO onto what it submitted: each QoS class is
+    sent in queue order, one message at a time. A new place that
+    retires a bulk message without counting it (or counts one twice)
+    misattributes every later part -- `test_link` "delivery" pins both
+    paths and the drop.
+  * The receiver's length is an upper bound (n x fragment) until a
+    burst's last fragment arrives, and 0 for stop-and-wait.
+  * Absent from older firmware all or none (`xfer` = 0, Python
+    `"xfer": None`); the console then says delivery cannot be seen.
+  * Cost: +512 B of the radio image, 130816 of the 131072-B sector 0:
+    256 B left.
   * The frame hash pin is unchanged.
   * ON THE BOARDS (flashed 2026-12-01, both report `framing v2`): the
     audio tap at 5 ms reads gave 0 resyncs and 0 CRC errors on both new

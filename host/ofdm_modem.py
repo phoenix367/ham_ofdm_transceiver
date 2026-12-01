@@ -319,6 +319,15 @@ def decode_status(p):
     d["station_id"] = p[46] if len(p) >= 49 else 0
     d["dst"] = p[47] if len(p) >= 49 else 0
     d["active"] = p[48] if len(p) >= 49 else 0
+    # bulk delivery (usb_proto.h): None from a firmware that predates it.
+    # acked/dropped WRAP at 2^16 -- take differences mod 65536. tx/rx are
+    # (bytes done, length) of the bulk message being sent / received;
+    # length 0 = none (rx: or a stop-and-wait transfer, which has none).
+    d["xfer"] = None
+    if len(p) >= 61:
+        a, dr, td, tl, rd, rl = struct.unpack_from("<6H", p, 49)
+        d["xfer"] = {"bulk_acked": a, "bulk_dropped": dr,
+                     "tx": (td, tl), "rx": (rd, rl)}
     if len(p) >= 43:
         # the rung the NEXT frame would use, as opposed to "rung" above
         # which is the last one transmitted. -1 = none yet; None here
