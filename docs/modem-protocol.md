@@ -1399,7 +1399,7 @@ the appended field's "absent" value is assigned with it.
 | broadcast hold-and-probe give-up | 180 s | device |
 | broadcast block length (stats exchange) | 45 s (20 s after trouble) | device |
 | stats reply window | ~9.4 s | device |
-| ladder staleness decay | 1 rung / 90 s of peer silence | device |
+| ladder staleness decay | 1 rung / 90 s of peer silence, held at the requested mode's lowest rung until it reaches rung 0 | device |
 | caps: probes before legacy / legacy hold / record staleness | 2 / 300 s / 900 s | device |
 
 ## 17. Security considerations

@@ -282,6 +282,28 @@ def gen_link_rom():
     # every reply to EXTREME), while a real low report still does cap.
     rx(-4.0, 11, LC_SNR_NONE, 310.0); q_tx(311.0)
     rx(-4.0, 11, -20.0, 320.0); q_tx(321.0)
+    # HEARABLE RUNGS: a rung the sender picks on its own stays in the mode
+    # of the peer's request (the boards listen on that mode + EXTREME) or
+    # is EXTREME. The staleness decay of a NORMAL request holds at rung 4
+    # and goes to 0 only when the decay itself reaches 0 ...
+    rx(-2.0, 12, LC_SNR_NONE, 500.0)   # no report: no cap, starts at 12
+    q_tx(500.0 + 8 * 90 + 1)     # 12 - 8 = 4
+    q_tx(500.0 + 9 * 90 + 1)     # 3 would be ROBUST: held at 4
+    q_tx(500.0 + 11 * 90 + 1)    # 1: held at 4
+    q_tx(500.0 + 12 * 90 + 1)    # 0: EXTREME
+    # ... the class margin stops at the floor ...
+    rx(-2.0, 5, 4.0, 2000.0); q_txc(2001.0)    # 5 -> 4
+    rx(-2.0, 4, 4.0, 2010.0); q_txc(2011.0)    # 4 -> 3 would be ROBUST
+    # ... so does the 2-loss drop (4 losses still go to EXTREME) ...
+    ops.append((3, 0, 0, 0, 2012.0, 0)); ctl.on_timeout()
+    ops.append((3, 0, 0, 0, 2013.0, 0)); ctl.on_timeout()
+    q_tx(2014.0)                               # 4 - 2: held at 4
+    ops.append((4, 0, 0, 0, 2015.0, 0)); ctl.on_ack()
+    # ... and a report cap that lands in ROBUST under a NORMAL request
+    rx(-2.0, 12, -10.0, 2100.0); q_tx(2101.0)  # cap 3: held at 4
+    # a ROBUST request keeps its own floor, and EXTREME stays reachable
+    rx(-2.0, 2, -10.0, 2200.0); q_txc(2201.0)  # 2 -> 1
+    rx(-2.0, 1, -10.0, 2210.0); q_txc(2211.0)  # 1 -> 0 (EXTREME)
 
     out.append(f"#define CTL_OPS_N {len(ops)}")
     out.append(carr("CTL_OP", [o[0] for o in ops], "int16_t"))

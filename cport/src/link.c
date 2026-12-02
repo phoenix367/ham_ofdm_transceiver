@@ -168,6 +168,28 @@ void ctl_note_outcome(link_ctl_t *c, int rung, int ok)
     }
 }
 
+/* HEARABLE RUNGS. A receiver on the boards listens on EXTREME plus the
+ * mode of the request it last sent (usb_radio_main.c follow_rung: the
+ * part has the CPU for two detectors, not three), so a rung the SENDER
+ * picks on its own -- the staleness decay, the loss fallback, the cap
+ * from the peer's report, the class margin -- must stay in the mode of
+ * the peer's request or be EXTREME; anything between is a frame the
+ * peer cannot hear. Measured on the radio stand: 15.4 min after the
+ * last exchange the decay had walked a rung-12 request to rung 2
+ * (ROBUST), the receiver was on NORMAL+EXTREME, and its NORMAL
+ * detector logged 8 failed headers on the frame. So such a rung is
+ * held at the floor of the requested mode until the controller itself
+ * says 0 (the decay or the 4-loss rule), which is when it goes to
+ * EXTREME. demoapp opens all three modes and never showed it. */
+static int hearable(const link_ctl_t *c, int rung)
+{
+    int top = c->peer_req < LADDER_N ? c->peer_req : LADDER_N - 1;
+    int f = top;   /* (the wire carries 4 bits; the ladder has 13 rungs) */
+    while (f > 0 && LADDER_MODE[f - 1] == LADDER_MODE[top])
+        f--;
+    return rung > 0 && rung < f ? f : rung;
+}
+
 int ctl_tx_rung(const link_ctl_t *c, double now)
 {
     int rung = c->peer_req, cap = 0, i;
@@ -200,7 +222,7 @@ int ctl_tx_rung(const link_ctl_t *c, double now)
         if (rung < 0)
             rung = 0;
     }
-    return rung;
+    return hearable(c, rung);
 }
 
 void ctl_diag(const link_ctl_t *c, double now, link_diag_t *d)
@@ -236,7 +258,7 @@ int ctl_tx_rung_for_class(const link_ctl_t *c, double now, int qos)
         if (rung < 0)
             rung = 0;
     }
-    return rung;
+    return hearable(c, rung);   /* the margin stops at the mode's floor */
 }
 
 int link_max_payload_bytes(int rung, double max_air_s)

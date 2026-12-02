@@ -308,7 +308,15 @@ Cross-module invariants that are easy to break:
   rule gates the sampling (`rto_ambiguous` set on timeout) and a timeout
   doubles `rto_backoff` until a clean exchange resets it. Do not smooth
   the air-time term, and do not sample an exchange that followed a
-  retransmission.
+  retransmission. The overhead is learned PER MODE (`rto_srtt[mode]`,
+  under the slower of the exchange's two frames, `rto_mode_of`); the
+  backoff stays shared. It is mostly the two decode latencies -- ~0.5 s
+  for a NORMAL exchange, seconds at EXTREME -- and one shared estimate
+  let the EXTREME stress runs leave the radio stand's NORMAL timeouts at
+  the 30-s `RTO_MAX_SLACK`: a lost chat frame retried 37 s later, and
+  16 clean NORMAL exchanges afterwards still budgeting 14-19 s for a
+  reply that comes in ~1 s (Karn keeps post-timeout exchanges from
+  teaching it). `test_link` "rto per mode" fails on a shared estimate.
 - File transfers are DEFLATEd whole before splitting into parts
   (`demoapp/app.c`, magic 0x04 vs 0x03; the part index and count are
   16-bit LE — the byte-indexed 0x01/0x02 envelope is still RECEIVED
@@ -659,7 +667,12 @@ Cross-module invariants that are easy to break:
     ... (unaddressed suites)", 93e60606 / 839 frames at introduction,
     7c04538a / 840 since the unanswered-window probe -- deliberate: the
     one extra frame is that probe in `test_burst_owns_its_message`, and
-    with it disabled the pin reads 93e60606 again). A station change
+    with it disabled the pin reads 93e60606 again -- and e7c63a5e / 840
+    since the per-mode reply timer, also deliberate: the seq-jump
+    suite's dead-link retries fall to EXTREME and now start from
+    EXTREME's own bootstrap budget, which moves when later frames are
+    built; every printed figure is unchanged, and with one shared
+    estimate the pin reads 7c04538a again). A station change
     that moves it changed unaddressed behaviour -- deliberate or not,
     say which; add new tests AFTER the pin line, or the hash moves for
     no behavioural reason.
@@ -751,9 +764,12 @@ Cross-module invariants that are easy to break:
     sector 0 with this and the finder fix (`arm-none-eabi-size`):
     832 B left then, 256 B after the frame CRC and the bulk delivery
     report (130816 B), 232 B since the radio boot defaults (130840 B),
-    32 B since the tone-count preamble guard (131040 B).
-    The next feature will need the linker region
-    widened past sector 0, which changes the flashing procedure.
+    32 B since the tone-count preamble guard (131040 B), 232 B again
+    since the per-mode reply timer and the hearable-rung rule (130840
+    B: the timer's array copies came out 200 B smaller than the field
+    copies they replaced). The next feature will likely need the
+    linker region widened past sector 0; `ab_flash` erases whatever
+    the ELF covers, but `backup-flash`/`restore-flash` assume one sector.
   * No station frame: the `test_link` frame-hash pin is unchanged.
   * MEASURED on the wire (2026-11-29): rung-0 beacons at +16.2 dB
     across net keys both ways; a 20 kB file byte-exact with IDs between
@@ -1082,8 +1098,9 @@ Cross-module invariants that are easy to break:
     kicked probe carries no traffic, and the gate silently swallowed
     it -- measured, a held broadcast probed 180 s with tx_frames 0.
   * The rung DECIDES WHETHER THE PEER IS LISTENING AT ALL, because
-    active modes follow the negotiated rung (`follow_rung`) and decay
-    to EXTREME-only after `RX_STALE_S` of silence. So the default
+    active modes follow the negotiated rung (`follow_rung`), and the
+    request decays toward EXTREME (one rung per `RX_STALE_S` of
+    silence, charged when the station next BUILDS a frame). So the default
     (0xFF) is `ctl_tx_rung()` -- the rung we would send the peer a
     frame at, which IS the peer's own request and therefore the one
     rung it is certainly receiving on. Do NOT floor it: an earlier
@@ -1484,7 +1501,21 @@ Cross-module invariants that are easy to break:
   have confirmed the change, and the link would oscillate. Measured on
   the wire: both boards idle on EXTREME alone (one detector), and after
   the ladder climbed to my_req 9/7 they listen on NORMAL+EXTREME, with
-  cap_overruns 0 throughout.
+  cap_overruns 0 throughout. The other half of the contract is the
+  SENDER's: `my_req` moves only when the station builds a frame, so a
+  silent receiver keeps listening on its last request's mode while the
+  sender's view of that request decays one rung per 90 s. Every rung
+  the sender picks on its own -- that decay, the 2-loss drop, the cap
+  from the peer's report, the class margin -- goes through `link.c`
+  `hearable` (twin `link.py` `_hearable`): held at the lowest rung of
+  the requested mode, EXTREME only when the controller says 0. Measured
+  without it (radio stand, 2026-12-02): 15.4 min after the last
+  exchange a rung-12 request had decayed to rung 2, ROBUST; the
+  receiver on NORMAL+EXTREME logged 8 failed NORMAL headers on the
+  frame, its own reply (request now decayed to 0) went out at ROBUST to
+  a peer by then on EXTREME alone, and nothing got through until a
+  4-loss drop reached EXTREME. demoapp opens all three modes and could
+  not show it; the parity trace pins the rule in both twins.
 - A RAM bench inherits the machine state of the firmware it displaces,
   and the M7 vector table lives in CACHED SRAM. `vectors_set`/
   `vectors_install` (`cport/target/vectors.c`) MUST clean by MVA

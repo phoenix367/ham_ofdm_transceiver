@@ -218,6 +218,21 @@ class LinkController:
         else:
             self.rung_offset_db[rung] = min(6.0, self.rung_offset_db[rung] + 0.7)
 
+    def _hearable(self, rung: int) -> int:
+        """Hold a rung the SENDER picked on its own at the floor of the
+        peer's requested mode, unless it is EXTREME (rung 0). The boards
+        listen on EXTREME plus the mode of their own last request only
+        (two detectors fit the part, three do not), so a rung between is a
+        frame the peer cannot hear: measured on the radio stand, the
+        staleness decay walked a rung-12 request to rung 2 (ROBUST) after
+        15.4 min of silence while the receiver sat on NORMAL+EXTREME. Twin
+        of link.c hearable(); the wire's request is 4 bits, the ladder 13."""
+        top = min(self.peer_req, len(LADDER) - 1)
+        f = top
+        while f > 0 and LADDER[f - 1].mode == LADDER[top].mode:
+            f -= 1
+        return f if 0 < rung < f else rung
+
     def tx_rung(self, now: float) -> int:
         """Rung for my next outbound frame: the peer's request, capped by the
         peer's SNR report of my signal, decayed by staleness, and cut by the
@@ -247,7 +262,7 @@ class LinkController:
             rung = 0
         elif self.consecutive_losses >= 2:
             rung = max(0, rung - 2)
-        return rung
+        return self._hearable(rung)
 
     def tx_rung_for_class(self, now: float, qos: str = "bulk") -> int:
         """QoS classes are margin policy: control/interactive traffic rides
@@ -255,7 +270,7 @@ class LinkController:
         rung = self.tx_rung(now)
         if qos in ("control", "interactive"):
             rung = max(0, rung - 1)
-        return rung
+        return self._hearable(rung)   # the margin stops at the mode's floor
 
 
 def max_payload_bytes(rung: Rung, max_air_s: float = 8.0) -> int:
