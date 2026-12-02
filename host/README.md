@@ -62,6 +62,10 @@ A/B.
     webvoice/            push-to-talk voice (its own README)
     usb_soak.py          count losses in the board -> host stream (audio tap,
                          parser resyncs; 0 when healthy)
+    msg_stress.py        two-board message stress: both stations submit
+                         messages at random intervals INSIDE frames on the
+                         air (the peer's, or their own ack: back to back);
+                         every message must arrive in order, once
     measure_ax25.sh      throughput through the AX.25 path
     measure_sendfile.sh  the modem's own file-transfer throughput
     99-ofdm-modem.rules  udev: stable names, non-root access
