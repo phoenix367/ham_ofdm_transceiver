@@ -165,6 +165,15 @@ def main():
                 "rx": (0, 0)} and decode_status(raw[:49])["xfer"] is None,
           f"{x}")
 
+    # control / interactive delivery: four u16 at 61..68, None from 61
+    raw = bytes(61) + struct.pack("<4H", 3, 4, 65534, 6)
+    m = decode_status(raw)["msgs"]
+    check("decode_status reads message delivery, absent from a 61-byte "
+          "frame",
+          m == {"ctl_acked": 3, "ctl_dropped": 4, "inter_acked": 65534,
+                "inter_dropped": 6} and decode_status(raw[:61])["msgs"] is None,
+          f"{m}")
+
     b = decode_beacon(bytes([0, 0x4D, 0x0C, 15]) + b"UB1ABC    KP50AA")
     check("decode_beacon reads the 20-byte event",
           b == {"rung": 0, "snr_db": 0x0C4D / 256.0, "mode": 15,

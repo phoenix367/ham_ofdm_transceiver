@@ -28,10 +28,12 @@ int tui_init(const char *n, const char *w, const char *l,
 }
 int tui_active(void) { return 0; }
 void tui_kind(int k) { (void)k; }
-void tui_msg(int k, const char *w, const uint8_t *t, int n)
+int tui_msg(int k, const char *w, const uint8_t *t, int n, int m)
 {
-    (void)k; (void)w; (void)t; (void)n;
+    (void)k; (void)w; (void)t; (void)n; (void)m;
+    return 0;
 }
+void tui_msg_state(int id, int m) { (void)id; (void)m; }
 void tui_status(const char *const *l, int n) { (void)l; (void)n; }
 void tui_input_limit(int b) { (void)b; }
 void tui_poll(void) {}
@@ -90,7 +92,19 @@ typedef struct {
     char ts[9];          /* "HH:MM:SS", or "" */
     wchar_t *who;        /* chat messages: the speaker; else NULL */
     wchar_t *text;
+    int id, mark;        /* a sent message's delivery mark (TUI_MS_*) */
 } tline_t;
+
+/* The delivery marks, one character cell each (wcwidth 1 in a UTF-8
+ * locale, chosen from blocks every common terminal font covers), and
+ * their stand-ins on a terminal that cannot show them. */
+static const wchar_t MARK_W[] = { L' ', 0x25F7 /* queued */,
+                                  0x2191 /* on the air */,
+                                  0x2713 /* delivered */,
+                                  0x2717 /* failed */ };
+static const char MARK_A[] = " .^+x";
+static const char *const MARK_WORD[] = { "", "queued", "transmitting",
+                                          "delivered", "failed" };
 
 typedef struct {
     tline_t *v;
@@ -141,6 +155,7 @@ static struct {
     char *queue[QUEUE_MAX];
     int q_head, q_n;
     int dirty;
+    int msg_id;                     /* the last tui_msg() id given out */
     double last_draw;
     time_t last_clock;
 } T;
@@ -287,7 +302,7 @@ typedef struct { int start, end; } span_t;
 
 static int prefix_width(const tline_t *l)
 {
-    int w = l->ts[0] ? 9 : 0;
+    int w = (l->ts[0] ? 9 : 0) + (l->mark ? 2 : 0);
     if (l->who)
         w += wswidth(l->who, (int)wcslen(l->who)) + 2;
     return w;
@@ -372,6 +387,21 @@ static void draw_chat_row(int y, const tline_t *l, int r, span_t s, int width)
             attroff(COLOR_PAIR(P_DIM));
             x = 9;
         }
+        if (l->mark > TUI_MS_NONE && l->mark <= TUI_MS_FAILED
+            && x + 2 <= width) {
+            attr_t a = l->mark == TUI_MS_QUEUED ? COLOR_PAIR(P_DIM)
+                     : l->mark == TUI_MS_SENDING ? COLOR_PAIR(P_WARN)
+                     : l->mark == TUI_MS_DELIVERED
+                         ? COLOR_PAIR(P_RX) | A_BOLD
+                         : COLOR_PAIR(P_ERR) | A_BOLD;
+            attron(a);
+            if (T.utf8)
+                mvaddnwstr(y, x, &MARK_W[l->mark], 1);
+            else
+                mvaddch(y, x, (chtype)(unsigned char)MARK_A[l->mark]);
+            attroff(a);
+            x += 2;
+        }
         if (l->who) {
             int ww = wswidth(l->who, (int)wcslen(l->who));
             put_wcs(y, x, l->who, (int)wcslen(l->who), width - x,
@@ -402,7 +432,8 @@ static void log_line(const tline_t *l)
         char w[256];
         to_utf8(l->who, (int)wcslen(l->who), w, (int)sizeof(w));
         fprintf(T.log, "%s %s %s: %s\n", l->ts,
-                l->kind == TUI_TXMSG ? ">>" : "<<", w, b);
+                l->kind == TUI_TXMSG ? (l->mark ? MARK_WORD[l->mark] : ">>")
+                                     : "<<", w, b);
     } else {
         fprintf(T.log, "%s%s%s\n", l->ts, l->ts[0] ? " " : "", b);
     }
@@ -1904,15 +1935,23 @@ static int mostly_binary(const uint8_t *t, int len)
     return len > 0 && bad * 10 > len;
 }
 
-void tui_msg(int kind, const char *who, const uint8_t *text, int len)
+int tui_msg(int kind, const char *who, const uint8_t *text, int len,
+            int mark)
 {
     tline_t l;
     if (!T.active)
-        return;
+        return 0;
     fflush(stdout);
     memset(&l, 0, sizeof(l));
     l.kind = kind;
     now_ts(l.ts);
+    if (mark > TUI_MS_NONE && mark <= TUI_MS_FAILED) {
+        /* the mark is set BEFORE the line is added: it widens the
+         * prefix, and add_line counts the line's rows for a reader
+         * scrolled back */
+        l.mark = mark;
+        l.id = ++T.msg_id > 0 ? T.msg_id : (T.msg_id = 1);
+    }
     l.who = to_wcs(who, (int)strlen(who));
     if (mostly_binary(text, len)) {
         char b[64];
@@ -1921,10 +1960,37 @@ void tui_msg(int kind, const char *who, const uint8_t *text, int len)
     } else {
         l.text = to_wcs_nl((const char *)text, len, 1);
     }
-    if (l.text)
+    if (l.text) {
         add_line(&l);
-    else
-        line_free(&l);
+        return l.id;
+    }
+    line_free(&l);
+    return 0;
+}
+
+void tui_msg_state(int id, int mark)
+{
+    int i;
+    if (!T.active || id <= 0 || mark <= TUI_MS_NONE || mark > TUI_MS_FAILED)
+        return;
+    for (i = 0; i < T.chat.n; i++) {     /* newest first: it is recent */
+        tline_t *l = ring_newest(&T.chat, i);
+        if (l->id != id)
+            continue;
+        if (l->mark != mark) {
+            l->mark = mark;              /* same width: rows unchanged */
+            T.dirty = 1;
+            if (T.log) {
+                char ts[9], b[256], w[64];
+                now_ts(ts);
+                to_utf8(l->text, (int)wcslen(l->text), b, (int)sizeof(b));
+                to_utf8(l->who, (int)wcslen(l->who), w, (int)sizeof(w));
+                fprintf(T.log, "%s %s %s: %s\n", ts, MARK_WORD[mark], w, b);
+                fflush(T.log);
+            }
+        }
+        return;
+    }
 }
 
 void tui_status(const char *const *lines, int n)
@@ -2030,9 +2096,16 @@ void tui_shutdown(void)
         char b[16384];
         to_utf8(l->text, (int)wcslen(l->text), b, (int)sizeof(b));
         if (l->who) {
-            char w[256];
+            char w[256], m[16] = "";
             to_utf8(l->who, (int)wcslen(l->who), w, (int)sizeof(w));
-            printf("%s %s: %s\n", l->ts, w, b);
+            if (l->mark > TUI_MS_NONE && l->mark <= TUI_MS_FAILED) {
+                if (T.utf8)
+                    to_utf8(&MARK_W[l->mark], 1, m, (int)sizeof(m) - 1);
+                else
+                    m[0] = MARK_A[l->mark], m[1] = 0;
+                strcat(m, " ");
+            }
+            printf("%s %s%s: %s\n", l->ts, m, w, b);
         } else {
             printf("%s%s%s\n", l->ts, l->ts[0] ? " " : "", b);
         }

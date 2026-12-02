@@ -328,6 +328,13 @@ def decode_status(p):
         a, dr, td, tl, rd, rl = struct.unpack_from("<6H", p, 49)
         d["xfer"] = {"bulk_acked": a, "bulk_dropped": dr,
                      "tx": (td, tl), "rx": (rd, rl)}
+    # control / interactive delivery, the bulk pair's twins (wrapping
+    # u16): None from a firmware that predates them
+    d["msgs"] = None
+    if len(p) >= 69:
+        ca, cd, ia, idr = struct.unpack_from("<4H", p, 61)
+        d["msgs"] = {"ctl_acked": ca, "ctl_dropped": cd,
+                     "inter_acked": ia, "inter_dropped": idr}
     if len(p) >= 43:
         # the rung the NEXT frame would use, as opposed to "rung" above
         # which is the last one transmitted. -1 = none yet; None here

@@ -1102,10 +1102,12 @@ static void test_rto(void)
 
     check("rto: first budget is the bootstrap turnaround + margin",
           boot > 2.29 && boot < 2.31);
-    check("rto: took round-trip samples", C.rto_have && exchanges >= 10);
+    check("rto: took round-trip samples",
+          C.rto_have[MODE_NORMAL] && exchanges >= 10);
     check("rto: learned overhead matches what the peer actually took",
-          C.rto_srtt > OVERHEAD - 0.15 && C.rto_srtt < OVERHEAD + 0.15);
-    tuned_budget = C.rto_srtt + 4.0 * C.rto_rttvar;
+          C.rto_srtt[MODE_NORMAL] > OVERHEAD - 0.15
+          && C.rto_srtt[MODE_NORMAL] < OVERHEAD + 0.15);
+    tuned_budget = C.rto_srtt[MODE_NORMAL] + 4.0 * C.rto_rttvar[MODE_NORMAL];
     check("rto: tuned budget is tighter than the bootstrap guess",
           tuned_budget < boot);
 
@@ -1127,7 +1129,88 @@ static void test_rto(void)
           backed >= 2.0 && C.rto_ambiguous == 1);
     printf("  rto: bootstrap %.2f s -> learned %.2f s "
            "(srtt %.2f, var %.2f, %d samples), backoff x%.0f\n",
-           boot, tuned_budget, C.rto_srtt, C.rto_rttvar, exchanges, backed);
+           boot, tuned_budget, C.rto_srtt[MODE_NORMAL],
+           C.rto_rttvar[MODE_NORMAL], exchanges, backed);
+}
+
+/* The overhead is learned PER MODE. An EXTREME exchange's overhead is
+ * seconds of commit latency, a NORMAL one's a fraction of a second, and
+ * one shared estimate left the radio stand's NORMAL timeouts at the
+ * 30-s slack cap after an EXTREME session: retries 37 s apart for
+ * replies that arrive in ~1 s. Learn EXTREME first, then NORMAL. */
+static void test_rto_per_mode(void)
+{
+    static station_t C;
+    static int16_t air[2000];
+    static uint8_t pkt[2][128];
+    station_phy_t phy = { 0, stub_build, 0, 0, 0 };
+    static uint8_t msg[40];
+    const double OVH[2] = { 6.0, 0.4 };       /* EXTREME, then NORMAL */
+    const int REQ[2] = { 0, 11 };
+    lc_word_t lc;
+    uint8_t one = 0;
+    double t = 100.0, first_nor = -1.0, last_nor = -1.0, ext_srtt = -1.0;
+    int k, ph, pkt_n[2], n[2] = { 0, 0 }, modes_ok = 1;
+
+    station_init(&C, &phy, 9);
+    C.caps_disabled = 1;
+    C.max_tries = 0;                /* the peer answers but never acks */
+    for (ph = 0; ph < 2; ph++) {
+        memset(&lc, 0, sizeof(lc));
+        lc.flags = FLAG_NO_DATA;
+        lc.req_rung = REQ[ph];
+        lc.snr_db = 6.0;
+        pkt_n[ph] = data_encode(lc_pack(&lc), &one, 1, pkt[ph]);
+    }
+    station_submit(&C, msg, (int)sizeof(msg), QOS_INTERACTIVE);
+    for (ph = 0; ph < 2; ph++) {
+        /* the peer's request moves before the phase, so every exchange
+         * in it is wholly one mode */
+        memset(&lc, 0, sizeof(lc));
+        lc.flags = FLAG_NO_DATA;
+        lc.req_rung = REQ[ph];
+        lc.snr_db = 6.0;
+        ctl_on_rx_frame(&C.ctl, 6.0, &lc, t);
+        for (k = 0; k < 400 && n[ph] < 12; k++) {
+            if (station_poll_tx(&C, t, 0, air, 2000) > 0) {
+                t += 0.1;
+                station_on_tx_end(&C, t);
+                if (C.expects_reply) {
+                    double b = C.await_until - C.tx_end_t - C.rto_air_est;
+                    modes_ok &= C.rto_mode == (ph ? MODE_NORMAL
+                                                  : MODE_EXTREME);
+                    if (ph == 1) {
+                        if (first_nor < 0.0)
+                            first_nor = b;
+                        last_nor = b;
+                    }
+                    t = C.tx_end_t + C.rto_air_est + OVH[ph];
+                    station_on_decoded(&C, pkt[ph], pkt_n[ph], 6.0, 0.0, 0,
+                                       t);
+                    n[ph]++;
+                    t += 0.1;
+                }
+            } else {
+                t += 0.5;
+            }
+        }
+        if (ph == 0)
+            ext_srtt = C.rto_srtt[MODE_EXTREME];
+    }
+    check("rto per mode: an EXTREME exchange (our frame EXTREME, the ack "
+          "NORMAL) counts as EXTREME, a NORMAL one as NORMAL",
+          modes_ok && n[0] == 12 && n[1] == 12);
+    check("rto per mode: EXTREME learned its own overhead",
+          C.rto_have[MODE_EXTREME] && ext_srtt > 5.7 && ext_srtt < 6.3);
+    check("rto per mode: the first NORMAL exchange after an EXTREME "
+          "session budgets the bootstrap, not the EXTREME overhead",
+          first_nor > 2.29 && first_nor < 2.31);
+    check("rto per mode: NORMAL learned its own, EXTREME's is untouched",
+          C.rto_srtt[MODE_NORMAL] > 0.25 && C.rto_srtt[MODE_NORMAL] < 0.55
+          && C.rto_srtt[MODE_EXTREME] == ext_srtt && last_nor < first_nor);
+    printf("  rto per mode: EXTREME srtt %.2f s; NORMAL budget %.2f s first, "
+           "%.2f s learned (srtt %.2f)\n", ext_srtt, first_nor, last_nor,
+           C.rto_srtt[MODE_NORMAL]);
 }
 
 /* ---------------- burst window sizing ---------------- */
@@ -3141,6 +3224,7 @@ int main(void)
     printf("  frame hash %08lx over %ld frames (unaddressed suites)\n",
            (unsigned long)g_fhash, g_fcount);
     test_burst_unanswered_window();   /* after the pin: new frames */
+    test_rto_per_mode();
     test_delivery_progress();
     test_addr_pair();
     test_addr_third();

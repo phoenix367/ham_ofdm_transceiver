@@ -161,11 +161,11 @@
  * Both fail test_stream. Re-run `make zcab` if you move this. */
 
 /* a block is a PREAMBLE block (kept out of the carrier finder) when one
- * comb mask holds >= NUM/DEN of its band at some shift and no single
- * bin holds 1/MAXBIN_DEN of it (block_summary) */
+ * comb mask holds >= NUM/DEN of its band at some shift and the mask's
+ * SECOND strongest tone holds >= 1/COMB_TONE2_DEN of it (block_summary) */
 #define COMB_BLOCK_NUM 1
 #define COMB_BLOCK_DEN 2
-#define COMB_MAXBIN_DEN 3
+#define COMB_TONE2_DEN 8
 
 #define ZC_ANCHOR_MARGIN_BLK 8
 #define ZC_WIN_MAX 71000
@@ -761,11 +761,11 @@ static void carrier_track(rxs_t *r, int64_t blk_idx, const uint8_t *bits)
 static void block_summary(rxs_t *r, int64_t blk_idx)
 {
     int64_t re[512], im[512], pow_[512];
-    int64_t raw_band = 0, raw_max = 0, comb_dot = 0;
+    int64_t comb_dot = 0, tone2 = 0;
     uint8_t cbits[512 / 16];
     uint16_t crq[512 / 2];
     blk_sum_t *bs = &g_blk[r->blk_base + (int)(blk_idx & r->blk_mask)];
-    int B = r->B, k, sh, exp;
+    int B = r->B, k, sh, exp, best_m = 0, best_sh = 0;
 
     /* Status ignored on purpose. The detection stages validate
      * themselves -- a stale read fails the ZC correlation threshold or
@@ -826,12 +826,8 @@ static void block_summary(rxs_t *r, int64_t blk_idx)
     bs->band = 0;
     for (k = 0; k < B; k++)
         pow_[k] = re[k] * re[k] + im[k] * im[k];
-    for (k = 1; k < B / 2; k++) {
+    for (k = 1; k < B / 2; k++)
         bs->band += pow_[k];
-        if (pow_[k] > raw_max)
-            raw_max = pow_[k];
-    }
-    raw_band = bs->band;
     {   /* carrier finder: which bins are above 1.5x the in-band mean,
          * and each bin's ratio to the mean -- folded into its history
          * and running average at the END of this function, once the
@@ -1057,31 +1053,73 @@ static void block_summary(rxs_t *r, int64_t blk_idx)
         }
         bs->dot[0][sh + r->max_shift] = s0;
         bs->dot[1][sh + r->max_shift] = s1;
-        if (s0 > comb_dot)
+        if (s0 > comb_dot) {
             comb_dot = s0;
-        if (s1 > comb_dot)
+            best_m = 0;
+            best_sh = sh;
+        }
+        if (s1 > comb_dot) {
             comb_dot = s1;
+            best_m = 1;
+            best_sh = sh;
+        }
+    }
+    {   /* the comb's TONES at that shift: each is a run of adjacent mask
+         * bins (the comb sits in the system band, far below B/2, so every
+         * run ends inside the loop); keep the second strongest (see the
+         * guard below) */
+        const uint8_t *mk = best_m ? r->mask1 : r->mask0;
+        int64_t t = 0, t1 = 0;
+        for (k = 1; k < B / 2; k++) {
+            if (mk[k]) {
+                t += pow_[(k + best_sh) & (B - 1)];
+                continue;
+            }
+            if (t > t1) {
+                tone2 = t1;
+                t1 = t;
+            } else if (t > tone2) {
+                tone2 = t;
+            }
+            t = 0;
+        }
     }
     /* A PREAMBLE BLOCK TEACHES THE CARRIER FINDER NOTHING. A tone field
      * puts most of the block into one comb mask at some shift, spread
-     * over its four tones; a CW carrier puts it into ONE bin, so the
-     * second test keeps a real carrier's blocks in (else a carrier
-     * that happened to sit on a mask bin at some CFO shift would never
-     * be notched). The finder's guard against notching our own comb was
+     * over its four tones; a CW carrier puts it into ONE tone -- a tone
+     * is three bins wide and the shift search can always centre one on a
+     * carrier, split between two bins or not -- so the second test keeps
+     * a real carrier's blocks in (else a carrier inside the comb's reach,
+     * which every carrier there is at SOME shift, would never be
+     * notched). The finder's guard against notching our own comb was
      * that a comb bin is ON only 2/3 of a tone field, short of the 85 %
-     * bar -- but a weak spur on the same bin keeps it ON through the
-     * idle blocks before the preamble, and idle + tone field crossed the
-     * bar. Measured on board A (spurs on a 46.875 Hz grid at the input,
-     * +5.6 dB over the floor at 2250 Hz): the finder notched 1875 and
-     * 2250 Hz, comb-A tones, 35 times in 60 EXTREME frames; the notch
-     * reset the still-weak search region mid tone field and 27 of the 60
-     * were lost at +16 dB (header CRC, commit seconds late). With these
-     * blocks kept out: 60/60 on the same recording. The block's own
-     * mask energies are the ones the detector computed just above (the
-     * reference band is the reach band in coloured-noise mode, like the
-     * dots); the strongest bin is judged on the raw spectrum. */
+     * bar -- but anything that keeps the bin ON just before the preamble
+     * crosses it with the tone field:
+     *  - board A's idle noise humped at 1-2.5 kHz (2x the band mean): the
+     *    finder notched 1875 and 2250 Hz, comb-A tones, 35 times in 60
+     *    EXTREME frames, the notch reset the still-weak search region mid
+     *    tone field, and 27 of the 60 were lost at +16 dB (header CRC,
+     *    commit seconds late); 60/60 with these blocks kept out;
+     *  - the PEER'S PREVIOUS FRAME: a station keys a queued message
+     *    0.15 s after its own ack, and the ack's data kept comb bin 48 ON
+     *    110 of the 120 history blocks; through the preamble its
+     *    neighbours' averages decayed below 1/8 of its own, the
+     *    modulated-comb exemption lapsed 2 s in, and 1125-2250 Hz were
+     *    notched -- the frame lost, delivered by the retransmission.
+     * The second case is why the tone test is a COUNT and not "no bin
+     * holds 1/3 of the band", which it was: over the two FM radios the
+     * tones arrive tilted (0.36/0.29/0.20/0.15 of the comb, stand,
+     * 2026-12-02), the strongest held 0.35 of the band, and every
+     * preamble block was counted again. "No bin holds 1/2" would have
+     * passed the radio but drops a strong carrier that falls between two
+     * bins (~0.4 of it in each) from the finder for good. The second
+     * strongest tone is >= 0.27 of the comb on the stand and needs a
+     * ~8 dB-per-tone tilt to fall under 1/8, while a carrier's second
+     * tone holds the noise of three bins. The mask energies are the
+     * detector's own, computed just above (the reference band is the
+     * reach band in coloured-noise mode, like the dots). */
     if (!(comb_dot * COMB_BLOCK_DEN >= COMB_BLOCK_NUM * bs->band
-          && raw_max * COMB_MAXBIN_DEN < raw_band)) {
+          && tone2 * COMB_TONE2_DEN >= comb_dot)) {
         for (k = 1; k < B / 2; k++)
             r->ravg[k] = (uint16_t)(r->ravg[k]
                                     + (((int64_t)crq[k] - r->ravg[k]) >> 6));

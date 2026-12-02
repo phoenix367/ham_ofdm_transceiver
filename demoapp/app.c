@@ -788,6 +788,108 @@ static void xfer_report(int known, unsigned acked, unsigned dropped,
         xfer_retire(0);
 }
 
+/* ---- chat delivery marks (full-screen view) --------------------------
+ * Every chat message we send shows a mark after its time that moves like
+ * a messenger's ticks: queued -> on the air -> delivered / failed (tui.h
+ * TUI_MS_*). Same source as the transfer view, one class over: the
+ * station's counters of INTERACTIVE messages the peer acknowledged whole
+ * and of ones given up on (the status frame's inter_acked /
+ * inter_dropped, station.stats in socket mode), retired against a FIFO of
+ * what we submitted -- the station sends each class in queue order, one
+ * message at a time -- and, before that, its interactive queue depth,
+ * which drops when a message STARTS transmitting. Plain mode prints
+ * nothing new: scripts parse its output. */
+#define MQ_MAX 64            /* the station queues 8 a class; plenty */
+#define MQ_SETTLE_S 1.0      /* a status frame can predate our submit */
+static struct {
+    int id[MQ_MAX], mark[MQ_MAX];   /* tui ids, oldest first */
+    double t[MQ_MAX];               /* when each was submitted */
+    int head, n;
+    int valid;                      /* counters baselined */
+    unsigned acked, dropped;
+} g_mq;
+
+static void mq_set(int k, int mark)          /* k-th oldest */
+{
+    int i = (g_mq.head + k) % MQ_MAX;
+    if (g_mq.mark[i] != mark) {
+        g_mq.mark[i] = mark;
+        tui_msg_state(g_mq.id[i], mark);
+    }
+}
+
+/* a chat message went to the station; id from tui_msg (0: no view) */
+static void mq_submitted(int id)
+{
+    int i;
+    if (id <= 0 || g_mq.n >= MQ_MAX)
+        return;              /* untracked: its mark just stays put */
+    i = (g_mq.head + g_mq.n) % MQ_MAX;
+    g_mq.id[i] = id;
+    g_mq.mark[i] = TUI_MS_QUEUED;
+    g_mq.t[i] = mono_s();
+    g_mq.n++;
+}
+
+static void mq_retire(int mark)
+{
+    if (!g_mq.n)
+        return;
+    mq_set(0, mark);
+    g_mq.head = (g_mq.head + 1) % MQ_MAX;
+    g_mq.n--;
+}
+
+/* the board refused a submit (EVT_LOG "submit refused: ..."). It handles
+ * commands in order and answers at once, so it is our newest one. */
+static void mq_refused(void)
+{
+    if (!g_mq.n)
+        return;
+    mq_set(g_mq.n - 1, TUI_MS_FAILED);
+    g_mq.n--;
+}
+
+/* one report: `known` = the counters exist (a firmware that sends them,
+ * or socket mode); `q` = the station's interactive queue depth */
+static void mq_report(int known, unsigned acked, unsigned dropped, int q)
+{
+    int k, left;
+    double now = mono_s();
+    if (known) {
+        if (!g_mq.valid) {
+            g_mq.valid = 1;
+            g_mq.acked = acked;
+            g_mq.dropped = dropped;
+        } else {
+            unsigned da = (acked - g_mq.acked) & 0xFFFFu;
+            unsigned dd = (dropped - g_mq.dropped) & 0xFFFFu;
+            g_mq.acked = acked;
+            g_mq.dropped = dropped;
+            if (da >= 0x8000u || dd >= 0x8000u) {
+                /* the counters went BACK: the station restarted, and
+                 * what it held of ours with it */
+                while (g_mq.n)
+                    mq_retire(TUI_MS_FAILED);
+                return;
+            }
+            /* an ack and a drop take a message's air time each, so one
+             * report's interval does not hold both: the order is moot */
+            while (da-- > 0)
+                mq_retire(TUI_MS_DELIVERED);
+            while (dd-- > 0)
+                mq_retire(TUI_MS_FAILED);
+        }
+    }
+    /* the oldest n - q of ours have left the queue: on the air */
+    left = g_mq.n - (q > 0 ? q : 0);
+    for (k = 0; k < left; k++) {
+        int i = (g_mq.head + k) % MQ_MAX;
+        if (g_mq.mark[i] == TUI_MS_QUEUED && now - g_mq.t[i] >= MQ_SETTLE_S)
+            mq_set(k, TUI_MS_SENDING);
+    }
+}
+
 /* station addressing: who sent what is being delivered (0 = none) */
 static int g_rx_from;
 
@@ -934,7 +1036,7 @@ static void handle_delivered(int before)
             char who[16];
             snprintf(who, sizeof(who), g_rx_from ? "#%d" : "peer",
                      g_rx_from);
-            tui_msg(TUI_RXMSG, who, m, len);
+            tui_msg(TUI_RXMSG, who, m, len, TUI_MS_NONE);
         } else {
             if (g_rx_from)
                 printf("\n%s [%s] << message from %d (%d bytes): ",
@@ -1297,9 +1399,13 @@ static void usb_send_frame(uint8_t type, const void *payload, int len)
 }
 
 /* to a named station (SUBMIT_TO) when dst > 0, else the board's peer */
+/* the class of the newest submit, for a refusal the board reports back */
+static int g_usub_qos = -1;
+
 static void usb_submit_to(int dst, const uint8_t *data, int len, int qos)
 {
     static uint8_t body[2 + USB_MSG_CAP];
+    g_usub_qos = -1;
     if (len > usb_msg_max()) {
         tprintf(TUI_ERR, "%s [%s] message exceeds the board's %d-byte limit\n",
                tstamp(), g_name, usb_msg_max());
@@ -1310,11 +1416,13 @@ static void usb_submit_to(int dst, const uint8_t *data, int len, int qos)
         body[1] = (uint8_t)qos;
         memcpy(body + 2, data, (size_t)len);
         usb_send_frame(UP_CMD_SUBMIT_TO, body, len + 2);
+        g_usub_qos = qos;
         return;
     }
     body[0] = (uint8_t)qos;
     memcpy(body + 1, data, (size_t)len);
     usb_send_frame(UP_CMD_SUBMIT, body, len + 1);
+    g_usub_qos = qos;
 }
 
 static void usb_submit(const uint8_t *data, int len, int qos)
@@ -1549,6 +1657,8 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             xfer_report(g_ust.xfer, g_ust.bulk_acked, g_ust.bulk_dropped,
                         g_ust.tx_done, g_ust.tx_len, g_ust.rx_done,
                         g_ust.rx_len);
+            mq_report(g_ust.msgs, g_ust.inter_acked, g_ust.inter_dropped,
+                      g_ust.q_inter);
             usb_pump_file();
             usb_pump_bcfile();
         }
@@ -1597,7 +1707,7 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             char who[16];
             snprintf(who, sizeof(who), g_rx_from ? "#%d" : "peer",
                      g_rx_from);
-            tui_msg(TUI_RXMSG, who, pl + 1, len - 1);
+            tui_msg(TUI_RXMSG, who, pl + 1, len - 1, TUI_MS_NONE);
         } else {
             if (g_rx_from)
                 printf("\n%s [%s] << message from %d (%d bytes): ",
@@ -1617,6 +1727,9 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             g_cfg_quiet = 0;         /* our own query: read, not shown */
             break;
         }
+        if (len >= 14 && !memcmp(pl, "submit refused", 14)
+            && g_usub_qos == QOS_INTERACTIVE)
+            mq_refused();
         tprintf(TUI_EVENT, "\n%s [%s] board: %.*s\n> ", tstamp(), g_name, len, pl);
         fflush(stdout);
         break;
@@ -1943,7 +2056,8 @@ static int usb_command(char *line)
             printf("%s [%s] >> queued %d bytes (interactive)\n", tstamp(),
                    g_name, n);
         else if (n <= usb_msg_max())    /* else usb_submit said why not */
-            tui_msg(TUI_TXMSG, g_name, (const uint8_t *)rest, n);
+            mq_submitted(tui_msg(TUI_TXMSG, g_name, (const uint8_t *)rest,
+                                 n, TUI_MS_QUEUED));
     } else if (!strcmp(cmd, "sendfile") && rest) {
         usb_sendfile(rest);
     } else if (!strcmp(cmd, "bulk") && rest) {
@@ -3200,6 +3314,9 @@ static void xfer_poll_local(void)
     xfer_report(1, (unsigned)g_st.stats.msgs_acked[QOS_BULK] & 0xFFFFu,
                 (unsigned)g_st.stats.msgs_dropped[QOS_BULK] & 0xFFFFu,
                 td, tl, rd, rl);
+    mq_report(1, (unsigned)g_st.stats.msgs_acked[QOS_INTERACTIVE] & 0xFFFFu,
+              (unsigned)g_st.stats.msgs_dropped[QOS_INTERACTIVE] & 0xFFFFu,
+              g_st.qcount[QOS_INTERACTIVE]);
 }
 
 static void lo_trim(void *ctx, double hz)
@@ -3247,8 +3364,8 @@ static void handle_command(char *line)
                                 (int)strlen(msg), QOS_INTERACTIVE) != 0)
             tprintf(TUI_ERR, "%s [%s] queue full\n", tstamp(), g_name);
         else if (tui_active())
-            tui_msg(TUI_TXMSG, g_name, (const uint8_t *)msg,
-                    (int)strlen(msg));
+            mq_submitted(tui_msg(TUI_TXMSG, g_name, (const uint8_t *)msg,
+                                 (int)strlen(msg), TUI_MS_QUEUED));
         else
             printf("%s [%s] queued %zu bytes (interactive)\n", tstamp(),
                    g_name, strlen(msg));

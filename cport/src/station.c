@@ -22,10 +22,21 @@ static const int SYM_TILE[3] = { SYM_TILE_NORMAL, SYM_TILE_ROBUST,
 #define RTO_MAX_SLACK 30.0   /* s, ceiling (EXTREME turnarounds are slow) */
 #define RTO_MAX_BACKOFF 8.0
 
-static double rto_slack(const station_t *st)
+/* The mode an exchange's overhead is learned under: the SLOWER of our
+ * frame's and the expected reply's (link_mode_t grows slower), because
+ * the overhead is mostly the two decode latencies (station.h). */
+static int rto_mode_of(const station_t *st)
 {
-    double s = st->rto_have ? st->rto_srtt + RTO_K * st->rto_rttvar
-                            : st->turnaround + st->timeout_margin;
+    int a = st->last_tx_rung >= 0 ? (int)ladder_mode(st->last_tx_rung)
+                                  : (int)MODE_EXTREME;
+    int b = (int)ladder_mode(st->reply_rung_guess);
+    return a > b ? a : b;
+}
+
+static double rto_slack(const station_t *st, int m)
+{
+    double s = st->rto_have[m] ? st->rto_srtt[m] + RTO_K * st->rto_rttvar[m]
+                               : st->turnaround + st->timeout_margin;
     s *= st->rto_backoff > 1.0 ? st->rto_backoff : 1.0;
     if (s < RTO_MIN_SLACK)
         s = RTO_MIN_SLACK;
@@ -37,18 +48,20 @@ static double rto_slack(const station_t *st)
 /* One round-trip observation, Karn-gated by the caller. */
 static void rto_sample(station_t *st, double overhead)
 {
+    int m = st->rto_mode;
     if (overhead < 0.0)
         overhead = 0.0;
-    if (!st->rto_have) {
-        st->rto_srtt = overhead;
-        st->rto_rttvar = overhead / 2.0;
-        st->rto_have = 1;
+    if (!st->rto_have[m]) {
+        st->rto_srtt[m] = overhead;
+        st->rto_rttvar[m] = overhead / 2.0;
+        st->rto_have[m] = 1;
     } else {
-        double d = st->rto_srtt - overhead;
+        double d = st->rto_srtt[m] - overhead;
         if (d < 0.0)
             d = -d;
-        st->rto_rttvar = (1.0 - RTO_BETA) * st->rto_rttvar + RTO_BETA * d;
-        st->rto_srtt = (1.0 - RTO_ALPHA) * st->rto_srtt + RTO_ALPHA * overhead;
+        st->rto_rttvar[m] = (1.0 - RTO_BETA) * st->rto_rttvar[m] + RTO_BETA * d;
+        st->rto_srtt[m] = (1.0 - RTO_ALPHA) * st->rto_srtt[m]
+                          + RTO_ALPHA * overhead;
     }
     st->rto_backoff = 1.0;
     /* optimistic until a bitmap says otherwise -- unless the peer has
@@ -408,10 +421,10 @@ static void link_save(const station_t *st, st_link_t *m)
     m->btx = st->btx;
     m->btx_poison = st->btx_poison;
     m->brx = st->brx;
-    m->rto_srtt = st->rto_srtt;
-    m->rto_rttvar = st->rto_rttvar;
+    memcpy(m->rto_srtt, st->rto_srtt, sizeof(m->rto_srtt));
+    memcpy(m->rto_rttvar, st->rto_rttvar, sizeof(m->rto_rttvar));
     m->rto_backoff = st->rto_backoff;
-    m->rto_have = st->rto_have;
+    memcpy(m->rto_have, st->rto_have, sizeof(m->rto_have));
     m->rto_ambiguous = st->rto_ambiguous;
     m->peer_lost = st->peer_lost;
     m->streak = st->streak;
@@ -439,10 +452,10 @@ static void link_load(station_t *st, const st_link_t *m)
     st->btx = m->btx;
     st->btx_poison = m->btx_poison;
     st->brx = m->brx;
-    st->rto_srtt = m->rto_srtt;
-    st->rto_rttvar = m->rto_rttvar;
+    memcpy(st->rto_srtt, m->rto_srtt, sizeof(st->rto_srtt));
+    memcpy(st->rto_rttvar, m->rto_rttvar, sizeof(st->rto_rttvar));
     st->rto_backoff = m->rto_backoff;
-    st->rto_have = m->rto_have;
+    memcpy(st->rto_have, m->rto_have, sizeof(st->rto_have));
     st->rto_ambiguous = m->rto_ambiguous;
     st->peer_lost = m->peer_lost;
     st->streak = m->streak;
@@ -2111,7 +2124,9 @@ void station_on_tx_end(station_t *st, double t)
         st->peers[st->ai].n_tx++;
     }
     if (st->expects_reply) {
-        double slack = rto_slack(st);
+        double slack;
+        st->rto_mode = rto_mode_of(st);
+        slack = rto_slack(st, st->rto_mode);
         /* A reply that follows a STREAMED window is answered only after
          * the peer's end-of-stream commit -- measured at up to ~2.5 s
          * in one rxs_push on the boards -- plus its carrier-sense
@@ -2129,8 +2144,8 @@ void station_on_tx_end(station_t *st, double t)
                                                 ? st->reply_len_guess : 1);
         st->await_until = t + st->rto_air_est + slack;
         st->rto_pending = 1;
-        diag(st, ST_EV_RTO, (int)(st->rto_srtt * 1000.0),
-             (int)(st->rto_rttvar * 1000.0),
+        diag(st, ST_EV_RTO, (int)(st->rto_srtt[st->rto_mode] * 1000.0),
+             (int)(st->rto_rttvar[st->rto_mode] * 1000.0),
              (int)((st->rto_air_est + slack) * 1000.0),
              (int)(st->rto_air_est * 1000.0), t);
     } else {

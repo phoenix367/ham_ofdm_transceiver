@@ -425,11 +425,85 @@ static void test_comb_not_a_carrier(void)
           "on its comb is never notched out (8 alignments)", decoded == 8);
 }
 
+/* ...AND NOT AFTER THE PEER'S PREVIOUS FRAME, THROUGH TILTED RADIOS. A
+ * station keys a queued message turnaround/2 = 0.15 s after its own ack;
+ * with the radios' tails and the 0.4-s PTT lead the receiver hears 0.58 s
+ * between the two EXTREME frames. The first frame's data keeps comb bin
+ * 48 (1125 Hz) ON through the finder's whole 5-s history, so the second
+ * preamble must stay out of it -- and over the two FM radios the tones
+ * arrive tilted (0.36/0.29/0.20/0.15 of the comb, stand 2026-12-02), one
+ * holds 0.35 of the band, and the earlier "no bin holds 1/3" test counted
+ * every preamble block: 2 s into the preamble the finder notched
+ * 1125-2250 Hz and the header failed (the message went through on the
+ * retransmission). A one-pole 1-kHz low-pass gives the same shares
+ * (0.38/0.27/0.20/0.15); white noise ~15 dB under the frame; an EXTREME
+ * instance alone (the firmware listens on nothing else before its first
+ * decode). The receiver with the one-bin test decodes the first frame
+ * and loses the second at every lead. */
+static void test_back_to_back_tilted(void)
+{
+    static const char *const PAY[2] = { "A", "hello!" };
+    uint8_t pkt[2][512];
+    int pn[2], nf[2], lead_k, ok_all = 1, max_notch = 0;
+    pn[0] = data_encode(0x0B2B1, (const uint8_t *)PAY[0], 1, pkt[0]);
+    pn[1] = data_encode(0x0B2B2, (const uint8_t *)PAY[1], 6, pkt[1]);
+    nf[0] = tx_build_frame(MODE_EXTREME, pkt[0], pn[0], PKT_TYP_DATA,
+                           MOD_BPSK, CC_R13, g_samples);
+    nf[1] = tx_build_frame(MODE_EXTREME, pkt[1], pn[1], PKT_TYP_DATA,
+                           MOD_BPSK, CC_R13, g_samples + nf[0]);
+    for (lead_k = 0; lead_k < 3; lead_k++) {
+        int f0 = 2 * 12000 + lead_k * 101, gap = 6960;
+        int f1 = f0 + nf[0] + gap, total = f1 + nf[1] + 2 * 12000;
+        int pos, k, u, got[2] = { 0, 0 };
+        uint32_t lcg = 5150u + 31u * (uint32_t)lead_k;
+        double y = 0.0;
+        const double a = 0.40759;              /* 1 - exp(-2 pi 1000/12000) */
+        int16_t chunk[256];
+        rxs_t *r = rxs_open(MODE_EXTREME, 0);
+        rxs_event_t ev;
+        for (pos = 0; pos < total; pos += 256) {
+            int c = total - pos < 256 ? total - pos : 256;
+            for (k = 0; k < c; k++) {
+                int t = pos + k;
+                double x = 0.0, w = -6.0;
+                if (t >= f0 && t < f0 + nf[0])
+                    x = g_samples[t - f0];
+                else if (t >= f1 && t < f1 + nf[1])
+                    x = g_samples[nf[0] + t - f1];
+                y += a * (x - y);
+                for (u = 0; u < 12; u++) {      /* ~Gaussian */
+                    lcg = lcg * 1103515245u + 12345u;
+                    w += (double)(lcg >> 8) / 16777216.0;
+                }
+                x = 0.5 * y + 600.0 * w;
+                x = x > 32767.0 ? 32767.0 : x < -32768.0 ? -32768.0 : x;
+                chunk[k] = (int16_t)(x < 0 ? x - 0.5 : x + 0.5);
+            }
+            if (rxs_push(r, chunk, c, &ev) && ev.type == 1)
+                for (u = 0; u < 2; u++)
+                    if (ev.pkt_bits_n == pn[u]
+                        && memcmp(ev.bits, pkt[u], (size_t)pn[u]) == 0)
+                        got[u] = 1;
+            if (rxs_notches() > max_notch)
+                max_notch = rxs_notches();
+        }
+        printf("  back to back, lead %d: first %s, second %s (frames %d + %d "
+               "samples, gap %d)\n", f0, got[0] ? "decoded" : "LOST",
+               got[1] ? "decoded" : "LOST", nf[0], nf[1], gap);
+        ok_all &= got[0] && got[1];
+    }
+    printf("  back to back: max notches %d\n", max_notch);
+    check("carrier finder: an EXTREME frame 0.58 s after the peer's previous "
+          "one, tones tilted as over the radios, is not notched out "
+          "(3 leads)", ok_all && max_notch == 0);
+}
+
 int main(void)
 {
     test_dead_carriers();
     test_coloured_noise();
     test_comb_not_a_carrier();
+    test_back_to_back_tilted();
     test_receive_gate();
     STREAM_CASE(NORM_BPSK);
     STREAM_CASE(NORM_QAM16);
@@ -801,6 +875,57 @@ int main(void)
 #endif
         check("carrier: notched before the frame, frame decodes, released after",
               held >= 1 && decoded == 1 && rxs_notches() == 0);
+    }
+
+    /* ...and a carrier BETWEEN two bins, inside the comb's reach, over a
+     * louder floor: 1664.06 Hz is NORMAL bin 35.5, so ~0.4 of it lands in
+     * each of two bins, and the shift search centres a three-bin comb
+     * tone on it -- the block holds most of its band in one mask. The
+     * preamble guard must still count it (block_summary: a carrier is ONE
+     * tone): "no bin holds 1/3 of the band" lost it from the finder for
+     * good with the carrier 2-6.7 dB over the floor (here +4.6), "no bin
+     * holds 1/2" at any strength. */
+    {
+        uint8_t pkt[512];
+        int pkt_n = data_encode(34, (const uint8_t *)"SPLIT CW 27-BYTE PAYLOAD ZZ",
+                                27, pkt);
+        int lead = 72000, n_fr, n, k, pos, got, decoded = 0, held = 0;
+        uint32_t ph = 0, word = 595591168u, lcg = 2424u;   /* 1664.0625 Hz */
+        rxs_event_t ev;
+        rxs_t *r;
+        n_fr = tx_build_frame(MODE_NORMAL, pkt, pkt_n, PKT_TYP_DATA, MOD_BPSK,
+                              CC_R12, g_samples + lead);
+        n = lead + n_fr + 24000;
+        memset(g_samples, 0, (size_t)lead * sizeof(int16_t));
+        memset(g_samples + lead + n_fr, 0, 24000 * sizeof(int16_t));
+        for (k = 0; k < n; k++) {   /* uniform noise rms 5000; the carrier
+                                     * (amplitude 12000, rms 8485) only
+                                     * until the frame ends */
+            int32_t v = g_samples[k];
+            lcg = lcg * 1103515245u + 12345u;
+            v += (int32_t)((lcg >> 16) % 17321u) - 8660;
+            if (k < lead + n_fr) {
+                v += (int32_t)(((int64_t)12000 * NCO_COS[ph >> 20]) >> 15);
+                ph += word;
+            }
+            if (v > 32767) v = 32767;
+            if (v < -32768) v = -32768;
+            g_samples[k] = (int16_t)v;
+        }
+        r = rxs_open(MODE_NORMAL, 0);
+        for (pos = 0; pos < n; pos += 256) {
+            int c = n - pos < 256 ? n - pos : 256;
+            got = rxs_push(r, g_samples + pos, c, &ev);
+            if (pos <= lead && pos + c > lead)
+                held = rxs_notches();
+            if (got && ev.type == 1 && ev.pkt_bits_n == pkt_n
+                && memcmp(ev.bits, pkt, (size_t)pkt_n) == 0)
+                decoded++;
+        }
+        printf("  split carrier: notches at frame start %d, decoded %d, "
+               "notches at end %d\n", held, decoded, rxs_notches());
+        check("carrier between two bins on a louder floor: notched before "
+              "the frame, frame decodes", held >= 1 && decoded == 1);
     }
 
     /* The excision bank is global and the ring is shared: a NORMAL

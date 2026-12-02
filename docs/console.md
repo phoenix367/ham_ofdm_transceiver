@@ -106,6 +106,17 @@ same layout:
   sending side; `receiving file ...: N parts` then `stored as ...` on the
   receiving one. One file at a time: `sendfile` refuses a second while
   the first is in flight.
+  - Every message you send carries a **delivery mark** after its time,
+    like a messenger's ticks: `◷` queued (waiting in the station's
+    queue), `↑` on the air (sent, awaiting the peer's acknowledgment),
+    `✓` delivered (the peer holds all of it), `✗` failed (given up on at
+    the retransmission limit, refused by the board, or lost with a board
+    that restarted). On a terminal that is not UTF-8: `.` `^` `+` `x`.
+    The marks come from the station's own counters, the same way file
+    parts do, so they need the 69-byte status frame (firmware of
+    2026-12-03 on); an older board's messages stop at `↑`. `--log`
+    writes each change as its own line (`delivered S1: ...`). Plain mode
+    prints nothing new.
   - Text from the peer is sanitised: no control character reaches the
     terminal.
   - A binary payload (a `bulk` pattern) shows as its size.

@@ -72,6 +72,16 @@ What changes the picture:
 - **There is nothing to close.** A silent link decays instead.
   - The receiver's own request falls one rung per 45 s without a frame.
   - The sender discounts the peer's last request one rung per 90 s.
+  - What the sender picks on its own stays HEARABLE. A board listens on
+    EXTREME plus the mode of the request it last sent (the part has the
+    CPU for two detectors, not three). So the decay, the loss fallback,
+    the report cap and the class margin are held at the lowest rung of
+    the requested mode, and go to EXTREME only when the controller itself
+    says rung 0. A rung-12 request is NORMAL rung 4 from 12 min of
+    silence and EXTREME from 18 min. Before this rule the decay reached
+    ROBUST at 13.5 min, and the radio stand lost a message to it: the
+    receiver, still on NORMAL+EXTREME, logged 8 failed headers on the
+    frame (`link.c` `hearable`, both twins, pinned by the parity trace).
   - A link quiet for long enough is back at EXTREME, and its next frame
     re-runs the bootstrap.
   - A host that goes away drops the transfers but keeps this link
@@ -128,7 +138,7 @@ flowchart TD
         PR["peer request"] --> MIN
         CAP["peer's SNR report of MY signal<br/>(applies only when the peer HAS one;<br/>absence is not a bad channel)"] --> MIN
         OFF["learned per-rung offsets<br/>loss +0.7 dB / success −0.15 dB"] --> CAP
-        MIN["min(...)"] --> LOSS["loss fallback<br/>2 losses → −2 rungs<br/>4 losses → rung 0"] --> RUNG["TX rung"]
+        MIN["min(...)"] --> LOSS["loss fallback<br/>2 losses → −2 rungs<br/>4 losses → rung 0"] --> HEAR["hearable: never below the floor<br/>of the requested mode, except rung 0"] --> RUNG["TX rung"]
         STALE["request age > 90 s<br/>→ decay"] --> LOSS
     end
     REQ -. "in LC word" .-> PR
@@ -275,7 +285,9 @@ message delivered alone; removing any part of the reset fails it.
 Three classes as *policy*, not machinery: strict priority
 control > interactive > bulk; per-class air-time caps size fragments
 (latency budgeting — a 27-byte EXTREME frame is 43 s); control/ACK traffic
-rides one rung below bulk (extra margin). The priority stream **preempts**
+rides one rung below bulk (extra margin), but never below the floor of the
+peer's requested mode (rung 4 stays 4: rung 3 is ROBUST, which a board
+listening on NORMAL cannot hear). The priority stream **preempts**
 an in-progress bulk message at fragment boundaries (LC flag bit2 selects one
 of two reassembly buffers) — no head-of-line blocking behind a long
 transfer.
@@ -327,6 +339,18 @@ Key rules: carrier sense before keying; the listen window is sized from the
 random backoff breaks the symmetry of two stations keying together; a
 station replies only to frames that carried data — no ack-of-ack loops;
 nothing is retransmitted forever (see *Retransmission limit*).
+
+**The reply timer** (C station, `station.c` `rto_*`) waits for the
+expected reply's air time, computed exactly, plus an OVERHEAD it learns
+RFC 6298-style: smoothed mean + 4× deviation, Karn's rule (no sample
+from an exchange that involved a retransmission), doubling backoff on a
+timeout, 0.5-30 s. The overhead is learned **per mode**, under the
+slower of the exchange's two frames. It is mostly the two decode
+latencies: about 0.5 s for a NORMAL exchange, several seconds at EXTREME.
+One shared estimate let an EXTREME session leave the NORMAL timeout at
+the 30-s cap: on the radio stand a lost chat frame was retried 37 s
+later, and 16 clean NORMAL exchanges afterwards still budgeted 14-19 s
+for a reply that comes in about 1 s.
 
 **Carrier sense on the boards** (`cport/src/csense.c`, tested by
 `make cstest`) has two detectors.
@@ -630,7 +654,12 @@ is noise humped at 1-2.5 kHz, and the receiver's carrier finder took
 the EXTREME preamble's own comb tones for an interfering carrier and
 notched them mid preamble ([phy.md](phy.md#interference-handling)).
 With preamble blocks kept out of the finder, the same recording decodes
-60/60.
+60/60. The same finder later cost a radio-stand message its first
+transmission: B keyed a queued "hello!" 0.18 s after its own ack (the
+station's turnaround/2 gap), the ack's data had kept a comb bin on, and
+over the radios the tilted comb (one tone at 0.35 of the band) slipped
+past the first version of that guard. A tone-count guard fixed both
+(2026-12-02).
 
 **What it is not.** The identity lives in the board's RAM like every
 setting, so a host sets it at every attach (`--callsign`, or the

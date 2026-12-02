@@ -422,7 +422,8 @@ def main():
     args = ap.parse_args()
 
     use_c = not args.no_c
-    if use_c and not C_BIN.exists():
+    if use_c:   # ALWAYS rebuild (seconds): a harness older than rx_stream.c
+        # measures the old receiver and an A/B of a change reads "identical"
         subprocess.run(["make", "-C", str(ROOT / "cport"), "interfrx"], check=True,
                        capture_output=True)
     os.environ["INTERF_TMP"] = os.environ.get("INTERF_TMP",

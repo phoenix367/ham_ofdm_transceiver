@@ -69,6 +69,22 @@ Everything runs through the local venv (`./venv/bin/python`); install deps with
   12 kHz WAV per board, silence where it was not listening, plus a JSON
   of gaps and board events. Needs the radio firmware. It holds the
   boards' USB, so traffic goes through `--send`.
+- `./venv/bin/python host/msg_stress.py [--count N] [--seed S] [--target
+  peer|own|both] [--ceiling R] [--tap PREFIX] [--json PATH]` -- the
+  two-board MESSAGE STRESS test: each station submits N short messages
+  at random intervals, each one INSIDE a frame already on the air --
+  the peer's (it rides on the reply) or its own ACK, sent with nothing of
+  its own pending (it goes out back to back, the exchange the EXTREME
+  receiver once lost to its own carrier finder). Frames are seen as the
+  board's tx counter rising and bounded by the rung's shortest frame;
+  the summary counts the back-to-back keyings. PASS = every message delivered
+  byte-identical, in order, once, none dropped; timeouts and
+  retransmissions are reported, and `--strict` fails on them too -- use
+  it for a receiver change, because ARQ recovers a lost frame and the
+  plain verdict cannot see one (the 2026-12-02 receiver loses 3 of 15
+  frames on seed 2's recordings and would still "deliver"). Default rung
+  ceiling 0 (EXTREME, ~7 min for 6 each way); restores the full ladder
+  after. Needs both boards and no console holding them.
 - `./venv/bin/python tools/baofeng/band_response.py RX_PREFIX_BOARD --f1 100
   --f2 4500 --ms 8000 --lead-ms 1500 -o PNG` -- the END-TO-END radio path
   (board -> Baofeng -> Baofeng -> board) from a test chirp recorded with
@@ -292,7 +308,15 @@ Cross-module invariants that are easy to break:
   rule gates the sampling (`rto_ambiguous` set on timeout) and a timeout
   doubles `rto_backoff` until a clean exchange resets it. Do not smooth
   the air-time term, and do not sample an exchange that followed a
-  retransmission.
+  retransmission. The overhead is learned PER MODE (`rto_srtt[mode]`,
+  under the slower of the exchange's two frames, `rto_mode_of`); the
+  backoff stays shared. It is mostly the two decode latencies -- ~0.5 s
+  for a NORMAL exchange, seconds at EXTREME -- and one shared estimate
+  let the EXTREME stress runs leave the radio stand's NORMAL timeouts at
+  the 30-s `RTO_MAX_SLACK`: a lost chat frame retried 37 s later, and
+  16 clean NORMAL exchanges afterwards still budgeting 14-19 s for a
+  reply that comes in ~1 s (Karn keeps post-timeout exchanges from
+  teaching it). `test_link` "rto per mode" fails on a shared estimate.
 - File transfers are DEFLATEd whole before splitting into parts
   (`demoapp/app.c`, magic 0x04 vs 0x03; the part index and count are
   16-bit LE — the byte-indexed 0x01/0x02 envelope is still RECEIVED
@@ -531,9 +555,66 @@ Cross-module invariants that are easy to break:
   `test_stream` pins engage-before-frame, decode and release.
   A PREAMBLE BLOCK TEACHES THE STREAMING FINDER NOTHING
   (`block_summary`): a block with >= 1/2 of its band in one comb mask
-  at some shift AND no bin holding 1/3 of it skips both the ON history
-  and `ravg` (the second clause keeps a carrier that sits on a mask bin
-  countable -- drop it and such a carrier is never notched). The 2/3
+  at some shift AND that mask's SECOND strongest tone (a run of
+  adjacent mask bins, three wide) holding >= 1/8 of it
+  (`COMB_TONE2_DEN`) skips both the ON history and `ravg`. The second
+  clause keeps a carrier countable: it fills ONE tone, and the shift
+  search can always centre a tone on it, so every carrier inside the
+  comb's reach looks like half-the-band-in-a-mask at some shift. Its
+  first form, "no BIN holds 1/3 of the band", failed both ways and is
+  gone: over the two FM radios the comb arrives TILTED (0.36/0.29/0.20/
+  0.15 of the comb, the strongest 0.35 of the band), so every preamble
+  block was counted again (below); and a strong carrier BETWEEN two bins
+  (~0.4 of it in each) 2-6.7 dB over the band's noise never reached the
+  finder. "No bin holds 1/2" would fix the radio and lose that carrier at
+  every strength -- `test_stream` "carrier between two bins" fails it.
+  The second tone is >= 0.27 of the comb on the stand; it takes a
+  ~8 dB-per-tone tilt to fall under 1/8. Cost +200 B of the radio image
+  (see CALLSIGN BEACON). THE RADIO CASE (2026-12-02): a station keys a
+  queued message turnaround/2 = 0.15 s after its own ack, the receiver
+  hears 0.58 s between two EXTREME frames, and the ack's data had kept
+  comb bin 48 ON 110 of the finder's 120 history blocks; through the
+  counted preamble its neighbours' `ravg` decayed below 1/8 of its own,
+  the modulated-comb exemption lapsed ~2 s in, EXTREME's finder notched
+  1125-2250 Hz and reset its weak region, the commit came 1.67 s late
+  with the wrong shift, header CRC -- the message went through on the
+  retransmission 8.4 s later. A host replay with `interf_rx` HIDES it:
+  it keeps NORMAL active from sample 0, NORMAL's finder notches first and
+  EXTREME survives. On the board the receiver of a no-data ack has
+  nothing to send, and `my_req` (which `follow_rung` follows) moves only
+  when the station BUILDS a frame (`st_rx_request`), so it listened on
+  EXTREME alone through the second frame -- replay a back-to-back
+  failure with EXTREME alone. `test_stream` "an EXTREME frame 0.58 s
+  after the peer's previous one, tones tilted as over the radios" (a
+  one-pole 1-kHz low-pass gives the radio's shares) loses the second
+  frame at all 3
+  leads with the one-bin test. Measured with the count: the stand
+  recording decodes on every receiver schedule with 0 notches, 19 of 20
+  stored stand recordings (both 11-29 humped ones included) replay
+  event-for-event identically, `make zcab` is identical line for line,
+  the EXTREME tone/preamble sweep rows are identical to the one-bin
+  test's -- and `interference.py --quick` showed what the one-bin test
+  had cost: the CW row at ISR +3 dB lost 20 % (carrier notched in 88 %
+  of frames, ISR at 10 % PER +1.5 dB) where the receiver before it and
+  the count both lose 0 % with every carrier notched (that sweep's
+  carriers are at random frequencies; 12 % of them never reached the
+  finder at that level, presumably the split-bin case). ON THE BOARDS
+  (flashed 2026-12-02): the same exchange keyed 0.18 s apart again,
+  "hello!" delivered on its first transmission (35.0 s after the submit
+  vs 66.6 s and a timeout before), 0 timeouts either side, A's beacon 2
+  events 0 failed; the old receiver still loses that frame on the new
+  recording (4 notch changes) -- the hardware control. The reach was
+  WIDER than one station keying twice (`host/msg_stress.py`): a board
+  cuts its own transmission out of its input, so the peer's frames
+  before and after OUR reply are adjacent there as well. On two stress
+  runs' recordings the old receiver lost 1 of 15 frames with no station
+  keying twice (seed 1) and 3 of 15 with B keying twice 0.19 s after its
+  ack (seed 2); the count decoded every one, and both runs delivered
+  12/12 on the boards with 0 timeouts and 0 retransmissions. The 11-29
+  "identical line for line" below was not true of the one-bin
+  receiver; `interference.py` built `interf_rx` only when it was
+  MISSING, so a stale harness A/Bs the old receiver against itself.
+  It now rebuilds on every run. The 2/3
   guard above assumed idle blocks never light a comb bin; board A's idle
   input is noise humped at 1-2.5 kHz (2x the band mean), its 1875/2250
   Hz bins read ON in 44-55 % of idle blocks, idle + tone field crossed
@@ -543,7 +624,8 @@ Cross-module invariants that are easy to break:
   after: A's recording 60/60 (38 before), 0 notch requests (35); the
   interference sweep (quick, and EXTREME tone/preamble rows) and `make
   zcab` identical line for line -- low-SNR preamble blocks never trip
-  the gate. `test_stream` "a strong EXTREME preamble over idle noise
+  the gate (NOT true of the quick CW row, see above: re-measured
+  2026-12-02). `test_stream` "a strong EXTREME preamble over idle noise
   humped on its comb" fails against the old finder (5/8). The hump is
   INTERMITTENT (present at 22:27 after ~85 min up, flat 0.98x after the
   reflash): a stand rerun that hears 60/60 proves nothing unless A's
@@ -585,7 +667,12 @@ Cross-module invariants that are easy to break:
     ... (unaddressed suites)", 93e60606 / 839 frames at introduction,
     7c04538a / 840 since the unanswered-window probe -- deliberate: the
     one extra frame is that probe in `test_burst_owns_its_message`, and
-    with it disabled the pin reads 93e60606 again). A station change
+    with it disabled the pin reads 93e60606 again -- and e7c63a5e / 840
+    since the per-mode reply timer, also deliberate: the seq-jump
+    suite's dead-link retries fall to EXTREME and now start from
+    EXTREME's own bootstrap budget, which moves when later frames are
+    built; every printed figure is unchanged, and with one shared
+    estimate the pin reads 7c04538a again). A station change
     that moves it changed unaddressed behaviour -- deliberate or not,
     say which; add new tests AFTER the pin line, or the hash moves for
     no behavioural reason.
@@ -676,9 +763,14 @@ Cross-module invariants that are easy to break:
   * The radio image's flash went 125528 -> 130240 B of the 131072-B
     sector 0 with this and the finder fix (`arm-none-eabi-size`):
     832 B left then, 256 B after the frame CRC and the bulk delivery
-    report (130816 B), 232 B since the radio boot defaults (130840 B).
-    The next feature will need the linker region
-    widened past sector 0, which changes the flashing procedure.
+    report (130816 B), 232 B since the radio boot defaults (130840 B),
+    32 B since the tone-count preamble guard (131040 B), 232 B again
+    since the per-mode reply timer and the hearable-rung rule (130840
+    B: the timer's array copies came out 200 B smaller than the field
+    copies they replaced), 88 B since the chat delivery marks' status
+    fields (130984 B). The next feature will likely need the
+    linker region widened past sector 0; `ab_flash` erases whatever
+    the ELF covers, but `backup-flash`/`restore-flash` assume one sector.
   * No station frame: the `test_link` frame-hash pin is unchanged.
   * MEASURED on the wire (2026-11-29): rung-0 beacons at +16.2 dB
     across net keys both ways; a 20 kB file byte-exact with IDs between
@@ -1007,8 +1099,9 @@ Cross-module invariants that are easy to break:
     kicked probe carries no traffic, and the gate silently swallowed
     it -- measured, a held broadcast probed 180 s with tx_frames 0.
   * The rung DECIDES WHETHER THE PEER IS LISTENING AT ALL, because
-    active modes follow the negotiated rung (`follow_rung`) and decay
-    to EXTREME-only after `RX_STALE_S` of silence. So the default
+    active modes follow the negotiated rung (`follow_rung`), and the
+    request decays toward EXTREME (one rung per `RX_STALE_S` of
+    silence, charged when the station next BUILDS a frame). So the default
     (0xFF) is `ctl_tx_rung()` -- the rung we would send the peer a
     frame at, which IS the peer's own request and therefore the one
     rung it is certainly receiving on. Do NOT floor it: an earlier
@@ -1409,7 +1502,21 @@ Cross-module invariants that are easy to break:
   have confirmed the change, and the link would oscillate. Measured on
   the wire: both boards idle on EXTREME alone (one detector), and after
   the ladder climbed to my_req 9/7 they listen on NORMAL+EXTREME, with
-  cap_overruns 0 throughout.
+  cap_overruns 0 throughout. The other half of the contract is the
+  SENDER's: `my_req` moves only when the station builds a frame, so a
+  silent receiver keeps listening on its last request's mode while the
+  sender's view of that request decays one rung per 90 s. Every rung
+  the sender picks on its own -- that decay, the 2-loss drop, the cap
+  from the peer's report, the class margin -- goes through `link.c`
+  `hearable` (twin `link.py` `_hearable`): held at the lowest rung of
+  the requested mode, EXTREME only when the controller says 0. Measured
+  without it (radio stand, 2026-12-02): 15.4 min after the last
+  exchange a rung-12 request had decayed to rung 2, ROBUST; the
+  receiver on NORMAL+EXTREME logged 8 failed NORMAL headers on the
+  frame, its own reply (request now decayed to 0) went out at ROBUST to
+  a peer by then on EXTREME alone, and nothing got through until a
+  4-loss drop reached EXTREME. demoapp opens all three modes and could
+  not show it; the parity trace pins the rule in both twins.
 - A RAM bench inherits the machine state of the firmware it displaces,
   and the M7 vector table lives in CACHED SRAM. `vectors_set`/
   `vectors_install` (`cport/target/vectors.c`) MUST clean by MVA
@@ -1863,7 +1970,7 @@ Cross-module invariants that are easy to break:
     field failure: v2 drops the holed part and delivers every status
     frame, and v1, as the control, delivers it corrupted.
   * Cost: +64 B of the radio image (130304 of the 131072-B sector 0).
-- BULK DELIVERY REPORT (status frame bytes 49-60, `UP_STATUS_LEN` 61;
+- BULK DELIVERY REPORT (status frame bytes 49-60, `UP_STATUS_LEN` 61, 69 since the chat marks;
   `station.stats.msgs_acked[3]` / `msgs_dropped[3]`,
   `station_tx_progress` / `station_rx_progress`; console "transfer
   view" in `demoapp/app.c`). `q_bulk` drops when a message STARTS
@@ -1887,6 +1994,20 @@ Cross-module invariants that are easy to break:
   * Cost: +512 B of the radio image, 130816 of the 131072-B sector 0:
     256 B left.
   * The frame hash pin is unchanged.
+  * CHAT DELIVERY MARKS (2026-12-03): the same report for the other two
+    classes -- `ctl_acked`/`ctl_dropped`/`inter_acked`/`inter_dropped`
+    at status bytes 61-68 (`msgs` decoded flag, Python `"msgs"`), and
+    the console's full-screen view marks every sent chat line `◷` queued
+    / `↑` on the air / `✓` delivered / `✗` failed (`tui_msg(..., mark)`
+    returns an id, `tui_msg_state` moves it; `app.c` `mq_*`). Queued ->
+    on the air reads the interactive queue depth, gated 1 s after the
+    submit because a status frame can predate the submit; a refusal is
+    the board's `submit refused` log line, taken as our newest submit
+    when the last submit was interactive. Plain mode prints nothing new.
+    Measured over the virtual channel in a pty (pyte): `◷` -> `↑` 1.0 s
+    -> `✓` 6 s; peer killed: `↑` -> `✗` at the retransmission limit,
+    status `dropped 1`. Cost +144 B of the radio image (130984 B: 88 B
+    left in sector 0).
   * ON THE BOARDS (flashed 2026-12-01, both report `framing v2`): the
     audio tap at 5 ms reads gave 0 resyncs and 0 CRC errors on both new
     readers. The OLD readers' losses now arrive as REFUSED frames:

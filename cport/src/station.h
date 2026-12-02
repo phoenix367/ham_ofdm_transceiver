@@ -164,6 +164,8 @@ typedef struct {
  * estimator should learn (13/34 windows timed out at the learned 1.2 s
  * budget on the 68 kB stand run; the acks arrived ~5 s later). */
 #define RTO_STREAM_COMMIT_S 5.0
+/* reply-timer overhead estimates, one per link mode (link_mode_t) */
+#define ST_RTO_MODES 3
 
 /* One acknowledgment covers a whole window, so a single transmission
  * must never outlast a plausible fade -- everything in it is exposed
@@ -447,8 +449,8 @@ typedef struct {
     st_btx_t btx;
     int btx_poison;
     st_brx_t brx;
-    double rto_srtt, rto_rttvar, rto_backoff;
-    int rto_have, rto_ambiguous;
+    double rto_srtt[ST_RTO_MODES], rto_rttvar[ST_RTO_MODES], rto_backoff;
+    int rto_have[ST_RTO_MODES], rto_ambiguous;
     int peer_lost, streak;
     double last_cfo_hz;
     int has_cfo;
@@ -531,9 +533,21 @@ typedef struct {
      * term stays exact and only the overhead is smoothed, RFC 6298
      * style, with Karn's rule (no sample from an exchange that involved
      * a retransmission) and exponential backoff on loss.
-     * turnaround + timeout_margin remain the bootstrap value. */
-    double tx_end_t, rto_air_est, rto_srtt, rto_rttvar, rto_backoff;
-    int rto_have, rto_pending, rto_ambiguous;
+     * turnaround + timeout_margin remain the bootstrap value.
+     *
+     * The overhead is learned PER MODE (index link_mode_t; an exchange
+     * counts under the slower of its two frames' modes, rto_mode): it
+     * is dominated by the two decode latencies, ~0.5 s for a NORMAL
+     * exchange and several seconds at EXTREME, where the end-of-frame
+     * commit alone blocks ~2.3 s. One shared estimate let an EXTREME
+     * session leave a NORMAL timeout at RTO_MAX_SLACK -- measured on the
+     * radio stand: retries 37 s apart for replies that arrive in ~1 s,
+     * and still a 14-19 s budget after 16 clean NORMAL exchanges (Karn
+     * keeps the post-timeout exchanges from teaching it). The backoff
+     * stays shared: it answers "a reply went missing", not a latency. */
+    double tx_end_t, rto_air_est, rto_backoff;
+    double rto_srtt[ST_RTO_MODES], rto_rttvar[ST_RTO_MODES];
+    int rto_have[ST_RTO_MODES], rto_mode, rto_pending, rto_ambiguous;
 
     /* retransmission limit and hold-off (ST_MAX_TRIES, ST_HOLD_MAX_X) */
     int max_tries;      /* per frame; 0 = unlimited */
