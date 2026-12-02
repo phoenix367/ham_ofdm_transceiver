@@ -553,6 +553,13 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
             int d, l;
             s.bulk_acked = (uint16_t)m->st->stats.msgs_acked[QOS_BULK];
             s.bulk_dropped = (uint16_t)m->st->stats.msgs_dropped[QOS_BULK];
+            s.ctl_acked = (uint16_t)m->st->stats.msgs_acked[QOS_CONTROL];
+            s.ctl_dropped =
+                (uint16_t)m->st->stats.msgs_dropped[QOS_CONTROL];
+            s.inter_acked =
+                (uint16_t)m->st->stats.msgs_acked[QOS_INTERACTIVE];
+            s.inter_dropped =
+                (uint16_t)m->st->stats.msgs_dropped[QOS_INTERACTIVE];
             station_tx_progress(m->st, &d, &l);
             s.tx_done = (uint16_t)d;
             s.tx_len = (uint16_t)l;

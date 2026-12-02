@@ -230,6 +230,10 @@ int main(void)
         in.tx_len = 3200;
         in.rx_done = 400;
         in.rx_len = 3184;
+        in.ctl_acked = 3;
+        in.ctl_dropped = 4;
+        in.inter_acked = 65534;
+        in.inter_dropped = 6;
         n = up_encode_status(&in, exact, (int)sizeof(exact));
         memset(&out3, 0, sizeof(out3));
         check("status encodes into UP_FRAME_LEN(UP_STATUS_LEN) exactly",
@@ -277,6 +281,18 @@ int main(void)
                   && o43.bulk_acked == 65535 && o43.bulk_dropped == 2
                   && o43.tx_done == 1600 && o43.tx_len == 3200
                   && o43.rx_done == 400 && o43.rx_len == 3184);
+            /* control / interactive delivery: four u16 at 61..68, all
+             * or none; a 61-byte frame is the firmware before them */
+            check("control and interactive delivery counters round-trip",
+                  up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
+                                   &o43) == 0 && o43.msgs == 1
+                  && o43.ctl_acked == 3 && o43.ctl_dropped == 4
+                  && o43.inter_acked == 65534 && o43.inter_dropped == 6);
+            check("a 61-byte status decodes, message delivery absent",
+                  up_decode_status(exact + UP_HDR_LEN, 61, &o43) == 0
+                  && o43.msgs == 0 && o43.inter_acked == 0
+                  && o43.inter_dropped == 0 && o43.xfer == 1
+                  && o43.rx_len == 3184);
             check("a 49-byte status decodes, bulk delivery absent",
                   up_decode_status(exact + UP_HDR_LEN, 49, &o43) == 0
                   && o43.xfer == 0 && o43.bulk_acked == 0

@@ -121,6 +121,10 @@ int up_encode_status(const up_status_t *st, uint8_t *out, int out_cap)
         put_u16(q + 55, st->tx_len);
         put_u16(q + 57, st->rx_done);
         put_u16(q + 59, st->rx_len);
+        put_u16(q + 61, st->ctl_acked);
+        put_u16(q + 63, st->ctl_dropped);
+        put_u16(q + 65, st->inter_acked);
+        put_u16(q + 67, st->inter_dropped);
         return up_encode(UP_EVT_STATUS, q, UP_STATUS_LEN, out, out_cap);
     }
 }
@@ -337,5 +341,11 @@ int up_decode_status(const uint8_t *payload, int len, up_status_t *out)
     out->tx_len = out->xfer ? get_u16(payload + 55) : 0;
     out->rx_done = out->xfer ? get_u16(payload + 57) : 0;
     out->rx_len = out->xfer ? get_u16(payload + 59) : 0;
+    /* control / interactive delivery: all four or none */
+    out->msgs = len >= 69;
+    out->ctl_acked = out->msgs ? get_u16(payload + 61) : 0;
+    out->ctl_dropped = out->msgs ? get_u16(payload + 63) : 0;
+    out->inter_acked = out->msgs ? get_u16(payload + 65) : 0;
+    out->inter_dropped = out->msgs ? get_u16(payload + 67) : 0;
     return 0;
 }

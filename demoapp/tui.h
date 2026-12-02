@@ -59,11 +59,31 @@ int tui_active(void);
  * after this call); TUI_SYS ends a classification. */
 void tui_kind(int kind);
 
+/* A sent message's delivery mark, shown right after its time the way a
+ * messenger shows its ticks: queued (in the station's queue), sending
+ * (on the air, awaiting the peer's acknowledgment), delivered (the peer
+ * holds all of it), failed (given up on, or refused). One character
+ * each -- see MARK_* in tui.c. */
+enum {
+    TUI_MS_NONE,        /* no mark (received messages, untracked ones) */
+    TUI_MS_QUEUED,
+    TUI_MS_SENDING,
+    TUI_MS_DELIVERED,
+    TUI_MS_FAILED
+};
+
 /* A chat message, sent (TUI_TXMSG) or received (TUI_RXMSG), from `who`.
  * The text is sanitised (control characters, invalid UTF-8) except that
  * a newline breaks the line; a payload that is mostly not text shows as
- * its size. */
-void tui_msg(int kind, const char *who, const uint8_t *text, int len);
+ * its size. `mark` (TUI_MS_*) is the delivery mark it starts with; with
+ * one, the return value is an id for tui_msg_state(), else 0 (always 0
+ * when the full-screen mode is not active). */
+int tui_msg(int kind, const char *who, const uint8_t *text, int len,
+            int mark);
+
+/* Move message `id`'s mark to `mark`. An id no longer in the scrollback
+ * is ignored. Written to the log file as its own line. */
+void tui_msg_state(int id, int mark);
 
 /* The longest line the input field holds: bytes of UTF-8 with every
  * collapsed paste expanded. A tui_line() buffer needs one more. */

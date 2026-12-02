@@ -881,6 +881,10 @@ every delivered file part as garbage.
 | 55 | `tx_len` | u16le | its length; 0 = none in flight |
 | 57 | `rx_done` | u16le | the bulk message being **received**: bytes held |
 | 59 | `rx_len` | u16le | its length: exact once a burst's last fragment is in, fragments × fragment size (an upper bound) before; 0 for a stop-and-wait transfer, which carries no length |
+| 61 | `ctl_acked` | u16le | control-class messages the peer acknowledged **whole**, since boot; wraps like `bulk_acked` |
+| 63 | `ctl_dropped` | u16le | control-class messages given up on; wraps likewise |
+| 65 | `inter_acked` | u16le | interactive-class (chat) messages the peer acknowledged **whole**; wraps likewise |
+| 67 | `inter_dropped` | u16le | interactive-class messages given up on; wraps likewise |
 
 Minimum decodable length: **32**. Decoding rules for shorter frames
 (older firmware):
@@ -899,6 +903,9 @@ Minimum decodable length: **32**. Decoding rules for shorter frames
   decoder clears `xfer` (a decoded-only flag), Python's `decode_status`
   gives `"xfer": None`. A host MUST then say it cannot see delivery
   rather than show zeros as progress.
+- `len` < 69: the four control/interactive delivery fields are ABSENT --
+  all or none. The C decoder clears `msgs`, Python gives `"msgs": None`.
+  Same rule: no delivery shown rather than zeros.
 
 A message can leave the queues WITHOUT arriving. When `dropped`
 rises, the station gave up on one, and the same moment produces an
@@ -916,6 +923,17 @@ message at a time. While the head of that FIFO is in flight, `tx_done`
 / `tx_len` (matched by length) is its progress. The reference console
 does exactly this (`demoapp/app.c` "transfer view"). Counters that go
 BACKWARDS mean the station restarted, with whatever it held.
+
+The same holds per class for **control** and **interactive** messages
+(`ctl_*`, `inter_*`): each class is sent in queue order, one message at
+a time, so a FIFO of what the host submitted in that class retires one
+entry per counter step. Before that, the class's queue depth tells
+waiting from on the air: the oldest `submitted - q_inter` are no longer
+queued. Allow for a status frame that left the device before the submit
+was processed (the reference console waits 1 s before reading a
+message as on the air). A refused submit comes back as an `EVT_LOG`
+line starting `submit refused`. The reference console's chat delivery
+marks (`demoapp/app.c` "chat delivery marks") work this way.
 
 `snr_q8` = −25344 is a sentinel (`LC_SNR_NONE`), emitted whenever no
 SNR sample younger than 60 s exists -- at boot and whenever the peer has

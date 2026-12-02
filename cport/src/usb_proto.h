@@ -347,6 +347,15 @@ typedef struct {
                               * held, its length (station_rx_progress:
                               * an upper bound until a burst's last
                               * fragment, 0 for stop-and-wait) */
+    /* MESSAGE DELIVERY for the other two classes: the bulk pair's twins,
+     * so a host can show each chat (interactive) or control message as
+     * delivered or failed the way it shows file parts -- a FIFO of what
+     * it submitted, retired one per counter step, each class sent in
+     * queue order one message at a time. Absent from an older
+     * firmware's frame, all four or none: decoders then clear `msgs`. */
+    uint8_t  msgs;           /* decoded only: 1 = the four below were sent */
+    uint16_t ctl_acked, ctl_dropped;     /* wrap at 2^16, like bulk_* */
+    uint16_t inter_acked, inter_dropped;
 } up_status_t;
 
 /* "no reading" -- must equal TEMP_Q8_NONE in src/temp.h */
@@ -359,7 +368,7 @@ typedef struct {
  * refused the frame, and the board simply stopped pushing status --
  * enumeration and commands all still worked, which is what made it
  * look like a firmware hang rather than an arithmetic slip. */
-#define UP_STATUS_LEN 61
+#define UP_STATUS_LEN 69
 
 /* the status frame carried no rung_now (firmware older than this field) */
 #define UP_RUNG_ABSENT ((int8_t)-128)

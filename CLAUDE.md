@@ -767,7 +767,8 @@ Cross-module invariants that are easy to break:
     32 B since the tone-count preamble guard (131040 B), 232 B again
     since the per-mode reply timer and the hearable-rung rule (130840
     B: the timer's array copies came out 200 B smaller than the field
-    copies they replaced). The next feature will likely need the
+    copies they replaced), 88 B since the chat delivery marks' status
+    fields (130984 B). The next feature will likely need the
     linker region widened past sector 0; `ab_flash` erases whatever
     the ELF covers, but `backup-flash`/`restore-flash` assume one sector.
   * No station frame: the `test_link` frame-hash pin is unchanged.
@@ -1969,7 +1970,7 @@ Cross-module invariants that are easy to break:
     field failure: v2 drops the holed part and delivers every status
     frame, and v1, as the control, delivers it corrupted.
   * Cost: +64 B of the radio image (130304 of the 131072-B sector 0).
-- BULK DELIVERY REPORT (status frame bytes 49-60, `UP_STATUS_LEN` 61;
+- BULK DELIVERY REPORT (status frame bytes 49-60, `UP_STATUS_LEN` 61, 69 since the chat marks;
   `station.stats.msgs_acked[3]` / `msgs_dropped[3]`,
   `station_tx_progress` / `station_rx_progress`; console "transfer
   view" in `demoapp/app.c`). `q_bulk` drops when a message STARTS
@@ -1993,6 +1994,20 @@ Cross-module invariants that are easy to break:
   * Cost: +512 B of the radio image, 130816 of the 131072-B sector 0:
     256 B left.
   * The frame hash pin is unchanged.
+  * CHAT DELIVERY MARKS (2026-12-03): the same report for the other two
+    classes -- `ctl_acked`/`ctl_dropped`/`inter_acked`/`inter_dropped`
+    at status bytes 61-68 (`msgs` decoded flag, Python `"msgs"`), and
+    the console's full-screen view marks every sent chat line `◷` queued
+    / `↑` on the air / `✓` delivered / `✗` failed (`tui_msg(..., mark)`
+    returns an id, `tui_msg_state` moves it; `app.c` `mq_*`). Queued ->
+    on the air reads the interactive queue depth, gated 1 s after the
+    submit because a status frame can predate the submit; a refusal is
+    the board's `submit refused` log line, taken as our newest submit
+    when the last submit was interactive. Plain mode prints nothing new.
+    Measured over the virtual channel in a pty (pyte): `◷` -> `↑` 1.0 s
+    -> `✓` 6 s; peer killed: `↑` -> `✗` at the retransmission limit,
+    status `dropped 1`. Cost +144 B of the radio image (130984 B: 88 B
+    left in sector 0).
   * ON THE BOARDS (flashed 2026-12-01, both report `framing v2`): the
     audio tap at 5 ms reads gave 0 resyncs and 0 CRC errors on both new
     readers. The OLD readers' losses now arrive as REFUSED frames:
