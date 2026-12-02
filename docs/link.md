@@ -630,7 +630,12 @@ is noise humped at 1-2.5 kHz, and the receiver's carrier finder took
 the EXTREME preamble's own comb tones for an interfering carrier and
 notched them mid preamble ([phy.md](phy.md#interference-handling)).
 With preamble blocks kept out of the finder, the same recording decodes
-60/60.
+60/60. The same finder later cost a radio-stand message its first
+transmission: B keyed a queued "hello!" 0.18 s after its own ack (the
+station's turnaround/2 gap), the ack's data had kept a comb bin on, and
+over the radios the tilted comb (one tone at 0.35 of the band) slipped
+past the first version of that guard. A tone-count guard fixed both
+(2026-12-02).
 
 **What it is not.** The identity lives in the board's RAM like every
 setting, so a host sets it at every attach (`--callsign`, or the

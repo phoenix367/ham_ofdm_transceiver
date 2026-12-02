@@ -466,12 +466,18 @@ three mechanisms, each in the float model, the fixed model and the C port (the i
   an averaged bin/mean ratio ≥2.5 is a carrier candidate: our own comb
   is on for one tone field, a stranger's preamble train lights each bin
   2/3 of the time, noise never repeats. Streaming, a block that IS a
-  preamble's (half its band in one comb mask at some shift, no bin with
-  a third of it) is left out of that history altogether: on a board
-  whose idle noise is humped where the comb sits, idle blocks lit the
-  comb bins half the time and idle + tone field crossed 85 % -- the
-  finder notched our own comb mid preamble and lost the frame (27 of
-  60 EXTREME beacons on the stand). A candidate whose neighbour one
+  preamble's (half its band in one comb mask at some shift, and the
+  mask's second strongest tone holding at least 1/8 of it -- a carrier
+  fills one tone, a comb several) is left out of that history
+  altogether. Two inputs crossed 85 % without it, and the finder notched
+  our own comb mid preamble and lost the frame: a board whose idle
+  noise is humped where the comb sits (27 of 60 EXTREME beacons on the
+  stand), and a peer's frame keyed 0.58 s after its previous one, whose
+  data had kept a comb bin on (over the radios; the message went
+  through on the retransmission). The tone test is a count because the
+  radios tilt the comb: one tone carries 0.35 of the band, so the
+  earlier "no bin holds a third" test counted every preamble block. A
+  candidate whose neighbour one
   subcarrier away is on half the time at ≥1/8 of its power is a
   modulated comb (our own subcarriers, a peer's EXTREME frame) and is
   left alone. Its frequency inside the bin is the phase advance of that
