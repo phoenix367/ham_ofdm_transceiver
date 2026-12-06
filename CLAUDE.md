@@ -925,6 +925,28 @@ Cross-module invariants that are easy to break:
   * A large paste is ONE character of the input: PH0 (U+E000) + slot.
     PUA characters are refused when typed and replaced when pasted.
     History stores the paste between 0x1D marks, newlines as 0x1F.
+  * The layout FOLLOWS THE TERMINAL: every draw lays out again from
+    LINES/COLS, and KEY_RESIZE redraws at once.
+    - A status line wraps between FIELDS (runs of two or more spaces),
+      its next rows under the 8-column label. So a status VALUE must
+      not hold two spaces: the transfer lines' `%3.0f%%` pad was a field
+      break, and lost its padding for it.
+    - Short of rows, the panel gives every line its first row, then
+      completes the lines needing the fewest more. Top-first handed them
+      to the static identity line and cut a transfer's progress.
+    - `tui_cols()` is the width (progress bars are a fifth of it).
+    - Long FILE NAMES go through `app.c` `short_name()`: head, ellipsis,
+      tail with the extension, cut between UTF-8 characters. The status
+      panel's names follow the width (`name_cols()`, a third, 16-48). A
+      chat or event line is text once printed and cannot follow a later
+      resize, so it gets a fixed `LINE_NAME_COLS` (32). The transfer's
+      start line and the `stored as` path keep the full name. In plain
+      mode `short_name` returns the name unchanged: piped output stays
+      byte-identical.
+    - `scroll` counts rows at `chat_w`, the width the chat was last laid
+      out at. `add_line` counts a new line's rows at that width, and
+      `rescroll` moves the count to the new width, so a reader scrolled
+      back keeps the same text in view.
   Verify with a real pty and a terminal emulator, not by reading the
   code (pyte; it needs CSI S/T added, which ncurses uses to scroll).
 - `demoapp` at `--time-scale 25` outruns an 8-core host: protocol time is
