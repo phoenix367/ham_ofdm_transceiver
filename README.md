@@ -60,29 +60,36 @@ With a board attached, the PC only moves messages over USB.
 
 ### 0. Setting up
 
-`./bootstrap.sh` sets up a checkout in one go. It installs the missing apt
-packages (Ubuntu/Debian; it asks first), creates `./venv` at the versions
-pinned in `constraints.txt`, builds the C port and the demo console, and
-runs the C suites and the article checks. `--firmware` adds the ARM
-toolchain, QEMU, OpenOCD and the firmware's submodules, and builds the
-radio image. `--report` adds LaTeX for the technical report (mermaid-cli,
-for the diagrams, comes from npm; the script says how when it is missing).
-
-Or use the build container, which has all of it. It is Ubuntu 24.04 with
-the compilers the boards' firmware is built with:
+The build happens in a container, so it does not depend on the host OS;
+all the host needs is Docker. `./bootstrap.sh` builds the image the first
+time (Ubuntu 24.04, with the compilers the boards' firmware is built
+with), builds the checkout in it, and opens a shell there:
 
 ```bash
-./bootstrap.sh --docker --firmware    # build the image, then build and check the checkout in it
-docker/run.sh                         # a shell in it; the checkout is mounted at its own path
-docker/run.sh make -C cport radiofw   # or one command, from the current directory
-docker/run.sh --hw ./demoapp/build/ofdm_console --list   # with the host's /dev and network: the boards
-docker/run.sh --report make -C technical-report          # the image with LaTeX and mermaid-cli
+./bootstrap.sh                 # a shell in the build container, the demo console built
+./bootstrap.sh --firmware      # + the firmware's submodules and the radio image
+./bootstrap.sh --check         # + every C suite and the article checks
+./bootstrap.sh --hw            # all of the host's /dev and its network: the JTAG probe, flashing
+./bootstrap.sh --report        # the image with LaTeX and mermaid-cli, + the report PDF
 ```
 
-Files come out owned by you. Inside, `python` is the image's own venv
-(`/opt/venv`): type `python experiments/...` where these docs say
-`./venv/bin/python`. A host `./venv` is never used or touched. The image
-is 2.5 GB (the ARM newlib is most of it); the report image adds 2.6 GB.
+Run `./bootstrap.sh` again in another terminal for a second shell in the
+SAME container; the two-station demo below needs three. The container
+stops when its last shell exits. Files come out owned by you. Inside,
+`python` is the image's own venv (`/opt/venv`): type `python
+experiments/...` where these docs say `./venv/bin/python`. A host
+`./venv` is never used or touched. Anything built on the host that cannot
+run in the container is rebuilt there. On a Linux host the container
+reaches the boards over USB without `--hw` (your udev permissions
+apply); Docker Desktop on macOS and Windows passes no USB through. The
+image is 2.5 GB (the ARM newlib is most of it); the report image adds
+2.6 GB.
+
+`docker/run.sh COMMAND` runs one command in a container of its own
+(`docker/run.sh make -C cport radiofw`). `./bootstrap.sh --native` sets up
+an Ubuntu/Debian machine itself instead: the missing apt packages (it
+asks first), `./venv` at the versions pinned in `constraints.txt`, the
+build and the checks.
 
 ### 1. The Python model (no hardware)
 

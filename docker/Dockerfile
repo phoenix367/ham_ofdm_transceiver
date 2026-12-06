@@ -3,8 +3,9 @@
 # QEMU, OpenOCD). Target "report" adds LaTeX and mermaid-cli for
 # technical-report/.
 #
-#   docker/run.sh [--report] [--hw] [COMMAND...]    (builds on first use)
-#   ./bootstrap.sh --docker [--firmware] [--report]
+#   ./bootstrap.sh [--firmware] [--report] [--hw]   a shell in it (builds
+#                                                   it on first use)
+#   docker/run.sh [--report] [--hw] [COMMAND...]    a command in it
 #
 # Ubuntu 24.04 because the repository is developed and validated on it:
 # the same compilers (gcc 13.3, arm-none-eabi 13.2.1) and QEMU, so the
@@ -24,21 +25,25 @@ FROM ubuntu:24.04 AS dev
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8
 COPY bootstrap.sh requirements.txt constraints.txt /opt/ofdm-bootstrap/
-RUN /opt/ofdm-bootstrap/bootstrap.sh --steps system --firmware --yes \
+RUN /opt/ofdm-bootstrap/bootstrap.sh --native --steps system --firmware --yes \
  && rm -rf /var/lib/apt/lists/*
 ENV OFDM_VENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
     MPLBACKEND=Agg
-RUN /opt/ofdm-bootstrap/bootstrap.sh --steps venv \
+RUN /opt/ofdm-bootstrap/bootstrap.sh --native --steps venv \
  && rm -rf /root/.cache \
  && chmod -R a+rX /opt/venv
 # docker/run.sh runs as YOUR uid. Ubuntu's image has a user `ubuntu` at
 # 1000 and nothing else, so another uid has no passwd entry and the
 # default prompt would read "I have no name!"; this one names neither.
-# The safe.directory entry is for runs as a uid that does not own the
-# checkout (root), where git refuses it.
+# It also adds your host groups, which have no names in here, and
+# bash.bashrc's sudo hint runs `groups`, which complains about each one
+# ("cannot find name for group ID 984"): a .hushlogin in $HOME (/tmp, set
+# by run.sh) skips that hint. The safe.directory entry is for runs as a
+# uid that does not own the checkout (root), where git refuses it.
 RUN git config --system --add safe.directory '*' \
- && echo 'PS1="(ofdm-build) \w\$ "' >> /etc/bash.bashrc
+ && echo 'PS1="(ofdm-build) \w\$ "' >> /etc/bash.bashrc \
+ && touch /tmp/.hushlogin
 CMD ["bash"]
 
 # --- technical report: LaTeX + mermaid-cli -------------------------------
@@ -47,7 +52,7 @@ CMD ["bash"]
 # The pinned mermaid-cli is the one the committed diagrams were made with.
 FROM dev AS report
 ENV PUPPETEER_CACHE_DIR=/opt/puppeteer
-RUN /opt/ofdm-bootstrap/bootstrap.sh --steps system --report --yes \
+RUN /opt/ofdm-bootstrap/bootstrap.sh --native --steps system --report --yes \
  && apt-get update \
  && apt-get install -y --no-install-recommends nodejs npm \
         fonts-dejavu-core fonts-liberation \

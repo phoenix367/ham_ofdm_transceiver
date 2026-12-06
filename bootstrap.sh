@@ -1,26 +1,46 @@
 #!/usr/bin/env bash
-# bootstrap.sh -- set up the build environment for this repository.
+# bootstrap.sh -- the build environment for this repository.
 #
-#   ./bootstrap.sh              the Python model, the C port, the demo app
-#   ./bootstrap.sh --firmware   + the STM32 side: ARM toolchain, QEMU,
-#                               OpenOCD, the firmware's third-party trees
-#                               (~150 MB), the radio image
-#   ./bootstrap.sh --report     + LaTeX for technical-report/ (mermaid-cli
-#                               comes from npm, see below)
-#   ./bootstrap.sh --docker ... the same in the build container
-#                               (docker/run.sh) instead of on this machine
+#   ./bootstrap.sh            a shell in the BUILD CONTAINER (docker/): the
+#                             image is built when it is missing, the
+#                             checkout is built in it, then the shell.
+#                             Everything the repository builds runs in
+#                             there, whatever the host OS. Run it again in
+#                             another terminal for a second shell in the
+#                             SAME container (the two-station demo needs
+#                             three); it stops when its last shell exits.
+#   ./bootstrap.sh --native   set up THIS machine instead (Ubuntu/Debian)
 #
-# Steps, in this order; --steps picks some (e.g. --steps venv,build):
-#   system  install the missing apt packages (Ubuntu/Debian). Asks first;
-#           --yes does not.
-#   venv    ./venv with requirements.txt at the versions pinned in
-#           constraints.txt (--unpinned: whatever pip picks)
-#   deps    the firmware's git submodules (--firmware only)
-#   build   make -C cport (golden vectors + every C suite), make -C
-#           demoapp; the radio image with --firmware, the report PDF with
-#           --report
-#   check   the 44 bit-exact article checks; with --firmware one C suite
-#           on Cortex-M7 under QEMU
+# Both ways:
+#   --firmware   + the STM32 side: the firmware's git submodules (~150 MB)
+#                and the radio image; natively also the ARM toolchain,
+#                QEMU and OpenOCD, which the image always has
+#   --report     + the technical report PDF: the image with LaTeX and
+#                mermaid-cli; natively LaTeX, mermaid-cli from npm
+#   --check      + the checks (natively they run anyway)
+#   --steps LIST exactly these steps, e.g. --steps build,check
+# The container only:
+#   --hw         all of the host's /dev and its network: the JTAG probe,
+#                flashing, a bridge on the host. The boards' USB is
+#                passed without it (Linux hosts)
+#   --rebuild    rebuild the image first (after changing docker/ or the
+#                package lists below)
+#   --no-shell   build (and check) without the shell -- also what happens
+#                when not run on a terminal
+# Natively only:
+#   --yes        install the missing apt packages without asking
+#   --unpinned   pip installs the newest versions, not constraints.txt's
+#
+# Steps, in this order (the container runs deps,build by default;
+# natively all five run):
+#   system  the missing apt packages (natively)
+#   venv    ./venv at the versions pinned in constraints.txt (natively;
+#           the image has its own in /opt/venv)
+#   deps    the firmware's git submodules (--firmware)
+#   build   the golden vectors (when the model changed) and the demo
+#           console; the radio image (--firmware), the report (--report)
+#   check   every C suite and the 44 bit-exact article checks; one C suite
+#           on Cortex-M7 under QEMU (--firmware)
 # Each step only does what is missing, so re-running is cheap.
 #
 # The voice pipeline (voice/) has its own Python 3.10 venv and PyTorch:
@@ -46,8 +66,8 @@ PKG_REPORT="texlive-latex-base texlive-latex-recommended texlive-latex-extra
             texlive-fonts-recommended lmodern"
 MERMAID_CLI="@mermaid-js/mermaid-cli@11.12.0"
 
-FIRMWARE=false REPORT=false DOCKER=false YES=false UNPINNED=false
-STEPS="system,venv,deps,build,check"
+FIRMWARE=false REPORT=false NATIVE=false YES=false UNPINNED=false
+CHECK=false HW=false REBUILD=false NO_SHELL=false STEPS=
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 say()  { printf '\n== %s\n' "$*"; }
@@ -58,7 +78,11 @@ while [ $# -gt 0 ]; do
     case $1 in
         --firmware) FIRMWARE=true ;;
         --report)   REPORT=true ;;
-        --docker)   DOCKER=true ;;
+        --native)   NATIVE=true ;;
+        --check)    CHECK=true ;;
+        --hw)       HW=true ;;
+        --rebuild)  REBUILD=true ;;
+        --no-shell) NO_SHELL=true ;;
         --yes|-y)   YES=true ;;
         --unpinned) UNPINNED=true ;;
         --steps)    [ $# -ge 2 ] || die "--steps needs a list"
@@ -74,22 +98,43 @@ for s in ${STEPS//,/ }; do
         *) die "unknown step '$s' (system, venv, deps, build, check)" ;;
     esac
 done
+if [ -z "$STEPS" ]; then
+    if $NATIVE; then
+        STEPS=system,venv,deps,build,check
+    elif $CHECK; then
+        STEPS=deps,build,check
+    else
+        STEPS=deps,build
+    fi
+fi
 want() { case ",$STEPS," in *",$1,"*) return 0 ;; esac; return 1; }
 
-# --docker: the image already holds the system packages and the venv,
-# so only the steps that work on the checkout run in it.
-if $DOCKER; then
-    inner=()
+# The container: the image already holds the system packages and the
+# venv, so only the steps that work on the checkout run in it -- as this
+# script again, --native, since in there the container IS the machine.
+if ! $NATIVE; then
+    inner_steps=()
     for s in ${STEPS//,/ }; do
-        case $s in deps|build|check) inner+=("$s") ;; esac
+        case $s in deps|build|check) inner_steps+=("$s") ;; esac
     done
-    [ ${#inner[@]} -gt 0 ] || die "--docker runs deps/build/check; nothing to do"
-    args=(--steps "$(IFS=,; echo "${inner[*]}")")
-    $FIRMWARE && args+=(--firmware)
-    $REPORT && args+=(--report)
+    inner=("$ROOT/bootstrap.sh" --native)
+    if [ ${#inner_steps[@]} -gt 0 ]; then
+        inner+=(--steps "$(IFS=,; echo "${inner_steps[*]}")")
+    fi
+    $FIRMWARE && inner+=(--firmware)
+    $REPORT && inner+=(--report)
     run=("$ROOT/docker/run.sh")
     $REPORT && run+=(--report)
-    exec "${run[@]}" -- "$ROOT/bootstrap.sh" "${args[@]}"
+    $HW && run+=(--hw)
+    $REBUILD && run+=(--build)
+    if ! $NO_SHELL && [ -t 0 ] && [ -t 1 ]; then
+        if [ ${#inner_steps[@]} -gt 0 ]; then
+            run+=(--setup "$(printf '%q ' "${inner[@]}")")
+        fi
+        exec "${run[@]}" --session
+    fi
+    [ ${#inner_steps[@]} -gt 0 ] || die "nothing to do in the container"
+    exec "${run[@]}" -- "${inner[@]}"
 fi
 
 have_pkg() {
@@ -109,7 +154,7 @@ step_system() {
     if ! command -v dpkg-query >/dev/null 2>&1; then
         say "system packages: not a Debian/Ubuntu system"
         note "install the equivalents of: ${pkgs[*]}"
-        note "(or use the build container: ./bootstrap.sh --docker)"
+        note "(or use the build container: ./bootstrap.sh without --native)"
         return
     fi
     for p in "${pkgs[@]}"; do
@@ -128,8 +173,8 @@ step_system() {
         read -r -p "   install them with ${sudo:+sudo }apt-get? [y/N] " a
         [[ $a == [yY]* ]] || die "not installed; the later steps need them"
     fi
-    "${sudo[@]}" apt-get update
-    "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
+    ${sudo[@]+"${sudo[@]}"} apt-get update
+    ${sudo[@]+"${sudo[@]}"} env DEBIAN_FRONTEND=noninteractive \
         apt-get install -y --no-install-recommends "${missing[@]}"
 }
 
@@ -182,10 +227,24 @@ tally() {
          END {printf "%d suites: %d checks passed, %d failed\n", n, p, f}'
 }
 
+# Build outputs belong to the system that built them. The checkout is
+# shared between the host and the container, and a program linked on
+# one may not load on the other (another OS, a newer libc), while make
+# sees it up to date. A directory whose program cannot load is rebuilt.
+own_outputs() {
+    local dir=$ROOT/$1 bin=$ROOT/$1/$2
+    [ -e "$bin" ] && command -v ldd >/dev/null 2>&1 || return 0
+    if ! ldd "$bin" >/dev/null 2>&1 || ldd "$bin" 2>&1 | grep -q "not found"; then
+        note "$1 was built on another system: rebuilding it here"
+        make -C "$dir/.." --no-print-directory -s clean
+    fi
+}
+
 step_build() {
-    say "C port: golden vectors and every C suite"
-    quiet_make -C "$ROOT/cport"
-    note "$(tally <<<"$QUIET_LOG")"
+    own_outputs cport/build test_link
+    own_outputs demoapp/build ofdm_console
+    say "golden vectors (regenerated when gen_vectors.py changed)"
+    quiet_make -C "$ROOT/cport" src/rom_tables.h
     say "demo console"
     quiet_make -C "$ROOT/demoapp"
     note "$ROOT/demoapp/build/ofdm_console"
@@ -208,6 +267,10 @@ step_build() {
 }
 
 step_check() {
+    own_outputs cport/build test_link
+    say "C port: every C suite"
+    quiet_make -C "$ROOT/cport"
+    note "$(tally <<<"$QUIET_LOG")"
     say "Python model: the article's worked examples"
     "$VENV/bin/python" "$ROOT/experiments/verify_article.py" | tail -1
     if $FIRMWARE; then

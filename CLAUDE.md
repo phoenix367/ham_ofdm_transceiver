@@ -14,26 +14,38 @@ Pure NumPy/SciPy, no build step, no packaging.
 Everything runs through the local venv (`./venv/bin/python`); install deps with
 `./venv/bin/pip install -r requirements.txt -c constraints.txt`.
 
-- `./bootstrap.sh [--firmware] [--report] [--docker] [--steps ...]` -- set
-  up a checkout: apt packages (asks; `--yes`), `./venv` pinned by
-  `constraints.txt`, `make -C cport` + `demoapp`, the article checks;
-  `--firmware` adds the ARM toolchain/QEMU/OpenOCD, the submodules, the
-  radio image and one suite under QEMU. `docker/run.sh [--hw] [--report]
-  [CMD]` runs anything in the build container (Ubuntu 24.04, the checkout
-  mounted at its own path, your uid; `--hw` = host /dev + network for the
-  boards). Invariants: the apt package lists live ONLY in `bootstrap.sh`
-  (the Dockerfile runs it, so the image and a native setup cannot drift);
-  the container's venv is `/opt/venv`, named by `OFDM_VENV`, which
-  `cport/Makefile` reads for `gen_vectors.py` -- a host `./venv` was built
-  against the host's Python and must not be used in there, so inside it
-  is `python ...` where the commands below say `./venv/bin/python`.
-  `constraints.txt` is the pip freeze the golden vectors were validated
-  with: regenerating them under it must be byte-identical (it was, on a
-  fresh clone and in the image); a version bump is a change to check that
-  way, not a free upgrade. The image builds the radio firmware
+- `./bootstrap.sh [--firmware] [--report] [--check] [--hw] [--steps ...]`
+  -- a shell in the BUILD CONTAINER (docker/, Ubuntu 24.04; the checkout
+  mounted at its own path, your uid and groups): builds the image if
+  missing, builds the checkout in it (deps,build; `--check` adds every C
+  suite + the article checks), opens bash. Every terminal that runs it
+  joins the SAME container (`docker/run.sh --session`: one /tmp, so the
+  demo's driver and consoles meet); the last shell out removes it.
+  `--native` sets up the host instead (apt packages, `./venv` pinned by
+  `constraints.txt`, build, check). `docker/run.sh [--hw] [--report]
+  CMD` runs one command in a container of its own. USB (/dev/bus/usb,
+  bind-mounted so a re-enumerated board appears, cgroup rule c 189) is
+  passed by default on Linux hosts, so the consoles reach the boards;
+  `--hw` = all of /dev + host network (probe, flashing). The image has
+  /tmp/.hushlogin: bash.bashrc's sudo hint runs `groups`, which warns
+  about every host gid the image cannot name. Invariants: the apt
+  package lists live ONLY in `bootstrap.sh` (the Dockerfile runs it with
+  `--native` -- without it the script would try to start a container
+  inside the image build); the container's venv is `/opt/venv`, named by
+  `OFDM_VENV`, which `cport/Makefile` reads for `gen_vectors.py` -- a host
+  `./venv` was built against the host's Python and must not be used in
+  there, so inside it is `python ...` where the commands below say
+  `./venv/bin/python`. Build outputs belong to the system that built
+  them: the build step rebuilds `cport/build`/`demoapp/build` when their
+  program does not load (`ldd`), since make sees a host-built binary as up
+  to date. `constraints.txt` is the pip freeze the golden vectors were
+  validated with: regenerating them under it must be byte-identical (it
+  was, on a fresh clone and in the image); a version bump is a change to
+  check that way, not a free upgrade. The image builds the radio firmware
   byte-identical to the host's (same packaged arm-none-eabi), and the
   `report` image (mermaid-cli pinned at 11.12.0) re-renders every
-  committed diagram byte-identical.
+  committed diagram byte-identical. Both scripts run under macOS's bash
+  3.2 (tested in `bash:3.2`): no empty `"${arr[@]}"` under `set -u`.
 
 - `./venv/bin/python experiments/verify_article.py` — the test suite: 44 bit-exact
   checks against worked examples from the article (CRCs, Base38/QTH, conv-code
