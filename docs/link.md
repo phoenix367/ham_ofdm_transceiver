@@ -292,6 +292,31 @@ an in-progress bulk message at fragment boundaries (LC flag bit2 selects one
 of two reassembly buffers) — no head-of-line blocking behind a long
 transfer.
 
+**Long interactive messages use the burst engine** (C station,
+`burst_try_engage`).
+- **What qualifies:** an interactive message that needs more than one
+  stop-and-wait frame (27 B). It is burst like bulk: fragments sized by
+  the rung, a streamed window, one bitmap acknowledgment per window.
+- **Why:** stop-and-wait costs one acknowledgment per 27 bytes, whatever
+  the rung. Measured on the radio stand, a 1000-byte chat line took 38
+  data frames and 38 acks, 138.5 s. The same bytes as bulk took one
+  streamed window and one bitmap, 9.1 s.
+- **Priority still holds:**
+  - The chat engages before any queued bulk.
+  - A waiting control message keeps it on the stop-and-wait path.
+  - Behind a bulk burst already on the air it waits for that message,
+    as all priority traffic does (the next window follows each bitmap),
+    then goes ahead of the next bulk message.
+- **Started on the stop-and-wait path** (below `BURST_MIN_RUNG`, at
+  the EXTREME bootstrap): the burst takes it over from byte 0 behind a
+  sequence jump, as it does for bulk. A bulk message part-sent on that
+  path restarts too, because a burst reassembles in the peer's bulk
+  buffer.
+- **Counting:** delivery and give-up count under the message's own
+  class (`msgs_acked[QOS_INTERACTIVE]`), so a host's chat delivery
+  marks keep working. The receiver delivers it like any message (the
+  host already sees every delivery tagged bulk).
+
 **Ack rung cap.** A frame that carries no user data never goes above
 rung 7 (`ST_ACK_RUNG_MAX`, QPSK R1/2; Python `ACK_RUNG_MAX`). That covers
 no-data acks, bitmap acks and CAPS records. The cap is a min() with the

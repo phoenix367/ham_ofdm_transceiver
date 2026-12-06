@@ -193,6 +193,14 @@ static void burst_disengage(station_t *st)
     st->btx.id = id;
 }
 
+/* The message an engaged burst carries: cur_bulk, or cur_prio for a
+ * long INTERACTIVE message (btx.prio). Every burst path reads, releases
+ * and counts it through here. */
+static st_msg_t *btx_msg(station_t *st)
+{
+    return st->btx.prio ? &st->cur_prio : &st->cur_bulk;
+}
+
 /* Skip a sequence number (the give-up jump, station.h): the peer will
  * discard what it holds of our legacy messages, so every one in flight
  * starts over from its first byte. Never called with a fragment
@@ -202,7 +210,7 @@ static void seq_jump(station_t *st)
     st->seq = (st->seq + 1) & 3;
     if (st->cur_prio.active)
         st->cur_prio.off = 0;
-    if (st->cur_bulk.active && !st->btx.active)
+    if (st->cur_bulk.active && !(st->btx.active && !st->btx.prio))
         st->cur_bulk.off = 0;
 }
 
@@ -244,9 +252,10 @@ void msg_release_for_test(station_t *st)
 
 void station_abort_bulk(station_t *st)
 {
-    if (st->btx.active)          /* the peer may hold part of it */
-        st->btx_poison |= 1 << st->btx.id;
-    burst_disengage(st);
+    if (st->btx.active && !st->btx.prio) {
+        st->btx_poison |= 1 << st->btx.id;  /* the peer may hold part */
+        burst_disengage(st);
+    }
     /* the in-flight legacy fragment refers to the message being freed:
      * left active, its ack would advance a dead struct and release a
      * slot that a later message may already own */
@@ -263,7 +272,8 @@ int station_drop_traffic(station_t *st)
      * a sequence jump, makes it discard that -- after clearing the
      * pending fragment, whose old seq must not follow the jump */
     int partial = st->pending.active || st->cur_prio.off > 0
-                  || (st->cur_bulk.off > 0 && !st->btx.active);
+                  || (st->cur_bulk.off > 0
+                      && !(st->btx.active && !st->btx.prio));
 
     if (st->btx.active) {        /* ... and a burst it holds by its id */
         st->btx_poison |= 1 << st->btx.id;
@@ -376,6 +386,17 @@ static int q_ready(const station_t *st, int q)
     if (!st->qcount[q])
         return 0;
     return !addr_on(st) || st->qdst[q][st->qhead[q]] == st->peer_id;
+}
+
+/* Priority traffic that may go out ahead of an engaged burst. None
+ * while the burst carries the interactive message itself: it holds
+ * cur_prio, and what is queued waits behind it. */
+static int prio_ahead(const station_t *st)
+{
+    if (st->btx.active && st->btx.prio)
+        return 0;
+    return st->cur_prio.active || q_ready(st, QOS_CONTROL)
+           || q_ready(st, QOS_INTERACTIVE);
 }
 
 /* traffic for the ACTIVE peer (the transmit decision's view) */
@@ -1202,28 +1223,57 @@ static int caps_probe_wanted(station_t *st, double t)
     return 1;
 }
 
+static int payload_cap(const station_t *st, int rung_idx, double max_air_s);
+
+/* LONG INTERACTIVE MESSAGES ride the burst engine too. Stop-and-wait
+ * sends one 27-byte packet per acknowledgment, whatever the rung:
+ * measured on the radio stand, a 1000-byte chat line took 38 data frames
+ * and 38 acks, 138.5 s, where the same bytes as bulk took ONE streamed
+ * window and one bitmap, 9.1 s. So an interactive message that needs
+ * more than one stop-and-wait frame is burst when the engine is free --
+ * strict priority holds: it goes before bulk, and a waiting control
+ * message keeps it on the legacy path. While a BULK burst is engaged it
+ * stays legacy and preempts at fragment boundaries, as before. */
 static int burst_try_engage(station_t *st, int rung_idx)
 {
-    int n;
-    if (st->burst_window < 2 || st->btx.active || st->pending.active
-        || st->cur_prio.active || q_ready(st, 0) || q_ready(st, 1))
+    st_msg_t *m;
+    int n, prio = 0;
+    if (st->burst_window < 2 || st->btx.active || st->pending.active)
         return 0;
     if (rung_idx < BURST_MIN_RUNG)
         return 0;
-    if (!st->cur_bulk.active) {
+    if (!q_ready(st, QOS_CONTROL)
+        && (st->cur_prio.active ? st->cur_prio.qos == QOS_INTERACTIVE
+                                : q_ready(st, QOS_INTERACTIVE))) {
+        if (!st->cur_prio.active)
+            pop_msg(st, QOS_INTERACTIVE, &st->cur_prio);
+        if (st->cur_prio.len - st->cur_prio.off
+            <= payload_cap(st, rung_idx, QOS_MAX_AIR_S[QOS_INTERACTIVE]))
+            return 0;   /* (what is left of) it fits one frame */
+        prio = 1;
+    } else if (st->cur_prio.active || q_ready(st, QOS_CONTROL)
+               || q_ready(st, QOS_INTERACTIVE)) {
+        return 0;
+    }
+    m = prio ? &st->cur_prio : &st->cur_bulk;
+    if (!m->active) {
         if (!q_ready(st, QOS_BULK))
             return 0;
-        pop_msg(st, QOS_BULK, &st->cur_bulk);
+        pop_msg(st, QOS_BULK, m);
     }
     {
         int fs = burst_frag_size_for_rung(rung_idx);
-        n = (st->cur_bulk.len + fs - 1) / fs;
+        n = (m->len + fs - 1) / fs;
         if (n > BURST_MAX_FRAGS)
             return 0; /* too large for one transfer -> legacy fragments */
         st->btx.frag_size = fs;
-        st->btx.last_len = st->cur_bulk.len - (n - 1) * fs;
+        st->btx.last_len = m->len - (n - 1) * fs;
     }
-    if (st->cur_bulk.off > 0) {
+    if (m->off > 0 || (prio && st->cur_bulk.active && st->cur_bulk.off > 0)) {
+        /* (an interactive burst: a BULK message part-sent on the legacy
+         * path starts over too -- the burst's first block makes the peer
+         * discard the legacy bulk partial it holds in assembly[0], which
+         * a burst shares; the jump below resets both offsets) */
         /* The legacy path STARTED this message (the ladder climbed past
          * BURST_MIN_RUNG mid-message, typically right after an EXTREME
          * bootstrap). The burst resends it from byte 0, so the peer's
@@ -1236,6 +1286,7 @@ static int burst_try_engage(station_t *st, int rung_idx)
         seq_jump(st);
     }
     st->btx.active = 1;
+    st->btx.prio = prio;
     {   /* next transfer id, skipping any the peer may still hold a
          * partial of (btx_poison). All four suspect takes four
          * abandoned transfers in a row with no bitmap between them --
@@ -1443,7 +1494,7 @@ static int burst_send_stream(station_t *st, int rung_idx, int16_t *out,
                                | st->btx.n);
         payload[2] = (uint8_t)fs;
         {
-            const uint8_t *src = msg_data(st, &st->cur_bulk);
+            const uint8_t *src = msg_data(st, btx_msg(st));
             if (!src)
                 return 0;            /* released under us: send nothing */
             memcpy(payload + BURST_SUBHDR, src + idx * fs, (size_t)fs);
@@ -1499,6 +1550,11 @@ static st_frag_t *take_fragment(station_t *st, int rung_idx)
 
     if (st->pending.active)
         return &st->pending;
+    /* a burst carrying the interactive message owns cur_prio: nothing
+     * goes on the legacy path until it ends -- queued control and
+     * interactive messages wait behind it, bulk always did */
+    if (st->btx.active && st->btx.prio)
+        return 0;
     if (!st->cur_prio.active)
         for (q = QOS_CONTROL; q <= QOS_INTERACTIVE; q++)
             if (q_ready(st, q)) {
@@ -1558,7 +1614,7 @@ static int legacy_partial(const station_t *st)
     if (st->cur_prio.active
         && (st->cur_prio.off > 0 || (p->active && p->stream && !p->last)))
         return 1;
-    if (st->cur_bulk.active && !st->btx.active
+    if (st->cur_bulk.active && !(st->btx.active && !st->btx.prio)
         && (st->cur_bulk.off > 0 || (p->active && !p->stream && !p->last)))
         return 1;
     return 0;
@@ -1583,7 +1639,8 @@ void station_tx_progress(const station_t *st, int *done, int *len)
     /* a burst covers the whole message from byte 0 (it resends a
      * legacy-started one), so its bitmap is the whole answer; the
      * legacy path advances `off` only when a fragment is ACKED */
-    *done = st->btx.active ? burst_acked_bytes(st) : st->cur_bulk.off;
+    *done = st->btx.active && !st->btx.prio ? burst_acked_bytes(st)
+                                            : st->cur_bulk.off;
 }
 
 void station_rx_progress(const station_t *st, int *done, int *len)
@@ -1610,7 +1667,7 @@ static void give_up(station_t *st, st_msg_t *m, int tries, double t)
 {
     int acked = m->off;
 
-    if (m == &st->cur_bulk && st->btx.active) {
+    if (st->btx.active && m == btx_msg(st)) {
         acked = burst_acked_bytes(st);
         /* the peer may hold part of it under this id */
         st->btx_poison |= 1 << st->btx.id;
@@ -1638,7 +1695,7 @@ static int enforce_limit(station_t *st, double t)
         return 1;
     }
     if (st->btx.active && st->btx.tries >= lim) {
-        give_up(st, &st->cur_bulk, st->btx.tries, t);
+        give_up(st, btx_msg(st), st->btx.tries, t);
         return 1;
     }
     return 0;
@@ -1918,8 +1975,7 @@ static int poll_tx(station_t *st, double t, int channel_busy,
      * and interactive traffic go first, as they do past an engaged
      * burst anyway (below); the probe follows them. */
     if (st->btx.active && st->btx.window_left == 0
-        && st->await_until < 0.0 && !st->cur_prio.active
-        && !q_ready(st, QOS_CONTROL) && !q_ready(st, QOS_INTERACTIVE)) {
+        && st->await_until < 0.0 && !prio_ahead(st)) {
         st->btx.window_left = 1;
         memset(st->btx.sent, 0, sizeof(st->btx.sent));
         diag(st, ST_EV_BURST_PROBE, st->btx.id, 1, 0, 0, t);
@@ -1967,7 +2023,7 @@ static int poll_tx(station_t *st, double t, int channel_busy,
             payload[1] = (uint8_t)((ack_req ? 0x80 : 0) | st->btx.n);
             payload[2] = (uint8_t)st->btx.frag_size;
             {
-                const uint8_t *src = msg_data(st, &st->cur_bulk);
+                const uint8_t *src = msg_data(st, btx_msg(st));
                 if (!src) {          /* released under us */
                     burst_disengage(st);
                     return 0;
@@ -2025,8 +2081,7 @@ static int poll_tx(station_t *st, double t, int channel_busy,
      * ack may still go; the bulk message may not -- it waits for its
      * bitmap, its timeout probe, or (the timer cleared by a frame that
      * was not the bitmap) the unanswered-window probe above. */
-    if (st->btx.active && !owes_ack && !st->cur_prio.active
-        && !q_ready(st, QOS_CONTROL) && !q_ready(st, QOS_INTERACTIVE))
+    if (st->btx.active && !owes_ack && !prio_ahead(st))
         return 0;
 
     if (st->pending.active)
@@ -2474,10 +2529,11 @@ static int on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
             }
             st->btx.miss = 0;
             if (burst_all_acked(st)) {
+                st_msg_t *done_m = btx_msg(st);   /* before the reset */
                 diag(st, ST_EV_BURST_DONE, 0, st->btx.id, 0, 0, t);
                 burst_disengage(st);
-                st->stats.msgs_acked[QOS_BULK]++;
-                msg_release(st, &st->cur_bulk);
+                st->stats.msgs_acked[done_m->qos]++;
+                msg_release(st, done_m);
                 ctl_on_ack(&st->ctl);
                 if (st->last_tx_rung >= 0)
                     ctl_note_outcome(&st->ctl, st->last_tx_rung, 1);
