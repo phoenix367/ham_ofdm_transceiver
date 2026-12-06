@@ -1825,6 +1825,10 @@ void rxs_set_active(rxs_t *r, int active)
 }
 
 int rxs_active(const rxs_t *r) { return r ? r->active : 0; }
+int rxs_locked(const rxs_t *r)
+{
+    return r && r->active && r->st != S_SEARCH;
+}
 
 int rxs_push(rxs_t *r, const int16_t *chunk, int n, rxs_event_t *ev)
 {

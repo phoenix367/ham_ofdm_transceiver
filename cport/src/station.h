@@ -378,6 +378,9 @@ typedef struct {
     /* ack-requesting transmissions (window or probe) since the last
      * bitmap; the burst's retransmission count (ST_MAX_TRIES) */
     int tries;
+    /* 1: the burst carries cur_prio -- a long INTERACTIVE message (see
+     * burst_try_engage) -- instead of cur_bulk */
+    int prio;
 } st_btx_t;
 /* inbound burst transfer */
 typedef struct {

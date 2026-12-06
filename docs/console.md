@@ -53,6 +53,13 @@ same layout:
   sense.
   - The first line carries THIS station's identity: callsign, locator
     and, with addressing on, its station id.
+  - `channel` on the `link` line (USB mode) is the board's own view, from
+    the status frame: `TRANSMITTING` (our radio keyed), `RECEIVING` (a
+    frame is being decoded), `BUSY` (carrier sense hears something),
+    else `idle`. A board whose firmware predates the report (before
+    2026-12-03) shows `not reported`: the byte was always 0 there, and
+    the console used to read that as `idle` all the time. The plain
+    `status` line prints the same words.
   - `peer` is the far station:
     - its callsign and locator, from the newest callsign beacon heard
       (several heard: the newest, plus a count -- `heard` lists them);
@@ -77,13 +84,23 @@ same layout:
     console asks for it once at attach and reads the reply without
     printing it (piped output is unchanged). A `callsign` SET
     updates it. A file in transit gets a line per direction, for as long as it
-  lasts: `send` / `receive`, the part in flight, a progress bar, bytes,
-  B/s and, on the sending side, the time left.
+  lasts: `send` / `receive`, the part in flight, a progress bar (a
+  fifth of the screen's width, 10 to 40 cells), bytes, B/s and, on the
+  sending side, the time left.
 
   ```
-  send    baofeng_rx_frontend.kicad_sch  part 2/4  █████▍░░░░░░░░░░░░░░  27%  3.2/11.8 kB  70 B/s  2:02 left
-  receive baofeng_rx_frontend.kicad_sch  part 2/4  ███████▊░░░░░░░░░░░░  39%  5.0/~12.8 kB  121 B/s
+  send    baofeng_rx_frontend.kicad_sch  part 2/4  █████▍░░░░░░░░░░░░░░ 27%  3.2/11.8 kB  70 B/s  2:02 left
+  receive baofeng_rx_frontend.kicad_sch  part 2/4  ███████▊░░░░░░░░░░░░ 39%  5.0/~12.8 kB  121 B/s
   ```
+
+  A long file name is shortened around an ellipsis, keeping its head and
+  its extension: `baofeng_rx_front…stand.kicad_sch`. On these lines it
+  gets a third of the screen's width (16 to 48 columns, following a
+  resize), and on the event and chat lines 32 columns. The line that
+  starts a transfer (`queued file ...`, `receiving file ...`) and the
+  `stored as` path keep the full name, so the scrollback and `--log`
+  still say exactly which file it was. Plain mode prints every name
+  whole.
 
   The sending side counts what the PEER has acknowledged -- the board's
   delivery report (modem-protocol.md §8.2), not the queue depth, which
@@ -169,6 +186,33 @@ same layout:
 - **On quitting** the terminal is restored and the last 40 chat lines
   are printed, so the conversation stays in the scrollback.
 - **`--log FILE`** appends a full transcript of both panes.
+- **Resizing.** The layout follows the window as it is resized; nothing
+  waits for the next status tick.
+  - **Status.** A line too wide for the screen wraps between its fields
+    (the groups separated by two or more spaces), and its next rows start
+    under the first value:
+
+    ```
+    link    rung 12 (1059 bit/s)  peer asks 12  we ask 12  cap 12
+            losses 0  SNR peer +6.0 dB ours +22.9 dB  heard 25s ago
+    ```
+
+    A field wider than a whole row breaks at a space inside it.
+  - **Short of rows.** The chat keeps a quarter of the screen and the
+    events three rows, and the panel takes at most half. Every status
+    line then gets its first row, and the lines that need the fewest
+    more rows are completed first: as many whole lines as fit, which
+    keeps the counters and a transfer's progress over the wordier
+    lines. A line cut short fills its last row and ends in `…`.
+  - **Events.** In its small size the pane is a sixth of the height (3
+    to 12 rows). A long event wraps to at most three rows, and one
+    longer still ends in `…` (the `--log` file has it whole).
+  - **Chat.** It re-wraps to the new width. Scrolled back, it keeps the
+    same text at the bottom of the window across a width change.
+  - **Title and rules.** The title shortens the socket path or board
+    serial from the left. The rules' key hints shorten, then go.
+  - **File names** in the transfer lines are re-shortened to the new
+    width (see above).
 - **When it is used.** Only when stdin and stdout are both terminals.
   Piped or redirected, or with `--plain`, the console is the line
   console it always was, with byte-identical output (scripts, the

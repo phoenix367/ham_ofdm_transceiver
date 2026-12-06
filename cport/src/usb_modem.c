@@ -541,6 +541,7 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
                                      && m->st->peer.max_rung >= 0
                                          ? m->st->peer.max_rung + 1 : 0);
         s.bc_free = m->bcast_free;
+        s.busy = m->chan_state;
         s.temp_q8 = m->temp_q8;
         s.rung_now = (int8_t)station_tx_rung(m->st, now);
         s.peer_codecs = (uint8_t)(m->st->peer.valid ? m->st->peer.codecs : 0);

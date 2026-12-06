@@ -349,6 +349,23 @@ static const char *cap_str(char *buf, size_t n, int cap)
     return buf;
 }
 
+/* The status frame's channel byte (UP_CHAN_*) as one word, most
+ * important first: our own key, a frame being received, a carrier.
+ * 0 is a firmware that does not report it -- it was always 0 and read
+ * as "idle" for good, which is what this replaced. `tui` adds markup. */
+static const char *chan_word(int c, int tui)
+{
+    if (!(c & UP_CHAN_VALID))
+        return tui ? TUI_L "not reported" : "not-reported";
+    if (c & UP_CHAN_TX)
+        return tui ? TUI_E "TRANSMITTING" : "TRANSMITTING";
+    if (c & UP_CHAN_RX)
+        return tui ? TUI_W "RECEIVING" : "RECEIVING";
+    if (c & UP_CHAN_CARRIER)
+        return tui ? TUI_W "BUSY" : "BUSY";
+    return tui ? TUI_G "idle" : "idle";
+}
+
 static const char *temp_str(char *buf, size_t n, int q8)
 {
     if (q8 == UP_TEMP_NONE)
@@ -683,12 +700,62 @@ static void fmt_pair(char *b, size_t n, long done, long total, int approx)
                  approx ? "~" : "", (double)total / 1000.0);
 }
 
+/* The columns a file name gets in the full-screen view. The status
+ * panel is rebuilt every tick, so its names follow the screen: a third of
+ * its width, 16 to 48. A chat or event line is text once printed and
+ * cannot follow a later resize, so its names get a fixed budget. */
+#define LINE_NAME_COLS 32
+static int name_cols(void)
+{
+    int w = tui_cols() / 3;
+    return w < 16 ? 16 : w > 48 ? 48 : w;
+}
+
+/* A long file name, shortened to `max` columns for the full-screen view:
+ * its head and its tail -- the extension and a little of the stem before
+ * it -- around an ellipsis (U+2026; '~' where the locale cannot draw
+ * it). At 24 columns
+ * "baofeng_rx_frontend_revision_3_final.kicad_sch" becomes
+ * "baofeng_rx" ELLIPSIS "nal.kicad_sch". Cut between UTF-8 characters,
+ * counted one column each. A name that fits, and every name in plain
+ * mode, comes back as it is: piped output stays byte-identical. `out`
+ * needs 4 bytes a column of name_cols(), plus the ellipsis: 200 do. */
+static const char *short_name(char *out, size_t n, const char *name,
+                              int max)
+{
+    int start[256], nc = 0, i, avail, ext = -1, tail, head;
+    int len = (int)strlen(name);
+    const char *ell = MB_CUR_MAX > 1 ? "\xe2\x80\xa6" : "~";
+    if (!tui_active())
+        return name;
+    for (i = 0; i < len && nc < 256; i++)
+        if (((unsigned char)name[i] & 0xC0) != 0x80)
+            start[nc++] = i;
+    if (nc <= max || i < len)
+        return name;
+    avail = max - 1;
+    for (i = nc - 1; i > 0 && nc - i <= 12; i--)
+        if (name[start[i]] == '.') {
+            ext = i;
+            break;
+        }
+    if (ext > 0 && nc - ext <= avail / 2)
+        tail = (nc - ext) + (avail - (nc - ext)) / 4;
+    else
+        tail = avail / 3;
+    head = avail - tail;
+    snprintf(out, n, "%.*s%s%s", start[head], name, ell,
+             name + start[nc - tail]);
+    return out;
+}
+
 static void xfer_fail(const char *why)
 {
-    char d[24];
+    char d[24], nm[300];
     fmt_dur(d, sizeof(d), mono_s() - g_xtx.t0);
     tprintf(TUI_ERR, "\n%s [%s] file '%s' NOT delivered: %s (%d of %d "
-            "part%s acknowledged, %s)\n> ", tstamp(), g_name, g_xtx.name,
+            "part%s acknowledged, %s)\n> ", tstamp(), g_name,
+            short_name(nm, sizeof(nm), g_xtx.name, LINE_NAME_COLS),
             why, g_xtx.parts_done, g_xtx.n_parts,
             g_xtx.n_parts == 1 ? "" : "s", d);
     fflush(stdout);
@@ -701,7 +768,7 @@ static void xfer_retire(int ok)
 {
     int i = g_xq.head, fid, part, len;
     double dt;
-    char s1[24], s2[24], s3[24], d[24];
+    char s1[24], s2[24], s3[24], d[24], nm[300];
 
     if (!g_xq.n)
         return;
@@ -725,7 +792,8 @@ static void xfer_retire(int ok)
     fmt_bytes(s1, sizeof(s1), g_xtx.air_done);
     fmt_bytes(s2, sizeof(s2), g_xtx.air);
     tprintf(TUI_EVENT, "\n%s [%s] >> file '%s': part %d/%d delivered (%s "
-            "of %s on air, %.0f B/s)\n> ", tstamp(), g_name, g_xtx.name,
+            "of %s on air, %.0f B/s)\n> ", tstamp(), g_name,
+            short_name(nm, sizeof(nm), g_xtx.name, LINE_NAME_COLS),
             part + 1, g_xtx.n_parts, s1, s2,
             dt > 0 ? (double)g_xtx.air_done / dt : 0.0);
     if (g_xtx.parts_done >= g_xtx.n_parts) {
@@ -733,7 +801,8 @@ static void xfer_retire(int ok)
         fmt_dur(d, sizeof(d), dt);
         tprintf(TUI_TX, "\n%s [%s] >> file '%s' delivered: %s in %d "
                 "part%s, %s on air, %s (%.0f B/s)\n> ", tstamp(), g_name,
-                g_xtx.name, s3, g_xtx.n_parts,
+                short_name(nm, sizeof(nm), g_xtx.name, LINE_NAME_COLS), s3,
+                g_xtx.n_parts,
                 g_xtx.n_parts == 1 ? "" : "s", s2, d,
                 dt > 0 ? (double)g_xtx.air / dt : 0.0);
         g_xtx.active = 0;
@@ -895,6 +964,7 @@ static int g_rx_from;
 
 static void store_file(const uint8_t *msg, int len, int zipped)
 {
+    char nm[300];
     const char *name = (const char *)msg + 1 + strlen(FILE_TAG);
     const uint8_t *meta;
     int name_len, data_len, part, n_parts;
@@ -941,7 +1011,8 @@ static void store_file(const uint8_t *msg, int len, int zipped)
             memset(&g_rxfile.z, 0, sizeof(g_rxfile.z));
             if (inflateInit(&g_rxfile.z) != Z_OK) {
                 tprintf(TUI_ERR, "\n%s [%s] << file '%s': inflateInit failed\n> ",
-                       tstamp(), g_name, name);
+                       tstamp(), g_name,
+                       short_name(nm, sizeof(nm), name, LINE_NAME_COLS));
                 fclose(g_rxfile.f);
                 g_rxfile.f = 0;
                 g_rxfile.zipped = 0;
@@ -950,7 +1021,8 @@ static void store_file(const uint8_t *msg, int len, int zipped)
         }
         if (!g_rxfile.f) {
             tprintf(TUI_ERR, "\n%s [%s] << file '%s': cannot write %s\n> ", tstamp(),
-                   g_name, name, g_rxfile.path);
+                   g_name, short_name(nm, sizeof(nm), name, LINE_NAME_COLS),
+                   g_rxfile.path);
             return;
         }
         if (n_parts > 1) {
@@ -964,7 +1036,8 @@ static void store_file(const uint8_t *msg, int len, int zipped)
     if (!g_rxfile.f || part != g_rxfile.next_part
         || n_parts != g_rxfile.n_parts) {
         tprintf(TUI_ERR, "\n%s [%s] << file '%s': part %d/%d out of order, "
-               "transfer dropped\n> ", tstamp(), g_name, name, part + 1,
+               "transfer dropped\n> ", tstamp(), g_name,
+               short_name(nm, sizeof(nm), name, LINE_NAME_COLS), part + 1,
                n_parts);
         if (g_rxfile.f) {
             fclose(g_rxfile.f);
@@ -977,7 +1050,8 @@ static void store_file(const uint8_t *msg, int len, int zipped)
         int rc = inflate_part(meta + (wide ? 4 : 2), data_len);
         if (rc < 0) {
             tprintf(TUI_ERR, "\n%s [%s] << file '%s': corrupt compressed stream, "
-                   "transfer dropped\n> ", tstamp(), g_name, name);
+                   "transfer dropped\n> ", tstamp(), g_name,
+                   short_name(nm, sizeof(nm), name, LINE_NAME_COLS));
             inflateEnd(&g_rxfile.z);
             g_rxfile.zipped = 0;
             fclose(g_rxfile.f);
@@ -994,7 +1068,9 @@ static void store_file(const uint8_t *msg, int len, int zipped)
     /* every part, the last included: the "stored" line below is the
      * file's verdict, not a stand-in for its last part */
     tprintf(TUI_EVENT, "\n%s [%s] << file '%s': part %d/%d (%d bytes so far)\n> ",
-           tstamp(), g_name, name, part + 1, n_parts,
+           tstamp(), g_name,
+           short_name(nm, sizeof(nm), name, LINE_NAME_COLS), part + 1,
+           n_parts,
            g_rxfile.out_total);
     if (g_rxfile.next_part >= g_rxfile.n_parts) {
         if (g_rxfile.zipped) {
@@ -1006,13 +1082,16 @@ static void store_file(const uint8_t *msg, int len, int zipped)
         if (g_rxfile.total != g_rxfile.out_total)
             tprintf(TUI_RX, "\n%s [%s] << file '%s' (%d bytes, %d parts, %d B on "
                    "air = %.2fx compression) stored as %s\n> ", tstamp(),
-                   g_name, name, g_rxfile.out_total, n_parts,
+                   g_name, short_name(nm, sizeof(nm), name, LINE_NAME_COLS),
+                   g_rxfile.out_total, n_parts,
                    g_rxfile.total,
                    (double)g_rxfile.out_total / (double)g_rxfile.total,
                    g_rxfile.path);
         else
             tprintf(TUI_RX, "\n%s [%s] << file '%s' (%d bytes, %d parts) stored as "
-                   "%s\n> ", tstamp(), g_name, name, g_rxfile.out_total,
+                   "%s\n> ", tstamp(), g_name,
+                   short_name(nm, sizeof(nm), name, LINE_NAME_COLS),
+                   g_rxfile.out_total,
                    n_parts, g_rxfile.path);
         if (g_rx_from)
             tprintf(TUI_RX, "%s [%s]    (from station %d)\n> ", tstamp(), g_name,
@@ -1486,6 +1565,7 @@ static int g_uinfo_valid;
 
 static void usb_pump_file(void)
 {
+    char nm[300];
     if (!g_upart_n || !g_ust_valid)
         return;
     if (g_xtx.abandon) {         /* a part was dropped: the file is lost */
@@ -1502,10 +1582,14 @@ static void usb_pump_file(void)
     if (g_upart_sent >= g_upart_n) {
         if (g_xs.known == 1)     /* delivery is reported: a detail */
             tprintf(TUI_EVENT, "\n%s [%s] file '%s': all %d part(s) handed to "
-                    "the board\n> ", tstamp(), g_name, g_upfile, g_upart_n);
+                    "the board\n> ", tstamp(), g_name,
+                    short_name(nm, sizeof(nm), g_upfile, LINE_NAME_COLS),
+                    g_upart_n);
         else {                   /* ... else the last word there is */
             tprintf(TUI_TX, "\n%s [%s] file '%s': all %d part(s) handed to "
-                    "the board\n> ", tstamp(), g_name, g_upfile, g_upart_n);
+                    "the board\n> ", tstamp(), g_name,
+                    short_name(nm, sizeof(nm), g_upfile, LINE_NAME_COLS),
+                    g_upart_n);
             tprintf(TUI_ERR, "%s [%s] this board's firmware does not report "
                     "delivery: the receiving console shows the file arrive "
                     "-- reflash for progress here\n> ", tstamp(), g_name);
@@ -1519,6 +1603,7 @@ static void usb_pump_file(void)
 static void usb_sendfile(const char *path)
 {
     static uint8_t src[FILE_MAX_SRC], zbuf[FILE_MAX_SRC + 4096];
+    char nm[300];
     const char *base = strrchr(path, '/');
     const uint8_t *body;
     FILE *f = fopen(path, "rb");
@@ -1529,7 +1614,8 @@ static void usb_sendfile(const char *path)
     base = base ? base + 1 : path;
     if (g_upart_n || g_xtx.active) {
         tprintf(TUI_ERR, "%s [%s] sendfile: '%s' is still in progress (%d of "
-                "%d parts delivered)\n", tstamp(), g_name, g_xtx.name,
+                "%d parts delivered)\n", tstamp(), g_name,
+                short_name(nm, sizeof(nm), g_xtx.name, LINE_NAME_COLS),
                 g_xtx.parts_done, g_xtx.n_parts);
         if (f)
             fclose(f);
@@ -2175,7 +2261,7 @@ static int usb_command(char *line)
                        snr_str(sb, sizeof(sb), g_ust.snr_q8 / 256.0,
                                "-- (none in 60 s)"),
                        temp_str(tb, sizeof(tb), g_ust.temp_q8),
-                       g_ust.busy ? "BUSY" : "idle",
+                       chan_word(g_ust.busy, 0),
                        g_ust.pending ? "  pending-ack" : "");
             }
             printf("  queues: ctl %u  inter %u  bulk %u\n", g_ust.q_ctl,
@@ -2433,6 +2519,15 @@ static void tui_status_tick(int usb)
         status_socket();
 }
 
+/* The status panel's progress bars follow the screen: a fifth of its
+ * width, 10 to 40 cells (the line wraps between fields when it is
+ * narrow). */
+static int bar_cells(void)
+{
+    int w = tui_cols() / 5;
+    return w < 10 ? 10 : w > 40 ? 40 : w;
+}
+
 /* A progress bar w cells wide, in eighths, with status markup. Block
  * characters where the locale can draw them (the full-screen console set
  * LC_CTYPE), '#' and '-' where it cannot. */
@@ -2478,7 +2573,7 @@ static void progress_bar(char *b, size_t n, double f, int w)
 /* the file being SENT (both modes): 0 when there is none */
 static int xfer_send_line(char *b, size_t n)
 {
-    char bar[256], s1[48], s3[24], tail[96] = "";
+    char bar[256], s1[48], s3[24], tail[96] = "", nm[300];
     long shown;
     double dt, rate, f;
     int i, ours = -1;
@@ -2486,8 +2581,9 @@ static int xfer_send_line(char *b, size_t n)
     if (!g_xtx.active)
         return 0;
     if (g_xs.known != 1) {               /* firmware without the report */
-        snprintf(b, n, TUI_L "send    " TUI_C "%.80s" TUI_L "  handed "
-                 TUI_V "%d/%d" TUI_L " parts to the board", g_xtx.name,
+        snprintf(b, n, TUI_L "send    " TUI_C "%s" TUI_L "  handed "
+                 TUI_V "%d/%d" TUI_L " parts to the board",
+                 short_name(nm, sizeof(nm), g_xtx.name, name_cols()),
                  g_upart_sent, g_upart_n);
         return 1;
     }
@@ -2505,7 +2601,7 @@ static int xfer_send_line(char *b, size_t n)
     dt = mono_s() - g_xtx.t0;
     rate = dt >= 1.0 ? (double)shown / dt : 0.0;
     f = g_xtx.air > 0 ? (double)shown / (double)g_xtx.air : 0.0;
-    progress_bar(bar, sizeof(bar), f, 20);
+    progress_bar(bar, sizeof(bar), f, bar_cells());
     fmt_pair(s1, sizeof(s1), shown, g_xtx.air, 0);
     if (ours > 0) {
         snprintf(tail, sizeof(tail), TUI_W "  behind %d other bulk "
@@ -2515,9 +2611,10 @@ static int xfer_send_line(char *b, size_t n)
         snprintf(tail, sizeof(tail), TUI_L "  " TUI_V "%s" TUI_L " left",
                  s3);
     }
-    snprintf(b, n, TUI_L "send    " TUI_C "%.40s" TUI_L "  part " TUI_V
-             "%d/%d" TUI_L "  %s " TUI_V "%3.0f%%" TUI_L "  %s  "
-             TUI_V "%.0f B/s%s", g_xtx.name,
+    snprintf(b, n, TUI_L "send    " TUI_C "%s" TUI_L "  part " TUI_V
+             "%d/%d" TUI_L "  %s " TUI_V "%.0f%%" TUI_L "  %s  "
+             TUI_V "%.0f B/s%s",
+             short_name(nm, sizeof(nm), g_xtx.name, name_cols()),
              g_xtx.parts_done < g_xtx.n_parts ? g_xtx.parts_done + 1
                                               : g_xtx.n_parts,
              g_xtx.n_parts, bar, 100.0 * f, s1, rate, tail);
@@ -2528,7 +2625,7 @@ static int xfer_send_line(char *b, size_t n)
  * RECEIVED (both modes): 0 when there is none */
 static int xfer_recv_line(char *b, size_t n)
 {
-    char bar[256], s1[48], tail[64] = "";
+    char bar[256], s1[48], tail[64] = "", nm[300];
     double now = mono_s(), f, rate;
     int rd = g_xs.known == 1 ? g_xs.rx_done : 0;
     int rl = g_xs.known == 1 ? g_xs.rx_len : 0;
@@ -2547,11 +2644,12 @@ static int xfer_recv_line(char *b, size_t n)
         f = est > 0 ? (double)got / (double)est : 0.0;
         rate = now - g_rxfile.t0 >= 1.0 ? (double)got / (now - g_rxfile.t0)
                                         : 0.0;
-        progress_bar(bar, sizeof(bar), f, 20);
+        progress_bar(bar, sizeof(bar), f, bar_cells());
         fmt_pair(s1, sizeof(s1), got, est, 1);
-        snprintf(b, n, TUI_L "receive " TUI_G "%.40s" TUI_L "  part " TUI_V
-                 "%d/%d" TUI_L "  %s " TUI_V "%3.0f%%" TUI_L "  %s  "
-                 TUI_V "%.0f B/s%s", g_rxfile.path + 3,
+        snprintf(b, n, TUI_L "receive " TUI_G "%s" TUI_L "  part " TUI_V
+                 "%d/%d" TUI_L "  %s " TUI_V "%.0f%%" TUI_L "  %s  "
+                 TUI_V "%.0f B/s%s",
+                 short_name(nm, sizeof(nm), g_rxfile.path + 3, name_cols()),
                  g_rxfile.next_part + 1 <= g_rxfile.n_parts
                      ? g_rxfile.next_part + 1 : g_rxfile.n_parts,
                  g_rxfile.n_parts, bar, 100.0 * f, s1, rate, tail);
@@ -2562,9 +2660,9 @@ static int xfer_recv_line(char *b, size_t n)
     rate = now - g_xs.rx_t0 >= 1.0 ? (double)rd / (now - g_xs.rx_t0) : 0.0;
     if (rl > 0) {
         fmt_pair(s1, sizeof(s1), rd, rl, 0);
-        progress_bar(bar, sizeof(bar), (double)rd / rl, 20);
+        progress_bar(bar, sizeof(bar), (double)rd / rl, bar_cells());
         snprintf(b, n, TUI_L "receive " TUI_G "a bulk message" TUI_L "  %s "
-                 TUI_V "%3.0f%%" TUI_L "  %s  " TUI_V "%.0f B/s%s",
+                 TUI_V "%.0f%%" TUI_L "  %s  " TUI_V "%.0f B/s%s",
                  bar, 100.0 * rd / rl, s1, rate, tail);
     } else {
         fmt_bytes(s1, sizeof(s1), rd);
@@ -2640,7 +2738,7 @@ static void status_usb(void)
                  "   die " TUI_V "%s",
                  rung_str(t1, sizeof(t1), g_ust.rung_now, g_ust.rung),
                  snr_str(t2, sizeof(t2), g_ust.snr_q8 / 256.0, "--"),
-                 g_ust.busy ? TUI_W "BUSY" : TUI_G "idle",
+                 chan_word(g_ust.busy, 1),
                  g_ust.pending ? TUI_W "   awaiting ack" : "",
                  temp_str(t3, sizeof(t3), g_ust.temp_q8));
         {
@@ -3159,6 +3257,7 @@ static int g_compress = 1; /* deflate files before transmitting */
 static void cmd_sendfile(const char *path)
 {
     const int dst = g_st.default_dst;   /* fixed for the whole file */
+    char nm[300];
     static uint8_t env[ST_MSG_MAX];
     static uint8_t src[FILE_MAX_SRC], zbuf[FILE_MAX_SRC];
     const uint8_t *body;
@@ -3171,7 +3270,8 @@ static void cmd_sendfile(const char *path)
     base = base ? base + 1 : path;
     if (g_xtx.active) {
         tprintf(TUI_ERR, "%s [%s] sendfile: '%s' is still in progress (%d of "
-                "%d parts delivered)\n", tstamp(), g_name, g_xtx.name,
+                "%d parts delivered)\n", tstamp(), g_name,
+                short_name(nm, sizeof(nm), g_xtx.name, LINE_NAME_COLS),
                 g_xtx.parts_done, g_xtx.n_parts);
         if (f)
             fclose(f);

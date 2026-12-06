@@ -672,7 +672,11 @@ Cross-module invariants that are easy to break:
     suite's dead-link retries fall to EXTREME and now start from
     EXTREME's own bootstrap budget, which moves when later frames are
     built; every printed figure is unchanged, and with one shared
-    estimate the pin reads 7c04538a again). A station change
+    estimate the pin reads 7c04538a again) -- and 1a585766 / 836 since
+    the ack-cap test's chat became one frame (54 -> 20 B: a longer chat
+    now bursts, and that test is about the stop-and-wait ack; the
+    interactive-burst station change itself moves nothing -- the pin is
+    the same with it disabled). A station change
     that moves it changed unaddressed behaviour -- deliberate or not,
     say which; add new tests AFTER the pin line, or the hash moves for
     no behavioural reason.
@@ -768,9 +772,21 @@ Cross-module invariants that are easy to break:
     since the per-mode reply timer and the hearable-rung rule (130840
     B: the timer's array copies came out 200 B smaller than the field
     copies they replaced), 88 B since the chat delivery marks' status
-    fields (130984 B). The next feature will likely need the
-    linker region widened past sector 0; `ab_flash` erases whatever
-    the ELF covers, but `backup-flash`/`restore-flash` assume one sector.
+    fields (130984 B). The channel byte (below) overflowed it by 112 B,
+    so the linker region is now bank-1 sectors 0-1 (256 KB,
+    `stm32h743_flash.ld`): 131184 B, 112 B into sector 1. `ab_flash`
+    erases whatever the ELF covers, so flashing is unchanged;
+    `backup-flash`/`restore-flash` still handle sector 0 alone -- the
+    board's ORIGINAL firmware, which fitted in it.
+  * CHANNEL BYTE (status byte 30, `UP_CHAN_*`): carrier / our key / a
+    frame being received, with bit 7 VALID. It was "reserved, always 0"
+    and both consoles printed that as `idle` for good. 0 still means
+    NOT REPORTED, never idle. The firmware fills it before each status
+    tick from `g_tx_on`, the transmit gate's last verdict
+    `g_cs_busy_seen` (the LED's source -- no second `cs_busy()` caller,
+    see the LED bullet), and `rxs_locked()` or a live walk. Python keeps
+    `"busy"` as the carrier bit and adds `"chan"` (None when not
+    reported).
   * No station frame: the `test_link` frame-hash pin is unchanged.
   * MEASURED on the wire (2026-11-29): rung-0 beacons at +16.2 dB
     across net keys both ways; a 20 kB file byte-exact with IDs between
@@ -909,6 +925,28 @@ Cross-module invariants that are easy to break:
   * A large paste is ONE character of the input: PH0 (U+E000) + slot.
     PUA characters are refused when typed and replaced when pasted.
     History stores the paste between 0x1D marks, newlines as 0x1F.
+  * The layout FOLLOWS THE TERMINAL: every draw lays out again from
+    LINES/COLS, and KEY_RESIZE redraws at once.
+    - A status line wraps between FIELDS (runs of two or more spaces),
+      its next rows under the 8-column label. So a status VALUE must
+      not hold two spaces: the transfer lines' `%3.0f%%` pad was a field
+      break, and lost its padding for it.
+    - Short of rows, the panel gives every line its first row, then
+      completes the lines needing the fewest more. Top-first handed them
+      to the static identity line and cut a transfer's progress.
+    - `tui_cols()` is the width (progress bars are a fifth of it).
+    - Long FILE NAMES go through `app.c` `short_name()`: head, ellipsis,
+      tail with the extension, cut between UTF-8 characters. The status
+      panel's names follow the width (`name_cols()`, a third, 16-48). A
+      chat or event line is text once printed and cannot follow a later
+      resize, so it gets a fixed `LINE_NAME_COLS` (32). The transfer's
+      start line and the `stored as` path keep the full name. In plain
+      mode `short_name` returns the name unchanged: piped output stays
+      byte-identical.
+    - `scroll` counts rows at `chat_w`, the width the chat was last laid
+      out at. `add_line` counts a new line's rows at that width, and
+      `rescroll` moves the count to the new width, so a reader scrolled
+      back keeps the same text in view.
   Verify with a real pty and a terminal emulator, not by reading the
   code (pyte; it needs CSI S/T added, which ncurses uses to scroll).
 - `demoapp` at `--time-scale 25` outruns an 8-core host: protocol time is
@@ -1782,6 +1820,37 @@ Cross-module invariants that are easy to break:
   retransmission per frame the peer sent, and an invisible one:
   `first_try` is only cleared in the timeout path, so
   `stats.retransmissions` did not count them.
+- LONG INTERACTIVE MESSAGES RIDE THE BURST ENGINE (`burst_try_engage`,
+  `btx.prio`; docs/link.md QoS). An interactive message longer than one
+  stop-and-wait frame (27 B) is burst when the engine is free: measured
+  on the radio stand, a 1000-byte chat line was 38 data frames + 38
+  acks, 138.5 s, stop-and-wait, against one streamed window + one bitmap,
+  9.1 s, as bulk. Invariants:
+  * Every burst path reads, releases, gives up and COUNTS the burst's
+    message through `btx_msg()` (cur_prio when `btx.prio`, else
+    cur_bulk); the final bitmap counts `msgs_acked[its qos]` -- take the
+    message BEFORE `burst_disengage`, which clears `prio`.
+  * While `btx.prio` the burst OWNS cur_prio: `take_fragment` returns
+    nothing (queued control/interactive and bulk wait), and
+    `prio_ahead()` -- not "cur_prio active" -- decides what may go past
+    an engaged burst; with the old test the unanswered-window probe
+    could never fire for an interactive burst.
+  * Engage only with no fragment pending and nothing queued in the
+    control class. A legacy-started message (interactive, or a bulk
+    one part-sent while an interactive burst engages) is taken over
+    behind `seq_jump`: a burst reassembles in the peer's `assembly[0]`,
+    whose legacy bulk partial its first block discards, and the jump
+    makes the peer drop the stale interactive partial too.
+  * A bulk burst on the air is NOT interrupted (its next window follows
+    each bitmap -- pre-existing): a chat waits for that message and then
+    goes ahead of the next bulk one. `station_abort_bulk` leaves an
+    interactive burst alone.
+  * `test_link` "interactive burst" (after the pin): with the branch
+    disabled, three checks fail (250 B: 10 data + 10 acks instead of
+    2 + 1; the takeover; the give-up counted as interactive); the
+    unaddressed-suites hash is the same with it on or off.
+  * Cost +112 B of the radio image: 131296 B (text 130864 + data 432),
+    224 B into sector 1 (see CALLSIGN BEACON for the history).
 - An engaged burst OWNS `cur_bulk`, and `poll_tx` will not fall through
   to the legacy path for it. Once `window_left` hits 0 (the
   ack-requesting fragment is out) any decoded frame clears

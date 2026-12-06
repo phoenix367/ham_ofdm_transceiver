@@ -36,6 +36,7 @@ int tui_msg(int k, const char *w, const uint8_t *t, int n, int m)
 void tui_msg_state(int id, int m) { (void)id; (void)m; }
 void tui_status(const char *const *l, int n) { (void)l; (void)n; }
 void tui_input_limit(int b) { (void)b; }
+int tui_cols(void) { return 0; }
 void tui_poll(void) {}
 int tui_line(char *o, int c) { (void)o; (void)c; return 0; }
 void tui_shutdown(void) {}
@@ -72,6 +73,9 @@ void tui_shutdown(void) {}
 #define HIST_MAX 1000
 #define QUEUE_MAX 32        /* entered lines not yet taken by the app */
 #define ROW_MAX 400         /* rows one chat line may wrap to */
+#define STATUS_LABEL 8      /* a status line's label, in columns */
+#define SROW_MAX 16         /* rows one status line may wrap to */
+#define EVT_ROW_MAX 3       /* rows one event may wrap to */
 #define TAIL_LINES 40       /* chat lines printed after leaving */
 
 /* colour pairs */
@@ -136,6 +140,7 @@ static struct {
     int status_n;
     int scroll;                     /* chat rows above the bottom */
     int unseen;                     /* lines that arrived while scrolled */
+    int chat_w;                     /* the width `scroll` is counted at */
     int evt_mode;                   /* 0 small, 1 large, 2 hidden */
     wchar_t in[IN_MAX + 1];
     int in_len, in_cur;
@@ -308,13 +313,19 @@ static int prefix_width(const tline_t *l)
     return w;
 }
 
+/* where a line's continuation rows start */
+static int line_indent(const tline_t *l, int width)
+{
+    int pw = prefix_width(l);
+    if (!l->ts[0] && !l->who)
+        return 2;                   /* a reply's own text: a small hang */
+    return pw <= width / 3 ? pw : 2;
+}
+
 static int line_rows(const tline_t *l, int width, span_t *rows, int max)
 {
-    int pw = prefix_width(l), indent, n = 0, pos = 0;
+    int pw = prefix_width(l), indent = line_indent(l, width), n = 0, pos = 0;
     int len = (int)wcslen(l->text);
-    indent = pw <= width / 3 ? pw : 2;
-    if (!l->ts[0] && !l->who)
-        indent = 2;                 /* a reply's own text: a small hang */
     do {
         int avail = (n == 0 ? width - pw : width - indent), w = 0, end = pos,
             brk = -1, next;
@@ -376,10 +387,7 @@ static void put_wcs(int y, int x, const wchar_t *s, int n, int maxw,
 
 static void draw_chat_row(int y, const tline_t *l, int r, span_t s, int width)
 {
-    int pw = prefix_width(l), x = 0;
-    int indent = pw <= width / 3 ? pw : 2;
-    if (!l->ts[0] && !l->who)
-        indent = 2;
+    int x = 0, indent = line_indent(l, width);
     if (r == 0) {
         if (l->ts[0]) {
             attron(COLOR_PAIR(P_DIM));
@@ -446,8 +454,10 @@ static void add_line(tline_t *l)
                                                                : &T.chat;
     log_line(l);
     if (r == &T.chat && T.scroll > 0) {
-        /* scrolled back: keep the view where the reader left it */
-        T.scroll += line_rows(l, COLS > 0 ? COLS : 80, 0, ROW_MAX);
+        /* scrolled back: keep the view where the reader left it (rows
+         * at the width `scroll` counts in; a resize re-counts them) */
+        T.scroll += line_rows(l, T.chat_w > 0 ? T.chat_w
+                                 : COLS > 0 ? COLS : 80, 0, ROW_MAX);
         T.unseen++;
     }
     ring_push(r, l);
@@ -1431,15 +1441,181 @@ static void feed(int r, wint_t ch)
         T.want_col = -1;            /* a column is kept only by Up/Down */
 }
 
-/* ---------------- drawing ---------------- */
+/* ---------------- drawing ----------------
+ *
+ * Everything is laid out again from LINES and COLS on every draw, so a
+ * resized terminal (KEY_RESIZE) gets a new layout at once: the panes
+ * share the height, and every pane's text reflows to the width -- the
+ * chat and the events wrap their lines, the status panel wraps between
+ * its fields, the rules shorten their hints. */
 
 static int L_title, L_status0, L_status_n, L_evt_sep, L_evt0, L_evt_n,
     L_chat_sep, L_chat0, L_chat_n, L_in_rule, L_input, L_input_n;
 
+static wchar_t ellipsis(void)
+{
+    return T.utf8 ? 0x2026 : L'~';
+}
+
+/* ---- the status panel ----
+ *
+ * A status line is a label (its first STATUS_LABEL columns) and fields
+ * separated by runs of two or more spaces. A line wider than the screen
+ * wraps between fields -- inside a field only when it is wider than a
+ * row itself -- and its continuation rows start under the first field,
+ * so a narrow window shows every value instead of cutting the line at
+ * the edge. A value must not hold two spaces in a row. */
+
+static wchar_t g_sw[STATUS_MAX][STATUS_LEN];   /* the glyphs */
+static attr_t g_sa[STATUS_MAX][STATUS_LEN];    /* and their colours */
+static int g_sn[STATUS_MAX];
+static span_t g_ss[STATUS_MAX][SROW_MAX];      /* the rows at g_s_cols */
+static int g_srows[STATUS_MAX], g_scut[STATUS_MAX], g_sshow[STATUS_MAX];
+static int g_s_cols = -1, g_s_dirty = 1;
+
+static attr_t status_attr(char c)
+{
+    switch (c) {
+    case 'l': return COLOR_PAIR(P_DIM);
+    case 'v': return A_BOLD;
+    case 'g': return COLOR_PAIR(P_RX) | A_BOLD;
+    case 'w': return COLOR_PAIR(P_WARN) | A_BOLD;
+    case 'e': return COLOR_PAIR(P_ERR) | A_BOLD;
+    case 'c': return COLOR_PAIR(P_TX) | A_BOLD;
+    default:  return A_NORMAL;
+    }
+}
+
+/* one line's markup -> glyphs with their attributes */
+static int status_glyphs(const char *s, wchar_t *w, attr_t *a, int cap)
+{
+    int n = 0;
+    attr_t cur = A_NORMAL;
+    while (*s && n < cap) {
+        const char *e;
+        wchar_t *t;
+        if (*s == '\x01' && s[1]) {
+            cur = status_attr(s[1]);
+            s += 2;
+            continue;
+        }
+        e = strchr(s, '\x01');
+        if (!e)
+            e = s + strlen(s);
+        t = to_wcs(s, (int)(e - s));
+        if (t) {
+            int i;
+            for (i = 0; t[i] && n < cap; i++, n++) {
+                w[n] = t[i];
+                a[n] = cur;
+            }
+            free(t);
+        }
+        s = e;
+    }
+    return n;
+}
+
+/* the column a status line's continuation rows start at: under the
+ * first field, or a small hang where that leaves too little room */
+static int status_indent(int width)
+{
+    return width - (1 + STATUS_LABEL) >= 24 ? 1 + STATUS_LABEL : 3;
+}
+
+/* the width of the field starting at w[i]: up to the next run of two
+ * or more spaces */
+static int field_width(const wchar_t *w, int n, int i)
+{
+    int x = 0;
+    for (; i < n && !(w[i] == L' ' && i + 1 < n && w[i + 1] == L' '); i++)
+        x += cw(w[i]);
+    return x;
+}
+
+/* Cut a status line into rows of `width` columns (the first starts at
+ * column 1). A row ends at a field boundary -- the latest one, when the
+ * field after it fits a whole continuation row; a field too wide for
+ * that fills the row and breaks at a space inside it (past half the
+ * row); a word wider than a row is cut where the row is full. *cut =
+ * text left over beyond `max` rows. */
+static int status_wrap(const wchar_t *w, int n, int width, span_t *rows,
+                       int max, int *cut)
+{
+    int pos = 0, r = 0, cont = width - status_indent(width);
+    *cut = 0;
+    if (n == 0) {
+        rows[0].start = rows[0].end = 0;
+        return 1;
+    }
+    while (pos < n && r < max) {
+        int x0 = r == 0 ? 1 : status_indent(width), avail = width - x0;
+        int sum = 0, end = pos, b1 = -1, b2 = -1, i;
+        if (avail < 1)
+            avail = 1;
+        while (end < n && sum + cw(w[end]) <= avail)
+            sum += cw(w[end++]);
+        if (end == pos)
+            end = pos + 1;          /* one glyph wider than the row */
+        if (end < n) {
+            for (i = pos + 1; i <= end; i++)
+                if (w[i] == L' ' && w[i - 1] != L' ') {
+                    if (i + 1 < n && w[i + 1] == L' ')
+                        b2 = i;
+                    else
+                        b1 = i;
+                }
+            if (b2 > pos) {
+                int f = b2;
+                while (f < n && w[f] == L' ')
+                    f++;
+                if (field_width(w, n, f) <= cont || b1 < b2
+                    || b1 < pos + avail / 2)
+                    end = b2;
+                else
+                    end = b1;
+            } else if (b1 > pos) {
+                end = b1;
+            }
+        }
+        rows[r].start = pos;
+        rows[r].end = end;
+        r++;
+        pos = end;
+        while (pos < n && w[pos] == L' ')
+            pos++;
+    }
+    *cut = pos < n;
+    return r;
+}
+
+/* the rows every status line wants at `width` (re-cut only when a
+ * line or the width changed) */
+static int status_measure(int width)
+{
+    int i, want = 0;
+    if (g_s_dirty || width != g_s_cols) {
+        for (i = 0; i < T.status_n; i++) {
+            g_sn[i] = status_glyphs(T.status[i], g_sw[i], g_sa[i],
+                                    STATUS_LEN);
+            g_srows[i] = status_wrap(g_sw[i], g_sn[i], width, g_ss[i],
+                                     SROW_MAX, &g_scut[i]);
+        }
+        g_s_cols = width;
+        g_s_dirty = 0;
+    }
+    for (i = 0; i < T.status_n; i++)
+        want += g_srows[i];
+    return want;
+}
+
+/* ---- the layout ---- */
+
 /* g_in_n (the input's rows) must be current */
 static void layout(void)
 {
-    int H = LINES, want_evt, rest, in_max = H / 4;
+    int H = LINES, want_evt, rest, in_max = H / 4, fixed, chat_min, smax,
+        evt_min, left, i;
     if (in_max > IN_ROWS_MAX)
         in_max = IN_ROWS_MAX;
     if (in_max < 1)
@@ -1449,16 +1625,55 @@ static void layout(void)
     L_in_rule = L_input - 1;
     L_title = 0;
     L_status0 = 1;
-    L_status_n = T.status_n;
-    if (L_status_n > H / 3)
-        L_status_n = H / 3;
-    want_evt = T.evt_mode == 0 ? 5 : T.evt_mode == 1 ? H / 3 : 0;
-    /* rows left for the chat once title, status, the two separators,
-     * the input's rule and the input are placed; the events pane gives
-     * way first */
-    rest = H - 1 - L_status_n - 1 - 1 - 1 - L_input_n;
-    if (want_evt > rest - 4)
-        want_evt = rest - 4 > 0 ? rest - 4 : 0;
+    /* title, the two pane rules, the input's rule and the input */
+    fixed = 1 + 1 + 1 + 1 + L_input_n;
+    chat_min = H / 4 > 3 ? H / 4 : 3;
+    /* the events pane grows with the screen */
+    want_evt = T.evt_mode == 0 ? H / 6 : T.evt_mode == 1 ? H / 3 : 0;
+    if (T.evt_mode == 0 && want_evt < 3)
+        want_evt = 3;
+    if (T.evt_mode == 0 && want_evt > 12)
+        want_evt = 12;
+    evt_min = want_evt < 3 ? want_evt : 3;
+    /* The status panel takes every row its wrapped lines want while the
+     * chat keeps a quarter of the screen, the events three rows and the
+     * panel itself half of it. Short of that, every line gets its first
+     * row (as many lines as fit), then the lines that need the fewest
+     * more rows are completed -- as many whole lines as possible, which
+     * favours the short dense ones (counters, a transfer's progress)
+     * over the wordy ones -- and the rest go to the next; a line cut
+     * short ends in an ellipsis. */
+    status_measure(COLS);
+    smax = H - fixed - chat_min - evt_min;
+    if (smax > H / 2)
+        smax = H / 2;
+    if (smax < 0)
+        smax = 0;
+    left = smax;
+    for (i = 0; i < T.status_n; i++) {
+        g_sshow[i] = left > 0;
+        left -= g_sshow[i];
+    }
+    while (left > 0) {
+        int best = -1;
+        for (i = 0; i < T.status_n; i++)
+            if (g_sshow[i] > 0 && g_sshow[i] < g_srows[i]
+                && (best < 0 || g_srows[i] - g_sshow[i]
+                                < g_srows[best] - g_sshow[best]))
+                best = i;
+        if (best < 0)
+            break;
+        i = g_srows[best] - g_sshow[best];
+        if (i > left)
+            i = left;
+        g_sshow[best] += i;
+        left -= i;
+    }
+    L_status_n = smax - left;
+    /* the events get the rest of what they want, short of the chat's */
+    rest = H - fixed - L_status_n;  /* the events and the chat */
+    if (want_evt > rest - chat_min)
+        want_evt = rest - chat_min > 0 ? rest - chat_min : 0;
     L_evt_sep = L_status0 + L_status_n;
     L_evt0 = L_evt_sep + 1;
     L_evt_n = want_evt;
@@ -1485,41 +1700,80 @@ static int chat_rows_avail(void)
     return L_chat_n > 0 ? L_chat_n : 1;
 }
 
+/* a pane's rule: `label` at its left, `right` at its right if both fit */
 static void sep_line(int y, const char *label, const char *right,
                      attr_t ra)
 {
+    int lw = label ? (int)strlen(label) + 4 : 0;
     attron(COLOR_PAIR(P_DIM));
     mvhline(y, 0, ACS_HLINE, COLS);
-    if (label)
+    if (label && lw + 2 <= COLS)
         mvprintw(y, 2, " %s ", label);
     attroff(COLOR_PAIR(P_DIM));
-    if (right && (int)strlen(right) + 4 < COLS) {
+    if (right && lw + (int)strlen(right) + 4 <= COLS) {
         attron(ra);
         mvprintw(y, COLS - (int)strlen(right) - 3, " %s ", right);
         attroff(ra);
     }
 }
 
+/* the first of the NULL-terminated `alts` that fits on a rule beside
+ * `label`: hints shorten on a narrow screen instead of vanishing */
+static const char *sep_fit(const char *label, const char *const *alts)
+{
+    int lw = label ? (int)strlen(label) + 4 : 0;
+    for (; *alts; alts++)
+        if (lw + (int)strlen(*alts) + 4 <= COLS)
+            return *alts;
+    return 0;
+}
+
 static void draw_title(void)
 {
-    char left[512], clock[16];
+    char head[256], clock[16];
     const char *dot = T.utf8 ? " \xc2\xb7 " : " | ";
     time_t t = time(0);
     struct tm tm;
-    wchar_t *w;
+    wchar_t *h, *w;
+    int room;
     localtime_r(&t, &tm);
     snprintf(clock, sizeof(clock), "%02d:%02d:%02d ", tm.tm_hour, tm.tm_min,
              tm.tm_sec);
-    snprintf(left, sizeof(left), " ofdm_console%s%s%s%s", dot, T.name, dot,
-             T.where);
+    snprintf(head, sizeof(head), " ofdm_console%s%s", dot, T.name);
     attron(COLOR_PAIR(P_TITLE) | A_BOLD);
     mvhline(L_title, 0, ' ', COLS);
-    w = to_wcs(left, (int)strlen(left));
-    if (w) {
-        put_wcs(L_title, 0, w, (int)wcslen(w), COLS - 10,
-                COLOR_PAIR(P_TITLE) | A_BOLD);
-        free(w);
+    attroff(COLOR_PAIR(P_TITLE) | A_BOLD);
+    room = COLS - (COLS > 30 ? (int)strlen(clock) + 1 : 0);
+    h = to_wcs(head, (int)strlen(head));
+    w = to_wcs(T.where, (int)strlen(T.where));
+    if (h && w) {
+        int hw = wswidth(h, (int)wcslen(h)), ww = wswidth(w, (int)wcslen(w));
+        int dw = 3;                 /* the separator, " . " */
+        attr_t a = COLOR_PAIR(P_TITLE) | A_BOLD;
+        put_wcs(L_title, 0, h, (int)wcslen(h), room, a);
+        if (room - hw - dw >= 10) {
+            wchar_t *d = to_wcs(dot, (int)strlen(dot));
+            if (d)
+                put_wcs(L_title, hw, d, (int)wcslen(d), dw, a);
+            free(d);
+            hw += dw;
+            if (hw + ww <= room) {
+                put_wcs(L_title, hw, w, (int)wcslen(w), room - hw, a);
+            } else {
+                /* the device's path or serial: its tail says the most */
+                wchar_t e = ellipsis();
+                int s = 0;
+                while (w[s]
+                       && wswidth(w + s, (int)wcslen(w + s)) > room - hw - 1)
+                    s++;
+                put_wcs(L_title, hw, &e, 1, 1, a);
+                put_wcs(L_title, hw + 1, w + s, (int)wcslen(w + s),
+                        room - hw - 1, a);
+            }
+        }
     }
+    free(h);
+    free(w);
     attron(COLOR_PAIR(P_TITLE) | A_BOLD);
     if (COLS > 30)
         mvaddstr(L_title, COLS - (int)strlen(clock), clock);
@@ -1528,41 +1782,33 @@ static void draw_title(void)
 
 static void draw_status(void)
 {
-    int i;
-    for (i = 0; i < L_status_n; i++) {
-        const char *s = T.status[i];
-        int x = 1;
-        attr_t a = A_NORMAL;
-        move(L_status0 + i, 0);
-        while (*s && x < COLS) {
-            const char *e;
-            wchar_t *w;
-            if (*s == '\x01' && s[1]) {
-                switch (s[1]) {
-                case 'l': a = COLOR_PAIR(P_DIM); break;
-                case 'v': a = A_BOLD; break;
-                case 'g': a = COLOR_PAIR(P_RX) | A_BOLD; break;
-                case 'w': a = COLOR_PAIR(P_WARN) | A_BOLD; break;
-                case 'e': a = COLOR_PAIR(P_ERR) | A_BOLD; break;
-                case 'c': a = COLOR_PAIR(P_TX) | A_BOLD; break;
-                default:  a = A_NORMAL; break;
+    int i, r, y = L_status0;
+    for (i = 0; i < T.status_n; i++)
+        for (r = 0; r < g_sshow[i] && y < L_status0 + L_status_n;
+             r++, y++) {
+            span_t s = g_ss[i][r];
+            int x = r == 0 ? 1 : status_indent(COLS), p;
+            int cut = r == g_sshow[i] - 1
+                      && (g_sshow[i] < g_srows[i] || g_scut[i]);
+            int lim = cut ? COLS - 1 : COLS;    /* room for the "..." */
+            /* the last row of a line cut short shows all that fits */
+            int stop = cut ? g_sn[i] : s.end;
+            for (p = s.start; p < stop; p++) {
+                int k = cw(g_sw[i][p]);
+                if (x + k > lim) {
+                    cut = 1;
+                    break;
                 }
-                s += 2;
-                continue;
+                attron(g_sa[i][p]);
+                mvaddnwstr(y, x, &g_sw[i][p], 1);
+                attroff(g_sa[i][p]);
+                x += k;
             }
-            e = strchr(s, '\x01');
-            if (!e)
-                e = s + strlen(s);
-            w = to_wcs(s, (int)(e - s));
-            if (w) {
-                int n = (int)wcslen(w);
-                put_wcs(L_status0 + i, x, w, n, COLS - x, a);
-                x += wswidth(w, n);
-                free(w);
+            if (cut && x < COLS) {
+                wchar_t e = ellipsis();
+                put_wcs(y, x, &e, 1, 1, COLOR_PAIR(P_DIM));
             }
-            s = e;
         }
-    }
 }
 
 static int evt_warn(const wchar_t *t)
@@ -1577,41 +1823,97 @@ static int evt_warn(const wchar_t *t)
     return 0;
 }
 
+/* The events pane, newest at the bottom. An event wraps like a chat line
+ * (continuation rows under its text), up to EVT_ROW_MAX rows: one long
+ * debug line must not take the whole pane, and one cut short ends in an
+ * ellipsis -- the log file has it whole. */
 static void draw_events(void)
 {
-    int i;
-    char right[64];
-    snprintf(right, sizeof(right), "%s",
-             T.evt_mode == 2 ? "hidden: F2 or Ctrl-T shows it"
-                             : "F2/Ctrl-T: size");
-    sep_line(L_evt_sep, "events", right, COLOR_PAIR(P_DIM));
-    for (i = 0; i < L_evt_n && i < T.evt.n; i++) {
+    static const char *const shown[] = { "F2/Ctrl-T: size", "F2", 0 };
+    static const char *const hidden[] = { "hidden: F2 or Ctrl-T shows it",
+                                          "hidden: F2", 0 };
+    span_t sp[EVT_ROW_MAX];
+    int i, y = L_evt0 + L_evt_n - 1;
+    sep_line(L_evt_sep, "events",
+             sep_fit("events", T.evt_mode == 2 ? hidden : shown),
+             COLOR_PAIR(P_DIM));
+    for (i = 0; i < T.evt.n && y >= L_evt0; i++) {
         tline_t *l = ring_newest(&T.evt, i);
-        int y = L_evt0 + L_evt_n - 1 - i, x = 0;
+        int len = (int)wcslen(l->text);
+        int n = line_rows(l, COLS, sp, EVT_ROW_MAX), k;
+        int more = sp[n - 1].end < len, indent = line_indent(l, COLS);
         attr_t a = l->kind == TUI_DEBUG ? COLOR_PAIR(P_DIM)
                                         : COLOR_PAIR(P_EVT);
         if (evt_warn(l->text))
             a = COLOR_PAIR(P_WARN);
-        if (l->ts[0]) {
-            attron(COLOR_PAIR(P_DIM));
-            mvaddstr(y, 0, l->ts);
-            attroff(COLOR_PAIR(P_DIM));
-            x = 9;
+        for (k = n - 1; k >= 0 && y >= L_evt0; k--, y--) {
+            int x = k ? indent : 0, cut = more && k == n - 1, w;
+            if (!k && l->ts[0]) {
+                attron(COLOR_PAIR(P_DIM));
+                mvaddnstr(y, 0, l->ts, COLS);
+                attroff(COLOR_PAIR(P_DIM));
+                x = 9;
+            }
+            if (x >= COLS)
+                continue;
+            w = COLS - x - cut;
+            put_wcs(y, x, l->text + sp[k].start, sp[k].end - sp[k].start,
+                    w, a);
+            if (cut) {
+                wchar_t e = ellipsis();
+                int tw = wswidth(l->text + sp[k].start,
+                                 sp[k].end - sp[k].start);
+                put_wcs(y, x + (tw < w ? tw : w), &e, 1, 1,
+                        COLOR_PAIR(P_DIM));
+            }
         }
-        put_wcs(y, x, l->text, (int)wcslen(l->text), COLS - x, a);
     }
 }
 
 typedef struct { const tline_t *l; int r; span_t s; } vrow_t;
 
+/* The chat's scroll position after a width change. `scroll` counts rows
+ * at the old width, and the lines above re-wrap to a different number of
+ * them: find the text at the bottom of the window at the old width and
+ * put the window back on it at the new one, so a reader scrolled back
+ * keeps their place across a resize. */
+static int rescroll(int old_w, int new_w, int scroll)
+{
+    static span_t so[ROW_MAX], sn[ROW_MAX];
+    int i, acc_o = 0, acc_n = 0;
+    for (i = 0; i < T.chat.n; i++) {
+        const tline_t *l = ring_newest(&T.chat, i);
+        int no = line_rows(l, old_w, so, ROW_MAX);
+        int nn = line_rows(l, new_w, sn, ROW_MAX);
+        if (acc_o + no > scroll) {
+            int at = so[no - 1 - (scroll - acc_o)].start, k = 0, j;
+            for (j = 0; j < nn; j++)
+                if (sn[j].start <= at)
+                    k = j;
+            return acc_n + (nn - 1 - k);
+        }
+        acc_o += no;
+        acc_n += nn;
+    }
+    return acc_n;
+}
+
 static void draw_chat(void)
 {
+    static const char *const keys[] = {
+        "PgUp/PgDn scroll  Up/Down history  Tab completes",
+        "PgUp/PgDn scroll  Tab completes", "PgUp/PgDn", 0 };
     static vrow_t *rows;
     static int rows_cap;
     span_t sp[ROW_MAX];
     int need, total = 0, i, first;
-    char right[96];
+    char right[3][96];
 
+    if (T.chat_w != COLS) {
+        if (T.chat_w > 0 && T.scroll > 0)
+            T.scroll = rescroll(T.chat_w, COLS, T.scroll);
+        T.chat_w = COLS;
+    }
     need = L_chat_n + T.scroll;
     /* wrap from the newest line back until the window (plus the
      * scrolled-off part below it) is covered */
@@ -1639,13 +1941,21 @@ static void draw_chat(void)
         T.unseen = 0;
 
     if (T.scroll > 0) {
-        snprintf(right, sizeof(right), "scrolled back %d row%s%s%s",
+        const char *alts[4];
+        snprintf(right[0], sizeof(right[0]), "scrolled back %d row%s%s%s",
                  T.scroll, T.scroll == 1 ? "" : "s",
                  T.unseen ? ", new below" : "", ": PgDn or End");
-        sep_line(L_chat_sep, "chat", right, COLOR_PAIR(P_WARN) | A_BOLD);
+        snprintf(right[1], sizeof(right[1]), "back %d%s: End", T.scroll,
+                 T.unseen ? ", new below" : "");
+        snprintf(right[2], sizeof(right[2]), "back %d", T.scroll);
+        alts[0] = right[0];
+        alts[1] = right[1];
+        alts[2] = right[2];
+        alts[3] = 0;
+        sep_line(L_chat_sep, "chat", sep_fit("chat", alts),
+                 COLOR_PAIR(P_WARN) | A_BOLD);
     } else {
-        sep_line(L_chat_sep, "chat",
-                 "PgUp/PgDn scroll  Up/Down history  Tab completes",
+        sep_line(L_chat_sep, "chat", sep_fit("chat", keys),
                  COLOR_PAIR(P_DIM));
     }
     /* rows[] runs newest-first: the bottom of the window is
@@ -1663,9 +1973,13 @@ static void draw_chat(void)
  * the message limit */
 static void draw_in_rule(void)
 {
+    static const char *const keys[] = {
+        "Enter sends  Ctrl-J or Alt-Enter: new line",
+        "Enter sends  Ctrl-J: new line", "Enter sends", 0 };
     char right[96] = "";
-    const char *left = "Enter sends  Ctrl-J or Alt-Enter: new line";
+    const char *left = 0;
     attr_t ra = COLOR_PAIR(P_DIM);
+    int i;
     if (L_in_rule < 0)
         return;
     if (T.pasting) {
@@ -1679,8 +1993,11 @@ static void draw_in_rule(void)
         else if (n * 10 >= lim * 9)
             ra = COLOR_PAIR(P_WARN) | A_BOLD;
     }
-    if ((int)(strlen(left) + strlen(right)) + 12 > COLS)
-        left = 0;
+    /* the byte count matters more than the hint: the hint shortens,
+     * then goes */
+    for (i = 0; keys[i] && !left; i++)
+        if ((int)(strlen(keys[i]) + strlen(right)) + 12 <= COLS)
+            left = keys[i];
     sep_line(L_in_rule, left, right[0] ? right : 0, ra);
 }
 
@@ -1916,6 +2233,11 @@ int tui_active(void)
     return T.active;
 }
 
+int tui_cols(void)
+{
+    return T.active ? COLS : 0;
+}
+
 void tui_kind(int kind)
 {
     if (!T.active)
@@ -2006,8 +2328,10 @@ void tui_status(const char *const *lines, int n)
             changed = 1;
         }
     T.status_n = n;
-    if (changed)
+    if (changed) {
         T.dirty = 1;
+        g_s_dirty = 1;              /* re-cut the panel's rows */
+    }
 }
 
 void tui_input_limit(int bytes)

@@ -4,7 +4,12 @@
 
 MEMORY
 {
-    FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 128K   /* sector 0 */
+    /* bank-1 sectors 0 and 1 (128 KB each). The radio image outgrew
+     * sector 0 on 2026-12-03 (the status frame's channel byte: 112 B
+     * over). ab_flash erases whatever sectors the ELF covers, so the
+     * flashing procedure is unchanged; backup-flash still saves sector 0
+     * alone -- the board's ORIGINAL firmware, which fitted in it. */
+    FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 256K
     DTCM  (rw) : ORIGIN = 0x20000000, LENGTH = 128K
     AXI   (rw) : ORIGIN = 0x24000000, LENGTH = 512K
     D2    (rw) : ORIGIN = 0x30000000, LENGTH = 288K

@@ -97,8 +97,15 @@ void tui_msg_state(int id, int mark);
 void tui_input_limit(int bytes);
 
 /* Replace the status panel: n lines with TUI_* markup. Redrawn only if
- * something changed. */
+ * something changed. A line is a label padded to 8 columns, then fields
+ * separated by two or more spaces: on a screen too narrow for it the
+ * line wraps between fields, its next rows under the first field. Keep
+ * double spaces out of a value (a "%3.0f" pad would be a field break). */
 void tui_status(const char *const *lines, int n);
+
+/* The screen's width in columns, which follows the terminal as it is
+ * resized; 0 when the full-screen mode is not active. */
+int tui_cols(void);
 
 /* Read the keyboard and redraw; call on every pass of the main loop. */
 void tui_poll(void);

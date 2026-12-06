@@ -2219,7 +2219,8 @@ static void test_ack_rung_cap(void)
                          phy_receive_burst };
     station_phy_t pb = { &B, ak_build, phy_receive, ak_build_burst,
                          phy_receive_burst };
-    static uint8_t big[250], chat[54];
+    static uint8_t big[250], chat[20];  /* chat: ONE stop-and-wait frame
+                                          * (a longer one bursts) */
     lc_word_t lc;
     double t = 100.0;
     int k, ok_bulk, ok_chat, r12, r10, r5, r0;
@@ -2236,7 +2237,9 @@ static void test_ack_rung_cap(void)
     printf("  ack rung at request 12/10/5/0: %d/%d/%d/%d\n", r12, r10, r5, r0);
 
     /* system: a capability exchange, a burst transfer A->B, then a
-     * stop-and-wait chat B->A, both ladders at the top */
+     * stop-and-wait chat B->A, both ladders at the top. The chat fits one
+     * frame: since long interactive messages burst, only a short one
+     * still makes A answer with a no-data ack */
     for (k = 0; k < (int)sizeof(big); k++)
         big[k] = (uint8_t)(k * 37 + 11);
     for (k = 0; k < (int)sizeof(chat); k++)
@@ -2288,6 +2291,230 @@ static void test_ack_rung_cap(void)
            ak_max(0, AK_CAPS), ak_max(1, AK_CAPS), ak_count(0, AK_NODATA),
            ak_count(1, AK_NODATA), ak_count(0, AK_BITMAP),
            ak_count(1, AK_BITMAP), ak_count(0, AK_CAPS), ak_count(1, AK_CAPS));
+}
+
+/* ---------------- long interactive messages ride the burst engine ------ */
+
+/* pump(), plus one injection: `inj_msg` is submitted to A as soon as A
+ * has a BULK burst engaged with its window out (an interactive message
+ * arriving while a file part is on the air). Breaks once B holds
+ * `want` delivered messages and A has nothing left. */
+static int ib_pump(station_t *A, station_t *B, double *tp, double limit,
+                   int want, const uint8_t *inj_msg, int inj_len)
+{
+    station_t *owner = 0;
+    double t = *tp, tx_end = 0.0;
+    int air_n = 0, k, frames = 0, injected = inj_msg == 0;
+
+    while (t < limit) {
+        if (owner && t >= tx_end) {
+            station_t *peer = owner == A ? B : A;
+            station_on_tx_end(owner, tx_end);
+            for (k = 0; k < 700; k++)
+                g_rxbuf[k] = nz();
+            for (k = 0; k < air_n; k++)
+                g_rxbuf[700 + k] = (int16_t)(g_air[k] + nz());
+            for (k = 0; k < 700; k++)
+                g_rxbuf[700 + air_n + k] = nz();
+            packets_set_rx_addr(peer->my_id);
+            station_rx_frame(peer, g_rxbuf, air_n + 1400, tx_end);
+            owner = 0;
+        }
+        if (!injected && A->btx.active && !A->btx.prio
+            && A->btx.window_left == 0) {
+            station_submit(A, inj_msg, inj_len, QOS_INTERACTIVE);
+            injected = 1;
+        }
+        if (!owner) {
+            station_t *st = ((int)(t * 10) & 1) ? A : B;
+            station_t *other = st == A ? B : A;
+            int n = station_poll_tx(st, t, 0, g_air, 600000);
+            if (!n)
+                n = station_poll_tx(other, t, 0, g_air, 600000), st = other;
+            if (n > 0) {
+                owner = st;
+                air_n = n;
+                tx_end = t + (double)n / 12000.0;
+                frames++;
+            }
+        }
+        if (!owner && B->delivered_n >= want && !station_has_traffic(A))
+            break;
+        t += 0.1;
+    }
+    *tp = t;
+    return frames;
+}
+
+/* two stations at the top of the ladder, counting what each builds */
+static void ib_pair(station_t *A, station_t *B, station_phy_t *pa,
+                    station_phy_t *pb, int a_sees_req, double t)
+{
+    lc_word_t lc;
+    station_init(A, pa, 4242);
+    station_init(B, pb, 2424);
+    A->burst_window = B->burst_window = 8;
+    A->burst_stream = B->burst_stream = 1;
+    A->caps_disabled = B->caps_disabled = 1;
+    memset(&lc, 0, sizeof(lc));
+    lc.flags = FLAG_NO_DATA;
+    lc.snr_db = 6.0;
+    lc.req_rung = a_sees_req;          /* the rung A sends at */
+    ctl_on_rx_frame(&A->ctl, 20.0, &lc, t);
+    lc.req_rung = 12;
+    ctl_on_rx_frame(&B->ctl, 20.0, &lc, t);
+    memset(g_ak_hist, 0, sizeof(g_ak_hist));
+    g_ak_who[0] = A;
+    g_ak_who[1] = B;
+}
+
+static int ib_got(const station_t *B, int i, const uint8_t *m, int len)
+{
+    return i < B->delivered_n && B->delivered_len[i] == len
+           && memcmp(station_delivered(B, i), m, (size_t)len) == 0;
+}
+
+/* Measured on the radio stand: a 1000-byte chat line took 38 data frames
+ * and 38 acks (stop-and-wait, 27 B a frame), the same bytes as bulk one
+ * streamed window and one bitmap. A long interactive message is now
+ * burst when the engine is free; a short one, or one that meets a bulk
+ * burst on the air, keeps the stop-and-wait path. */
+static void test_interactive_burst(void)
+{
+    static station_t A, B;
+    station_phy_t pa = { &A, ak_build, phy_receive, ak_build_burst,
+                         phy_receive_burst };
+    station_phy_t pb = { &B, ak_build, phy_receive, ak_build_burst,
+                         phy_receive_burst };
+    /* sized for the default ST_MSG_MAX (256): 250 B is 10 stop-and-wait
+     * frames, or a 200 + 50 B burst */
+    static uint8_t chat[250], bulk[230], small[20], after[18];
+    double t = 100.0;
+    int k, ok;
+
+    for (k = 0; k < (int)sizeof(chat); k++)
+        chat[k] = (uint8_t)('a' + k % 26);
+    for (k = 0; k < (int)sizeof(bulk); k++)
+        bulk[k] = (uint8_t)(k * 29 + 3);
+    memcpy(small, "a short chat line!!!", sizeof(small));
+    memcpy(after, "and then the next", sizeof(after));
+
+    /* 1. a 250-byte chat line: one window (200 + 50 B), one bitmap */
+    ib_pair(&A, &B, &pa, &pb, 12, t);
+    station_submit(&A, chat, (int)sizeof(chat), QOS_INTERACTIVE);
+    ib_pump(&A, &B, &t, t + 600.0, 1, 0, 0);
+    ok = B.delivered_n == 1 && ib_got(&B, 0, chat, (int)sizeof(chat));
+    check("interactive burst: a 250-byte chat line arrives whole, once",
+          ok);
+    check("interactive burst: ... as one window (2 fragments) and one "
+          "bitmap, no stop-and-wait acks",
+          ak_count(0, AK_DATA) == 2 && ak_count(1, AK_BITMAP) == 1
+          && ak_count(1, AK_NODATA) == 0);
+    check("interactive burst: counted as an INTERACTIVE delivery",
+          A.stats.msgs_acked[QOS_INTERACTIVE] == 1
+          && A.stats.msgs_acked[QOS_BULK] == 0 && !A.btx.active
+          && !A.cur_prio.active);
+    printf("  interactive burst 250 B: A data %d, B bitmap %d, "
+           "B no-data acks %d\n", ak_count(0, AK_DATA),
+           ak_count(1, AK_BITMAP), ak_count(1, AK_NODATA));
+
+    /* 2. one frame's worth stays stop-and-wait */
+    ib_pair(&A, &B, &pa, &pb, 12, t);
+    station_submit(&A, small, (int)sizeof(small), QOS_INTERACTIVE);
+    ib_pump(&A, &B, &t, t + 300.0, 1, 0, 0);
+    check("interactive burst: a one-frame chat line stays stop-and-wait "
+          "(one no-data ack, no bitmap)",
+          ib_got(&B, 0, small, (int)sizeof(small))
+          && ak_count(1, AK_NODATA) == 1 && ak_count(1, AK_BITMAP) == 0);
+
+    /* 3. strict priority: queued after bulk, the chat still goes first */
+    ib_pair(&A, &B, &pa, &pb, 12, t);
+    station_submit(&A, bulk, (int)sizeof(bulk), QOS_BULK);
+    station_submit(&A, chat, (int)sizeof(chat), QOS_INTERACTIVE);
+    ib_pump(&A, &B, &t, t + 900.0, 2, 0, 0);
+    check("interactive burst: goes ahead of the bulk message queued "
+          "before it, and both arrive",
+          B.delivered_n == 2 && ib_got(&B, 0, chat, (int)sizeof(chat))
+          && ib_got(&B, 1, bulk, (int)sizeof(bulk))
+          && A.stats.msgs_acked[QOS_INTERACTIVE] == 1
+          && A.stats.msgs_acked[QOS_BULK] == 1);
+
+    /* 4. a BULK burst already on the air is not interrupted (its next
+     * window follows each bitmap -- unchanged by this): the chat waits
+     * for that message, then goes, as a burst, AHEAD of the next bulk
+     * message queued before it. Rung 5 (25-byte fragments) and a window
+     * of 4 make each bulk message several windows long */
+    ib_pair(&A, &B, &pa, &pb, 5, t);
+    A.burst_window = 4;
+    station_submit(&A, bulk, (int)sizeof(bulk), QOS_BULK);
+    station_submit(&A, small, (int)sizeof(small) - 1, QOS_BULK);
+    ib_pump(&A, &B, &t, t + 1500.0, 3, chat, 200);
+    check("interactive burst: a chat during a bulk burst waits for that "
+          "message, then goes ahead of the next bulk one; all intact",
+          B.delivered_n == 3 && ib_got(&B, 0, bulk, (int)sizeof(bulk))
+          && ib_got(&B, 1, chat, 200)
+          && ib_got(&B, 2, small, (int)sizeof(small) - 1)
+          && A.stats.msgs_acked[QOS_INTERACTIVE] == 1
+          && A.stats.msgs_acked[QOS_BULK] == 2);
+
+    /* 5. TAKEOVER: started stop-and-wait below BURST_MIN_RUNG (the
+     * EXTREME/ROBUST bootstrap), burst once the ladder climbs. The
+     * burst resends from byte 0 behind a sequence jump; the peer must
+     * deliver it whole, once, and the next message alone -- not glued
+     * onto the abandoned stop-and-wait head it still holds */
+    ib_pair(&A, &B, &pa, &pb, 2, t);
+    station_submit(&A, chat, (int)sizeof(chat), QOS_INTERACTIVE);
+    ib_pump(&A, &B, &t, t + 1200.0, 1, 0, 0);
+    ok = B.delivered_n == 1 && ib_got(&B, 0, chat, (int)sizeof(chat));
+    station_submit(&A, after, (int)sizeof(after), QOS_INTERACTIVE);
+    ib_pump(&A, &B, &t, t + 300.0, 2, 0, 0);
+    check("interactive burst: taken over from stop-and-wait when the "
+          "ladder climbs, delivered whole and once; the next message "
+          "arrives alone",
+          ok && B.delivered_n == 2
+          && ib_got(&B, 1, after, (int)sizeof(after))
+          && ak_count(1, AK_BITMAP) >= 1 && ak_count(1, AK_NODATA) >= 1);
+}
+
+/* Nobody answers: the burst is dropped at the retransmission limit like
+ * any message, counted under ITS class, and the station is free. */
+static void test_interactive_burst_giveup(void)
+{
+    static station_t C;
+    static int16_t air[600000];
+    static uint8_t chat[250];
+    station_phy_t phy = { 0, stub_build, 0, stub_build_burst, 0 };
+    lc_word_t lc;
+    double t = 100.0;
+    int k, bursts = 0;
+
+    station_init(&C, &phy, 31);
+    C.caps_disabled = 1;
+    C.burst_window = 8;
+    C.burst_stream = 1;
+    memset(&lc, 0, sizeof(lc));
+    lc.flags = FLAG_NO_DATA;
+    lc.req_rung = 12;
+    lc.snr_db = 6.0;
+    ctl_on_rx_frame(&C.ctl, 20.0, &lc, t);
+    for (k = 0; k < (int)sizeof(chat); k++)
+        chat[k] = (uint8_t)k;
+    station_submit(&C, chat, (int)sizeof(chat), QOS_INTERACTIVE);
+    for (k = 0; k < 20000 && C.stats.msgs_dropped[QOS_INTERACTIVE] == 0;
+         k++) {
+        int n = station_poll_tx(&C, t, 0, air, 600000);
+        if (n > 0) {
+            bursts += C.btx.active && C.btx.prio;
+            t += (double)n / 12000.0;
+            station_on_tx_end(&C, t);
+        }
+        t += 0.5;
+    }
+    check("interactive burst: unanswered, dropped at the limit as an "
+          "INTERACTIVE message, and the station is left idle",
+          bursts > 0 && C.stats.msgs_dropped[QOS_INTERACTIVE] == 1
+          && C.stats.msgs_dropped[QOS_BULK] == 0 && !C.btx.active
+          && !C.cur_prio.active && !station_has_traffic(&C));
 }
 
 /* ---------------- station addressing ----------------
@@ -3225,6 +3452,8 @@ int main(void)
            (unsigned long)g_fhash, g_fcount);
     test_burst_unanswered_window();   /* after the pin: new frames */
     test_rto_per_mode();
+    test_interactive_burst();
+    test_interactive_burst_giveup();
     test_delivery_progress();
     test_addr_pair();
     test_addr_third();

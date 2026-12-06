@@ -165,6 +165,15 @@ def main():
                 "rx": (0, 0)} and decode_status(raw[:49])["xfer"] is None,
           f"{x}")
 
+    # the channel byte (30): None when bit 7 (reported) is clear -- every
+    # firmware before it sent 0 -- and "busy" is the carrier bit alone
+    st0, st1 = decode_status(bytes(69)), decode_status(
+        bytes(30) + bytes([0x80 | 0x04 | 0x01]) + bytes(38))
+    check("decode_status reads the channel byte, None when not reported",
+          st0["chan"] is None and st0["busy"] is False
+          and st1["chan"] == {"carrier": True, "tx": False, "rx": True}
+          and st1["busy"] is True, f"{st0['chan']} {st1['chan']}")
+
     # control / interactive delivery: four u16 at 61..68, None from 61
     raw = bytes(61) + struct.pack("<4H", 3, 4, 65534, 6)
     m = decode_status(raw)["msgs"]
