@@ -1,0 +1,25 @@
+# Versions the model, the golden vectors and the experiments were last
+# validated with (pip freeze of the working venv, 2026-12-06). bootstrap.sh
+# and the build container install requirements.txt under these:
+#     pip install -r requirements.txt -c constraints.txt
+# gen_vectors.py derives the C port's ROM tables and golden vectors from
+# the model through NumPy/SciPy (the Hilbert taps come from scipy's
+# remez), so a new version is a change to check, not a free upgrade:
+# regenerate (make -C cport distclean all) and diff the headers.
+cffi==2.1.1
+contourpy==1.3.3
+cycler==0.12.1
+fonttools==4.63.0
+kiwisolver==1.5.0
+matplotlib==3.11.1
+numpy==2.5.2
+packaging==26.3
+pillow==12.3.0
+pycparser==3.0
+pyparsing==3.3.2
+pyserial==3.5
+python-dateutil==2.9.0.post0
+pyusb==1.3.1
+scipy==1.18.0
+six==1.17.0
+sounddevice==0.5.5

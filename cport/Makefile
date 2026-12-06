@@ -13,8 +13,13 @@ GEN     = src/rom_tables.h src/rom_modes.h tests/test_vectors.h
 
 all: test
 
+# The model's Python (gen_vectors.py imports ofdm_phy): the repository's
+# venv, unless OFDM_VENV names another -- the build container keeps its
+# venv in /opt/venv (docker/Dockerfile), so it never touches a host ./venv.
+OFDM_VENV ?= ../venv
+
 $(GEN): gen_vectors.py
-	../venv/bin/python gen_vectors.py
+	$(OFDM_VENV)/bin/python gen_vectors.py
 
 $(BUILD):
 	mkdir -p $(BUILD)

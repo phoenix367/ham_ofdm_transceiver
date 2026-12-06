@@ -58,11 +58,37 @@ With a board attached, the PC only moves messages over USB.
 
 ## Quick start
 
+### 0. Setting up
+
+`./bootstrap.sh` sets up a checkout in one go. It installs the missing apt
+packages (Ubuntu/Debian; it asks first), creates `./venv` at the versions
+pinned in `constraints.txt`, builds the C port and the demo console, and
+runs the C suites and the article checks. `--firmware` adds the ARM
+toolchain, QEMU, OpenOCD and the firmware's submodules, and builds the
+radio image. `--report` adds LaTeX for the technical report (mermaid-cli,
+for the diagrams, comes from npm; the script says how when it is missing).
+
+Or use the build container, which has all of it. It is Ubuntu 24.04 with
+the compilers the boards' firmware is built with:
+
+```bash
+./bootstrap.sh --docker --firmware    # build the image, then build and check the checkout in it
+docker/run.sh                         # a shell in it; the checkout is mounted at its own path
+docker/run.sh make -C cport radiofw   # or one command, from the current directory
+docker/run.sh --hw ./demoapp/build/ofdm_console --list   # with the host's /dev and network: the boards
+docker/run.sh --report make -C technical-report          # the image with LaTeX and mermaid-cli
+```
+
+Files come out owned by you. Inside, `python` is the image's own venv
+(`/opt/venv`): type `python experiments/...` where these docs say
+`./venv/bin/python`. A host `./venv` is never used or touched. The image
+is 2.5 GB (the ARM newlib is most of it); the report image adds 2.6 GB.
+
 ### 1. The Python model (no hardware)
 
 ```bash
 python3 -m venv venv
-./venv/bin/pip install -r requirements.txt
+./venv/bin/pip install -r requirements.txt -c constraints.txt
 
 ./venv/bin/python experiments/verify_article.py      # 44 bit-exact checks
 ./venv/bin/python experiments/smoke_e2e.py           # end-to-end TX -> channel -> RX

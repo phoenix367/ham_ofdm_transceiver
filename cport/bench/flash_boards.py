@@ -46,8 +46,9 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CPORT = os.path.dirname(HERE)
-ROOT = os.path.dirname(CPORT)
-PY = os.path.join(ROOT, "venv", "bin", "python")
+# the interpreter running this script: the repository venv as documented,
+# /opt/venv in the build container (docker/)
+PY = sys.executable
 CLK = os.sysconf("SC_CLK_TCK")
 
 # programs that hold a board over USB; flashing resets the board under them

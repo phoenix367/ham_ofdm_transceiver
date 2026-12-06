@@ -12,7 +12,28 @@ Pure NumPy/SciPy, no build step, no packaging.
 ## Commands
 
 Everything runs through the local venv (`./venv/bin/python`); install deps with
-`./venv/bin/pip install -r requirements.txt`.
+`./venv/bin/pip install -r requirements.txt -c constraints.txt`.
+
+- `./bootstrap.sh [--firmware] [--report] [--docker] [--steps ...]` -- set
+  up a checkout: apt packages (asks; `--yes`), `./venv` pinned by
+  `constraints.txt`, `make -C cport` + `demoapp`, the article checks;
+  `--firmware` adds the ARM toolchain/QEMU/OpenOCD, the submodules, the
+  radio image and one suite under QEMU. `docker/run.sh [--hw] [--report]
+  [CMD]` runs anything in the build container (Ubuntu 24.04, the checkout
+  mounted at its own path, your uid; `--hw` = host /dev + network for the
+  boards). Invariants: the apt package lists live ONLY in `bootstrap.sh`
+  (the Dockerfile runs it, so the image and a native setup cannot drift);
+  the container's venv is `/opt/venv`, named by `OFDM_VENV`, which
+  `cport/Makefile` reads for `gen_vectors.py` -- a host `./venv` was built
+  against the host's Python and must not be used in there, so inside it
+  is `python ...` where the commands below say `./venv/bin/python`.
+  `constraints.txt` is the pip freeze the golden vectors were validated
+  with: regenerating them under it must be byte-identical (it was, on a
+  fresh clone and in the image); a version bump is a change to check that
+  way, not a free upgrade. The image builds the radio firmware
+  byte-identical to the host's (same packaged arm-none-eabi), and the
+  `report` image (mermaid-cli pinned at 11.12.0) re-renders every
+  committed diagram byte-identical.
 
 - `./venv/bin/python experiments/verify_article.py` — the test suite: 44 bit-exact
   checks against worked examples from the article (CRCs, Base38/QTH, conv-code
