@@ -287,7 +287,8 @@ typedef struct {
     int32_t  snr_q8;         /* last SNR, dB in Q8 */
     uint32_t tx_frames, rx_frames, timeouts, retransmissions;
     uint16_t q_ctl, q_inter, q_bulk;  /* queue depths */
-    uint8_t  busy;           /* carrier sense */
+    uint8_t  busy;           /* the CHANNEL as the board sees it,
+                              * UP_CHAN_* bits; 0 = not reported */
     uint8_t  pending;        /* a frame awaiting acknowledgement */
     /* what the PEER declared in the capability handshake (station.h
      * FLAG_CAPS). peer_state: 0 unknown, 1 legacy (never answered),
@@ -357,6 +358,17 @@ typedef struct {
     uint16_t ctl_acked, ctl_dropped;     /* wrap at 2^16, like bulk_* */
     uint16_t inter_acked, inter_dropped;
 } up_status_t;
+
+/* Status byte 30 (`busy`): the channel as the board sees it. It was
+ * reserved and always 0 -- the console read that as "idle" forever --
+ * so a firmware that reports it sets UP_CHAN_VALID, and 0 means "not
+ * reported", never "idle". */
+#define UP_CHAN_CARRIER 0x01  /* carrier sense: something is on the air */
+#define UP_CHAN_TX      0x02  /* our own transmitter is keyed */
+#define UP_CHAN_RX      0x04  /* a frame is being received (a decoder is
+                               * locked on a preamble, or walking a burst
+                               * or broadcast) */
+#define UP_CHAN_VALID   0x80  /* the byte is reported */
 
 /* "no reading" -- must equal TEMP_Q8_NONE in src/temp.h */
 #define UP_TEMP_NONE ((int16_t)-32768)

@@ -55,6 +55,9 @@ typedef struct {
      * by the owner of that buffer; reported in the status frame so a
      * host can pace a chunked broadcastfile against it */
     uint16_t bcast_free;
+    /* the channel as the owner of the radio sees it (UP_CHAN_* bits,
+     * status byte 30); 0 = not reported (host builds, demoapp) */
+    uint8_t  chan_state;
     int16_t  temp_q8;       /* die temperature the board last read, Q8;
                              * UP_TEMP_NONE on anything without the
                              * sensor (host builds, demoapp) */

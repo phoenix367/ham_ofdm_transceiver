@@ -147,6 +147,19 @@ def temp_str(c):
     return "n/a" if c is None else f"{c:.1f} C"
 
 
+def chan_word(ch):
+    """The status frame's channel byte (decode_status "chan") as one word,
+    most important first; None is a firmware that does not report it (the
+    byte was always 0 and used to read as "idle" for good)."""
+    if ch is None:
+        return "not-reported"
+    if ch["tx"]:
+        return "TRANSMITTING"
+    if ch["rx"]:
+        return "RECEIVING"
+    return "BUSY" if ch["carrier"] else "idle"
+
+
 def ts():
     return time.strftime("%H:%M:%S")
 
@@ -596,7 +609,7 @@ class Console:
         self.plain(f"{rung_str(st.get('rung_now'), st['rung'])}  "
                    f"SNR {snr_str(st['snr_db'])}  "
                    f"die {temp_str(st.get('temp_c'))}  "
-                   f"{'BUSY' if st['busy'] else 'idle'}"
+                   f"{chan_word(st.get('chan'))}"
                    f"{'  pending-ack' if st['pending'] else ''}")
         self.plain(f"queues: ctl {q[0]}  inter {q[1]}  bulk {q[2]}"
                    f"  (board holds {BOARD_QUEUE} per queue)")

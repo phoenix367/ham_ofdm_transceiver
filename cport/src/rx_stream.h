@@ -132,6 +132,10 @@ int64_t rxs_gated(const rxs_t *r);
  * exactly as before. */
 void rxs_set_active(rxs_t *r, int active);
 int  rxs_active(const rxs_t *r);
+/* an active instance past its preamble search: committed on a preamble
+ * and in the ZC wait, the header or the data (a false start too -- the
+ * receive gate keeps those to moments with a carrier) */
+int  rxs_locked(const rxs_t *r);
 
 /* feed samples in arbitrary chunks; returns 1 when ev was filled */
 int rxs_push(rxs_t *r, const int16_t *chunk, int n, rxs_event_t *ev);

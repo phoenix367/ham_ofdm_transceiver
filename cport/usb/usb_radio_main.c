@@ -2893,6 +2893,22 @@ int main(void)
                 }
             }
 station_done:
+            {   /* the channel for the status frame (UP_CHAN_*): our key,
+                 * a frame being received, and the carrier-sense verdict
+                 * the transmit gate last computed -- no second cs_busy()
+                 * caller (see led_tick) */
+                uint8_t ch = UP_CHAN_VALID;
+                int i4;
+                if (g_tx_on)
+                    ch |= UP_CHAN_TX;
+                if (g_rx_open && g_cs_busy_seen)
+                    ch |= UP_CHAN_CARRIER;
+                for (i4 = 0; i4 < 3; i4++)
+                    if (g_burst_left[i4] > 0 || g_bc_left[i4] > 0
+                        || rxs_locked(g_rxs[i4]))
+                        ch |= UP_CHAN_RX;
+                g_modem.chan_state = ch;
+            }
             usb_modem_tick(&g_modem, t, t - last_status >= 0.5);
             if (t - last_status >= 0.5)
                 last_status = t;

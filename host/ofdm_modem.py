@@ -279,7 +279,13 @@ def decode_status(p):
     qc, qi, qb = struct.unpack_from("<HHH", p, 24)
     d = {"rung": rung, "snr_db": snr_q8 / 256.0, "tx": tx, "rx": rx,
          "timeouts": to, "retransmissions": rt,
-         "queues": (qc, qi, qb), "busy": bool(p[30]),
+         "queues": (qc, qi, qb),
+         # byte 30, the channel (usb_proto.h UP_CHAN_*): "busy" stays the
+         # carrier bit; "chan" is None from a firmware that does not
+         # report it (bit 7 clear -- the byte was always 0 before)
+         "busy": bool(p[30] & 0x01),
+         "chan": ({"carrier": bool(p[30] & 0x01), "tx": bool(p[30] & 0x02),
+                   "rx": bool(p[30] & 0x04)} if p[30] & 0x80 else None),
          "pending": bool(p[31]),
          # the peer's declared capabilities (capability handshake):
          # peer_state 0 unknown, 1 legacy, 2 held, 3 held + confirmed

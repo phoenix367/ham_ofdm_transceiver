@@ -234,6 +234,7 @@ int main(void)
         in.ctl_dropped = 4;
         in.inter_acked = 65534;
         in.inter_dropped = 6;
+        in.busy = UP_CHAN_VALID | UP_CHAN_RX | UP_CHAN_CARRIER;
         n = up_encode_status(&in, exact, (int)sizeof(exact));
         memset(&out3, 0, sizeof(out3));
         check("status encodes into UP_FRAME_LEN(UP_STATUS_LEN) exactly",
@@ -283,6 +284,12 @@ int main(void)
                   && o43.rx_done == 400 && o43.rx_len == 3184);
             /* control / interactive delivery: four u16 at 61..68, all
              * or none; a 61-byte frame is the firmware before them */
+            check("the channel byte round-trips (reported, receiving, "
+                  "carrier)",
+                  up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
+                                   &o43) == 0
+                  && o43.busy == (UP_CHAN_VALID | UP_CHAN_RX
+                                  | UP_CHAN_CARRIER));
             check("control and interactive delivery counters round-trip",
                   up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
                                    &o43) == 0 && o43.msgs == 1

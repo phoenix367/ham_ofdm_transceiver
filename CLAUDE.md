@@ -768,9 +768,21 @@ Cross-module invariants that are easy to break:
     since the per-mode reply timer and the hearable-rung rule (130840
     B: the timer's array copies came out 200 B smaller than the field
     copies they replaced), 88 B since the chat delivery marks' status
-    fields (130984 B). The next feature will likely need the
-    linker region widened past sector 0; `ab_flash` erases whatever
-    the ELF covers, but `backup-flash`/`restore-flash` assume one sector.
+    fields (130984 B). The channel byte (below) overflowed it by 112 B,
+    so the linker region is now bank-1 sectors 0-1 (256 KB,
+    `stm32h743_flash.ld`): 131184 B, 112 B into sector 1. `ab_flash`
+    erases whatever the ELF covers, so flashing is unchanged;
+    `backup-flash`/`restore-flash` still handle sector 0 alone -- the
+    board's ORIGINAL firmware, which fitted in it.
+  * CHANNEL BYTE (status byte 30, `UP_CHAN_*`): carrier / our key / a
+    frame being received, with bit 7 VALID. It was "reserved, always 0"
+    and both consoles printed that as `idle` for good. 0 still means
+    NOT REPORTED, never idle. The firmware fills it before each status
+    tick from `g_tx_on`, the transmit gate's last verdict
+    `g_cs_busy_seen` (the LED's source -- no second `cs_busy()` caller,
+    see the LED bullet), and `rxs_locked()` or a live walk. Python keeps
+    `"busy"` as the carrier bit and adds `"chan"` (None when not
+    reported).
   * No station frame: the `test_link` frame-hash pin is unchanged.
   * MEASURED on the wire (2026-11-29): rung-0 beacons at +16.2 dB
     across net keys both ways; a 20 kB file byte-exact with IDs between

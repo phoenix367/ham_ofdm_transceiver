@@ -53,6 +53,13 @@ same layout:
   sense.
   - The first line carries THIS station's identity: callsign, locator
     and, with addressing on, its station id.
+  - `channel` on the `link` line (USB mode) is the board's own view, from
+    the status frame: `TRANSMITTING` (our radio keyed), `RECEIVING` (a
+    frame is being decoded), `BUSY` (carrier sense hears something),
+    else `idle`. A board whose firmware predates the report (before
+    2026-12-03) shows `not reported`: the byte was always 0 there, and
+    the console used to read that as `idle` all the time. The plain
+    `status` line prints the same words.
   - `peer` is the far station:
     - its callsign and locator, from the newest callsign beacon heard
       (several heard: the newest, plus a count -- `heard` lists them);

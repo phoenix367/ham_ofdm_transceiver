@@ -860,7 +860,7 @@ every delivered file part as garbage.
 | 24 | `q_ctl` | u16le | queue depths (messages) |
 | 26 | `q_inter` | u16le | |
 | 28 | `q_bulk` | u16le | |
-| 30 | `busy` | u8 | carrier sense (reserved; currently 0) |
+| 30 | `busy` | u8 | the channel as the device sees it: bit 0 `UP_CHAN_CARRIER` carrier sense hears something, bit 1 `UP_CHAN_TX` our transmitter is keyed, bit 2 `UP_CHAN_RX` a frame is being received (a decoder locked on a preamble, or walking a burst or broadcast), bit 7 `UP_CHAN_VALID` the byte is reported. 0 = NOT REPORTED (every firmware before 2026-12-03 sent 0 here); a host MUST NOT read 0 as idle |
 | 31 | `pending` | u8 | 1 = a transmitted frame awaits acknowledgement |
 | 32 | `peer_state` | u8 | 0 unknown, 1 legacy (never answered), 2 record held, 3 held and ours confirmed |
 | 33 | `peer_caps` | u8 | peer's `CAP_*` flags (§12) |

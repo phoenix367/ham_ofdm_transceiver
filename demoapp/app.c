@@ -349,6 +349,23 @@ static const char *cap_str(char *buf, size_t n, int cap)
     return buf;
 }
 
+/* The status frame's channel byte (UP_CHAN_*) as one word, most
+ * important first: our own key, a frame being received, a carrier.
+ * 0 is a firmware that does not report it -- it was always 0 and read
+ * as "idle" for good, which is what this replaced. `tui` adds markup. */
+static const char *chan_word(int c, int tui)
+{
+    if (!(c & UP_CHAN_VALID))
+        return tui ? TUI_L "not reported" : "not-reported";
+    if (c & UP_CHAN_TX)
+        return tui ? TUI_E "TRANSMITTING" : "TRANSMITTING";
+    if (c & UP_CHAN_RX)
+        return tui ? TUI_W "RECEIVING" : "RECEIVING";
+    if (c & UP_CHAN_CARRIER)
+        return tui ? TUI_W "BUSY" : "BUSY";
+    return tui ? TUI_G "idle" : "idle";
+}
+
 static const char *temp_str(char *buf, size_t n, int q8)
 {
     if (q8 == UP_TEMP_NONE)
@@ -2175,7 +2192,7 @@ static int usb_command(char *line)
                        snr_str(sb, sizeof(sb), g_ust.snr_q8 / 256.0,
                                "-- (none in 60 s)"),
                        temp_str(tb, sizeof(tb), g_ust.temp_q8),
-                       g_ust.busy ? "BUSY" : "idle",
+                       chan_word(g_ust.busy, 0),
                        g_ust.pending ? "  pending-ack" : "");
             }
             printf("  queues: ctl %u  inter %u  bulk %u\n", g_ust.q_ctl,
@@ -2640,7 +2657,7 @@ static void status_usb(void)
                  "   die " TUI_V "%s",
                  rung_str(t1, sizeof(t1), g_ust.rung_now, g_ust.rung),
                  snr_str(t2, sizeof(t2), g_ust.snr_q8 / 256.0, "--"),
-                 g_ust.busy ? TUI_W "BUSY" : TUI_G "idle",
+                 chan_word(g_ust.busy, 1),
                  g_ust.pending ? TUI_W "   awaiting ack" : "",
                  temp_str(t3, sizeof(t3), g_ust.temp_q8));
         {
