@@ -1163,6 +1163,21 @@ static int g_heard_n;
  * learns it from that line (a silent query at attach, and every SET). */
 static char g_my_call[BEACON_CALL_MAX + 1], g_my_qth[7];
 
+/* The label on our own chat lines: our callsign once one is set -- the
+ * peer's lines carry ITS callsign, so "2400: Hi!" beside "RU9AE2: Hi!"
+ * named one side by a serial prefix -- else the console's name. Full
+ * screen only: piped output keeps g_name, byte for byte. */
+static const char *own_label(void)
+{
+    static char call[BEACON_CALL_MAX + 1];
+    char qth[7];
+    if (g_my_call[0])
+        return g_my_call;            /* a board: learned from its config */
+    if (ident_text(&g_ident, call, qth) == 0)
+        return call;                 /* socket mode holds its own */
+    return g_name;
+}
+
 static int loc_upper(int c)
 {
     return c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
@@ -2226,7 +2241,7 @@ static int usb_command(char *line)
             printf("%s [%s] >> queued %d bytes (interactive)\n", tstamp(),
                    g_name, n);
         else if (n <= usb_msg_max())    /* else usb_submit said why not */
-            mq_submitted(tui_msg(TUI_TXMSG, g_name, (const uint8_t *)rest,
+            mq_submitted(tui_msg(TUI_TXMSG, own_label(), (const uint8_t *)rest,
                                  n, TUI_MS_QUEUED));
     } else if (!strcmp(cmd, "sendfile") && rest) {
         usb_sendfile(rest);
@@ -3534,7 +3549,7 @@ static void handle_command(char *line)
                                 (int)strlen(msg), QOS_INTERACTIVE) != 0)
             tprintf(TUI_ERR, "%s [%s] queue full\n", tstamp(), g_name);
         else if (tui_active())
-            mq_submitted(tui_msg(TUI_TXMSG, g_name, (const uint8_t *)msg,
+            mq_submitted(tui_msg(TUI_TXMSG, own_label(), (const uint8_t *)msg,
                                  (int)strlen(msg), TUI_MS_QUEUED));
         else
             printf("%s [%s] queued %zu bytes (interactive)\n", tstamp(),

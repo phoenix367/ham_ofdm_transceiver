@@ -115,7 +115,11 @@ same layout:
   in yellow. A file logs every part on both ends, the last one included:
   `part k/N delivered` as the peer acknowledges it, `part k/N` as it is
   stored.
-- **Chat.** Sent messages are cyan and received ones green. A received
+- **Chat.** Sent messages are cyan and received ones green. A sent
+  message is labelled with this station's callsign once one is set (the
+  board's, as its config reports it; the console's own in socket mode),
+  else with the console's name (the serial's first four characters for
+  a board). A received
   message is labelled with the callsign its sender DECLARED in its
   capability record (`R9FEU #2`, or `R9FEU` unaddressed); else `#2`
   when addressing names the sender; else the callsign heard on the
