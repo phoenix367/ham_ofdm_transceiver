@@ -92,7 +92,9 @@ typedef struct {
     uint32_t adc_ready, rxs_ready;
     int32_t  last_rung, last_snr_q8;
     uint32_t loops, rx_samples, push_ms_max;
-    uint32_t rx_active_mask, my_req, follow_changes;
+    uint32_t rx_active_mask, my_req, follow_changes; /* my_req = the
+                         * request as last SENT (ctl.req_sent), the one
+                         * follow_rung listens for */
     uint32_t burst_starts, burst_blocks, burst_misses;
     uint32_t burst_refused, ring_miss;
     uint32_t tx_short, tx_last_pulled, tx_last_total;
@@ -1731,9 +1733,11 @@ static void led_tick(void)
 
 /* Listen where the peer is actually going to transmit.
  *
- * The peer transmits at the rung WE asked it for -- ctl.my_req, the
- * inbound half of the link control word -- so that is the mode to
- * listen for. Two more are kept active alongside it, and both matter:
+ * The peer transmits at the rung WE asked it for -- ctl.req_sent, the
+ * inbound half of the link control word as it last went out (not
+ * ctl.my_req, which a decode re-evaluates before we have said it) --
+ * so that is the mode to listen for. Two more are kept active
+ * alongside it, and both matter:
  *
  *   EXTREME, always. It is rung 0, so it is the bootstrap; it is where
  *   the ladder decays to after RX_STALE_S of silence; and it is what a
@@ -1741,7 +1745,7 @@ static void led_tick(void)
  *   link undiscoverable and unrecoverable exactly when recovery is
  *   needed.
  *
- *   The mode we LAST decoded on. my_req is a request, not an
+ *   The mode we LAST decoded on. The request is a request, not an
  *   observation: the peer only moves once it has received it, so
  *   between our raising the request and the peer acting on it, the peer
  *   is still transmitting at the old mode. Dropping that mode the
@@ -1751,7 +1755,7 @@ static void led_tick(void)
  *   until the peer actually moves (or until it goes stale) costs one
  *   muted-to-active detector during the handover and nothing after.
  *
- * In the settled bootstrap state -- my_req 0, last decode EXTREME --
+ * In the settled bootstrap state -- request 0, last decode EXTREME --
  * this is a single active detector, which is what makes the whole thing
  * fit real time on this part. */
 static int g_last_rx_mode = -1;
@@ -1910,7 +1914,8 @@ static void rx_state_tick(void)
 static void follow_rung(double now)
 {
     int want = 1 << (int)MODE_EXTREME;
-    int i, req = g_st.ctl.my_req;
+    int i, req = g_st.ctl.req_sent;   /* what the peer was TOLD; my_req
+                                         * may already say more */
 
     if (req < 0)
         req = 0;
@@ -1918,11 +1923,9 @@ static void follow_rung(double now)
     if (g_last_rx_mode >= 0 && now - g_last_rx_t < RX_MODE_STALE_S)
         want |= 1 << g_last_rx_mode;
     /* Addressed: a peer we are NOT talking to calls at the rung it holds
-     * for us, which is our stored request for it. Listen there too --
+     * for us, which is the request we last sent it. Listen there too --
      * but only within the part's budget of two detectors outside a walk
-     * (three cost the receiver its real-time margin). Reads the stored
-     * request: ctl_rx_request mutates and is never called on an
-     * inactive entry. */
+     * (three cost the receiver its real-time margin). */
     if (g_st.my_id)
         for (i = 0; i < ST_PEERS; i++) {
             const st_link_t *pl = &g_st.peers[i];
@@ -1930,8 +1933,8 @@ static void follow_rung(double now)
             if (!pl->id || i == g_st.ai || pl->heard_t < 0.0
                 || now - pl->heard_t >= RX_MODE_STALE_S)
                 continue;
-            bit = 1 << (int)ladder_mode(pl->ctl.my_req < 0 ? 0
-                                                           : pl->ctl.my_req);
+            bit = 1 << (int)ladder_mode(pl->ctl.req_sent < 0
+                                            ? 0 : pl->ctl.req_sent);
             for (nb2 = 0, w = want | bit; w; w &= w - 1)
                 nb2++;
             if (nb2 <= 2)

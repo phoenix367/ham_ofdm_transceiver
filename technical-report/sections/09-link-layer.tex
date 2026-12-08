@@ -91,7 +91,16 @@ sensitivity plus 2.5\,dB of held margin, downshift triggers below
 1\,dB (the hysteresis band prevents ping-pong), and inbound
 \emph{silence} decays the request and purges the measurement history
 --- without the purge, stale pre-fade measurements resurrect a high
-rung the moment one frame gets through.
+rung the moment one frame gets through.  The decay is charged when the
+station next transmits, and every decoded frame re-evaluates the
+request, so a pause costs one rung below what the latest frame supports.
+Evaluated only at transmission, a measurement taken between two of our
+own frames was discarded with the stale history, and a one-sided
+exchange (one station sends a message a minute, the other only
+acknowledges) walked the sender's request down a rung per message on a
+channel it measured at +22.9\,dB.  A board listens on the request it
+last \emph{sent}, not on the re-evaluated one, which may say what the
+peer has not yet been told.
 
 \begin{figure}[H]
     \centering

@@ -146,6 +146,14 @@ class LinkController:
         self.peer_req_time = now
         self.peer_report_db = lc.snr_db
         self.consecutive_losses = 0
+        # Re-evaluate the request from this measurement now, not at the
+        # next build: the silence decay is charged at build and decays
+        # from the stored request, so evaluated only there a measurement
+        # taken between two builds was discarded with the stale history
+        # whenever the next build came more than rx_stale_s later, and a
+        # one-sided exchange walked the request down a rung per message.
+        # The silence here is zero, so the decay branch cannot fire.
+        self.rx_request(now)
 
     def filtered_snr(self, now: float = None) -> float:
         """Fade-aware statistic: second-lowest of the recent, non-expired

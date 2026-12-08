@@ -668,7 +668,8 @@ Cross-module invariants that are easy to break:
   retransmission 8.4 s later. A host replay with `interf_rx` HIDES it:
   it keeps NORMAL active from sample 0, NORMAL's finder notches first and
   EXTREME survives. On the board the receiver of a no-data ack has
-  nothing to send, and `my_req` (which `follow_rung` follows) moves only
+  nothing to send, and the request `follow_rung` follows (`my_req`
+  then, `ctl.req_sent` since 2026-12-09) moves only
   when the station BUILDS a frame (`st_rx_request`), so it listened on
   EXTREME alone through the second frame -- replay a back-to-back
   failure with EXTREME alone. `test_stream` "an EXTREME frame 0.58 s
@@ -771,10 +772,16 @@ Cross-module invariants that are easy to break:
     record's flags byte, and the il2 test -- before the pin -- became
     one ver-3 transfer instead of two), c99103d0 / 815 (the
     stream-memory test rewritten: five engagements instead of up to
-    ten). A station change
-    that moves it changed unaddressed behaviour -- deliberate or not,
-    say which; add new tests AFTER the pin line, or the hash moves for
-    no behavioural reason.
+    ten) -- and d3725efb / 815 since a decode re-evaluates the request
+    (same day, deliberate): in `test_caps`'s transfer and the
+    interactive-burst chat case a station hears a +24.7 dB frame and
+    then a stream whose blocks read 0 dB before it next builds; the
+    request now climbs to 12 at that decode and the blocks hold it at 9
+    (keep margin), where evaluated only at the build it climbed from 0
+    to 8 (up margin) -- 23 frames carry request 9 or go at rung 9. A
+    station change that moves it changed unaddressed behaviour --
+    deliberate or not, say which; add new tests AFTER the pin line, or
+    the hash moves for no behavioural reason.
   * Destination = header CRC seed (`0xFF ^ key ^ h(dst)`, h = *0x9D,
     for DATA/EXT_DATA/BCSTAT only); the decoder picks the seed by the
     typ bits it reads, so tries per header are unchanged. Source = a
@@ -871,7 +878,8 @@ Cross-module invariants that are easy to break:
     so the linker region is now bank-1 sectors 0-1 (256 KB,
     `stm32h743_flash.ld`): 131184 B, 112 B into sector 1; 132320 B with
     the callsign in the capability record, 131656 B after the
-    compatibility removal (2026-12-09). `ab_flash`
+    compatibility removal (2026-12-09), 131696 B with the request
+    as sent (`req_sent`, same day). `ab_flash`
     erases whatever the ELF covers, so flashing is unchanged;
     `backup-flash`/`restore-flash` still handle sector 0 alone -- the
     board's ORIGINAL firmware, which fitted in it.
@@ -1635,7 +1643,8 @@ Cross-module invariants that are easy to break:
   the wire: both boards idle on EXTREME alone (one detector), and after
   the ladder climbed to my_req 9/7 they listen on NORMAL+EXTREME, with
   cap_overruns 0 throughout. The other half of the contract is the
-  SENDER's: `my_req` moves only when the station builds a frame, so a
+  SENDER's: the request a board listens on (`ctl.req_sent`, the one it
+  last SENT) moves only when the station builds a frame, so a
   silent receiver keeps listening on its last request's mode while the
   sender's view of that request decays one rung per 90 s. Every rung
   the sender picks on its own -- that decay, the 2-loss drop, the cap
@@ -1986,6 +1995,28 @@ Cross-module invariants that are easy to break:
   the parity trace pins it (three asks at one instant, one answer).
   Any state a getter mutates must be idempotent -- prefer charging
   against a marker over recomputing from an event timestamp.
+  * A DECODE RE-EVALUATES THE REQUEST (`ctl_on_rx_frame` /
+    `on_rx_frame` call it; the silence there is zero, so the decay
+    cannot fire). The decay is still charged only at build, but it now
+    starts from what the latest frame supports. Evaluated only at
+    build, a measurement taken between two of our frames was thrown
+    away with the stale history whenever the next build came > 45 s
+    later, so a one-sided exchange (A sends a message a minute, B only
+    acks) walked A's request down a rung per message. Measured on the
+    stand (2026-12-09): `my_req` 11 after one 64.6-s pause, B's ack read
+    at +22.9 dB. A pause still costs one rung -- that is the decay --
+    but never two. Pinned by the parity trace (the one-sided case: 11,
+    not 10) and `test_link` "request as sent" (12, 11, 11; the old
+    controller gives 12, 11, 10).
+  * So `my_req` can now say what the peer has NOT been told. The peer
+    transmits at `ctl.req_sent` (set in `st_rx_request`, the only path
+    a request takes to the wire, ceiling applied), and that is what
+    `follow_rung` listens for, for the active peer and the table's.
+    Following `my_req` would switch a detector on for a request still
+    unsent, for up to `RX_MODE_STALE_S` in the one-sided case -- a
+    third detector, which the part cannot afford. The beacon's
+    `my_req` field reports `req_sent`. +40 B of the radio image
+    (131696 B); `g_st` is unchanged (the int fills padding).
 - `make sanitize-ship` runs the suites at the SHIPPING geometries
   (3328 radio, 4096 demoapp) as well as the default 256. UBSan catches
   an out-of-bounds index at any size, but ASan only sees an underflow

@@ -1148,11 +1148,16 @@ int station_tx_rung(const station_t *st, double t)
     return st_tx_rung(st, t, 2 /* bulk: the unpenalised class */);
 }
 
-/* what we ask the peer to send at: never above our own ceiling */
+/* what we ask the peer to send at: never above our own ceiling. Called
+ * only while building a frame, so this is also where the request is
+ * recorded as SENT (ctl.req_sent, what the receivers follow). */
 static int st_rx_request(station_t *st, double t)
 {
     int r = ctl_rx_request(&st->ctl, t);
-    return r > st->my_max_rung ? st->my_max_rung : r;
+    if (r > st->my_max_rung)
+        r = st->my_max_rung;
+    st->ctl.req_sent = r;
+    return r;
 }
 
 /* ---- capability handshake ---- */

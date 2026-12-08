@@ -304,6 +304,15 @@ def gen_link_rom():
     # a ROBUST request keeps its own floor, and EXTREME stays reachable
     rx(-2.0, 2, -10.0, 2200.0); q_txc(2201.0)  # 2 -> 1
     rx(-2.0, 1, -10.0, 2210.0); q_txc(2211.0)  # 1 -> 0 (EXTREME)
+    # A DECODE RE-EVALUATES THE REQUEST. A one-sided exchange: we send
+    # after a pause (the silence decay costs a rung), the peer only acks,
+    # we send again after another pause. The ack's measurement must count:
+    # charged against the re-evaluated 12 the second pause gives 11 again,
+    # where evaluating only at build walked it 12 -> 11 -> 10.
+    rx(10.0, 12, 4.0, 3000.0); q_req(3001.0)  # 12
+    q_req(3061.0)                             # 60 s of silence: 11
+    rx(10.0, 12, 4.0, 3065.0)                 # the peer's ack, +10 dB
+    q_req(3125.0)                             # 60 s again: 11, not 10
 
     out.append(f"#define CTL_OPS_N {len(ops)}")
     out.append(carr("CTL_OP", [o[0] for o in ops], "int16_t"))

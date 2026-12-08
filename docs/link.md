@@ -71,10 +71,19 @@ What changes the picture:
     record is re-asked after 15 min, and the requests decay as below.
 - **There is nothing to close.** A silent link decays instead.
   - The receiver's own request falls one rung per 45 s without a frame.
+    The decay is charged when the station next builds a frame. Every
+    DECODE re-evaluates the request from the fresh measurement, so the
+    decay starts from what the latest frame supports: a pause costs one
+    rung, and the next pause one rung again. Evaluated only at build, a
+    measurement taken between two of our frames was thrown away with
+    the stale history. A one-sided exchange (A sends every minute, B only
+    acks) then walked A's request down a rung per message: the radio
+    stand read rung 11 at +22.9 dB after one 64.6-s pause (2026-12-09).
   - The sender discounts the peer's last request one rung per 90 s.
   - What the sender picks on its own stays HEARABLE. A board listens on
-    EXTREME plus the mode of the request it last sent (the part has the
-    CPU for two detectors, not three). So the decay, the loss fallback,
+    EXTREME plus the mode of the request it last SENT (`ctl.req_sent`,
+    not the re-evaluated `my_req`, which may say what the peer has not
+    been told; the part has the CPU for two detectors, not three). So the decay, the loss fallback,
     the report cap and the class margin are held at the lowest rung of
     the requested mode, and go to EXTREME only when the controller itself
     says rung 0. A rung-12 request is NORMAL rung 4 from 12 min of

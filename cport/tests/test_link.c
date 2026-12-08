@@ -3421,6 +3421,77 @@ static void test_beacon_usb(void)
           "a finished exchange frees it", ok);
 }
 
+/* THE REQUEST AS SENT (link.h req_sent). A decode re-evaluates the
+ * request (link.c ctl_on_rx_frame) so the measurement counts even when the
+ * station has nothing to send back; the silence decay is still charged at
+ * build. Measured on the radio stand (2026-12-09): A sent after a 64.6-s
+ * pause, its request decayed 12 -> 11, B's ack read +22.9 dB, and with
+ * the request evaluated only at build every later pause would have cost
+ * another rung. The firmware listens on what it SENT (follow_rung), so
+ * the decode must move my_req and leave req_sent alone. */
+static int lb_req(void)              /* request of the last frame built */
+{
+    lc_word_t lc;
+    uint32_t v = 0;
+    int i;
+    for (i = 0; i < 20; i++)
+        v = (v << 1) | (g_lb_bits[i] & 1);
+    lc_unpack(v, &lc);
+    return lc.req_rung;
+}
+
+/* A sends B one short message and B acks it; returns the request A's
+ * data frame carried, -1 if none went out */
+static int rs_exchange(station_t *A, station_t *B, double *t)
+{
+    int k, req = -1;
+    station_submit(A, (const uint8_t *)"hi", 2, QOS_INTERACTIVE);
+    for (k = 0; k < 4000 && (station_has_traffic(A) || B->reply_due); k++) {
+        if (lb_step(A, B, t)) {
+            if (req < 0)
+                req = lb_req();
+        } else if (!lb_step(B, A, t)) {
+            *t += 0.05;
+        }
+    }
+    return req;
+}
+
+static void test_req_sent(void)
+{
+    static station_t A, B;
+    double t = 100.0;
+    int r2, r3, r4, held, ok_sent = 1, my3, sent3;
+
+    g_lb_len = 1200;
+    lb_init(&A, 31, 12, t);
+    lb_init(&B, 32, 12, t);
+    (void)rs_exchange(&A, &B, &t);        /* bootstrap: A asks 0, hears +10 */
+    ok_sent &= B.ctl.peer_req == A.ctl.req_sent;
+    r2 = rs_exchange(&A, &B, &t);         /* at once: 12 */
+    ok_sent &= r2 == A.ctl.req_sent && B.ctl.peer_req == A.ctl.req_sent;
+    t += 60.0;                            /* a pause, then one-sided again */
+    r3 = rs_exchange(&A, &B, &t);
+    ok_sent &= r3 == A.ctl.req_sent && B.ctl.peer_req == A.ctl.req_sent;
+    my3 = A.ctl.my_req;                   /* after B's ack was decoded */
+    sent3 = A.ctl.req_sent;
+    held = B.ctl.peer_req;
+    t += 60.0;
+    r4 = rs_exchange(&A, &B, &t);
+    ok_sent &= r4 == A.ctl.req_sent && B.ctl.peer_req == A.ctl.req_sent;
+    check("request as sent: every frame carries ctl.req_sent, and the peer "
+          "holds exactly it", ok_sent && r2 >= 0 && r3 >= 0 && r4 >= 0);
+    check("request as sent: a pause costs one rung (12 -> 11)",
+          r2 == 12 && r3 == 11 && held == 11);
+    check("request as sent: the ack's decode moves my_req back to 12 and "
+          "leaves req_sent at what the peer was told", my3 == 12
+          && sent3 == 11);
+    check("request as sent: a second pause costs one rung again, not two "
+          "(one-sided exchange)", r4 == 11);
+    printf("  request as sent: %d, %d after a pause (my_req %d, sent %d), "
+           "%d after another\n", r2, r3, my3, sent3, r4);
+}
+
 /* THE CALLSIGN IN THE CAPABILITY RECORD (station.h CAPS_ID_LEN). A beacon
  * names no station, so on a channel with several the console could not
  * say who sent a message (measured: three stations, every label "peer").
@@ -3635,6 +3706,7 @@ int main(void)
     test_beacon_usb();
     test_caps_ident();
     test_ident_usb();
+    test_req_sent();
     check("message store: no allocation refused, no slot double-freed",
           station_pool_refused() == 0 && station_pool_double_free() == 0);
     printf("  message store peak %d of %d slots\n",

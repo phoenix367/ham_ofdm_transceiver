@@ -49,6 +49,13 @@ typedef struct {
     double snr_hist_v[SNR_HIST_LEN];
     int snr_hist_n, snr_hist_head;
     int my_req;
+    /* the request as it last went ON THE WIRE (set by the station when
+     * it builds a frame, ceiling applied). my_req is re-evaluated on
+     * every decode, so between a decode and our next frame it can say
+     * what the peer has not been told yet; the peer transmits at THIS
+     * one, and that is what a receiver choosing its modes must follow
+     * (usb_radio_main.c follow_rung). The controller never reads it. */
+    int req_sent;
     double last_rx_time;
     /* tx side (outbound link) */
     int peer_req;
