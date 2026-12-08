@@ -78,7 +78,7 @@ static int build_group(int seq0, int chunk, int eos, int16_t *dst, int cap)
             (size_t)pkt_n);
     txs = txs_open(ladder_mode(RUNG), g_bc_blocks, pkt_n, 2, PKT_TYP_BCAST,
                    ladder_mod(RUNG), ladder_spd(RUNG), BURST_STREAM_RESYNC,
-                   0, &tx_total);
+                   TX_FEC_CC2, &tx_total);
     if (!txs) return -1;
     while ((got = txs_pull(txs, g_wave + n,
                            (int)(sizeof(g_wave) / 2) - n)) > 0)

@@ -90,19 +90,16 @@ build (`ST_SOFF_BUILD`), two windows come back with a bitmap acking at
 most one fragment (`ST_SOFF_NOACK` — the signature of a peer decoding
 only block 0), or two streamed windows time out (`ST_SOFF_TIMEOUT`).
 
-Only NOACK is a statement about the **peer**, and it is the only one
-remembered across transfers (`peer_stream_ok`): a receiver that cannot
-follow a stream will not learn to between transfers, so re-discovering
-it costs two wasted windows every time. TIMEOUT and BUILD describe the
-channel and the local buffers, and deliberately do NOT stick — measured,
-a fading channel raises `ST_SOFF_TIMEOUT` against a peer that streams
-perfectly well, and making that sticky would disable streaming for the
-session on a capable link. Nor is the peer verdict permanent: a deep
-fade can forge the NOACK signature, so streaming is re-probed after
-`PEER_STREAM_RETRY` (8) transfers. The
+Every verdict holds for the current transfer only. TIMEOUT and BUILD
+describe the channel and the local buffers — measured, a fading channel
+raises `ST_SOFF_TIMEOUT` against a peer that streams perfectly well, and
+making that sticky would disable streaming for the session on a capable
+link — and NOACK is a walk that failed after block 0, which a fade
+forges as well. What a peer cannot do it declares in its capability
+record (no `CAP_STREAM`), and such a peer is never streamed to. The
 ack request rides on the burst's **first** block as well as its last, so
-a peer that cannot follow the stream still answers and the sender learns
-by bitmap rather than by waiting out a timeout.
+a walk that fails after block 0 still gets a bitmap back and the sender
+learns by bitmap rather than by waiting out a timeout.
 
 Two receivers, two continuations: the frame-at-once path re-runs the
 recording through `rxd_receive_burst` (and re-locks on each ZC), while

@@ -55,7 +55,7 @@ static int build_burst_wave(int *pkt_n_out)
     }
     t = txs_open(ladder_mode(RUNG), g_blocks, pkt_n, N_BLOCKS,
                  PKT_TYP_EXT_DATA, ladder_mod(RUNG), ladder_spd(RUNG),
-                 RESYNC, 0, &total);
+                 RESYNC, TX_FEC_CC2, &total);   /* as the firmware */
     if (!t || total <= 0 || total > (int)(sizeof(g_wave) / 2))
         return -1;
     while ((got = txs_pull(t, g_wave + pos, (int)(sizeof(g_wave)/2) - pos)) > 0)
@@ -121,7 +121,7 @@ static int fifo_check(const uint8_t *blocks, int pkt_n, const int16_t *ref,
     int total = 0, out = 0;
     txs_t *t = txs_open(ladder_mode(RUNG), blocks, pkt_n, N_BLOCKS,
                         PKT_TYP_EXT_DATA, ladder_mod(RUNG),
-                        ladder_spd(RUNG), RESYNC, 0, &total);
+                        ladder_spd(RUNG), RESYNC, TX_FEC_CC2, &total);
     if (!t || total != ref_n) { printf("fifo: open/len mismatch\n"); return -1; }
     while (out < ref_n) {
         /* top up exactly as tx_fill does */

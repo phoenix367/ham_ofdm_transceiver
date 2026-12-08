@@ -20,29 +20,24 @@ station that lives somewhere else. What it does share with app.c, byte
 for byte, is the application envelope, so a file sent from here is
 received by an app.c station (and by another board) and vice versa:
 
-    magic(1) "FILE:" basename NUL part n_parts data...
-    magic 0x01/0x02: part(1) n_parts(1); 0x03/0x04 (what we send):
-    part(2) n_parts(2) little-endian -- 255 parts capped a transfer at
-    ~58 kB over USB. Even magics are DEFLATEd whole.
+    magic(1) "FILE:" basename NUL part(2) n_parts(2) data...
 
-with magic 0x01 raw and 0x02 for a whole-file DEFLATE stream, exactly
-as documented in app.c. Compression is applied once to the whole file
-and kept only if it actually shrank.
+with part and n_parts little-endian, magic 0x03 raw and 0x04 for a
+whole-file DEFLATE stream, exactly as documented in app.c. Compression
+is applied once to the whole file and kept only if it actually shrank.
+Magics 0x01/0x02 (a one-byte part index) are retired.
 
 Two board-specific limits this has to respect, because the firmware is
-built with cport's MCU-modest defaults rather than demoapp's:
+built with its own geometry rather than demoapp's:
 
-  * ST_MSG_MAX is 256 on the board against demoapp's 4096, so a part
-    carries ~230 bytes, not 3000. Part size is NOT on the wire -- each
-    part is self-delimiting -- so the two ends need not agree, and a
-    board can send to an app.c peer that uses 3000-byte parts.
-  * ST_POOL_SLOTS is 12 and each queue is ST_MAX_MSGS = 8, so a file
-    cannot simply be dumped into the queue the way app.c dumps it.
-    Parts are paced against the q_bulk depth the board reports.
-
-The message limit is not discoverable: up_info_t does not carry it. It
-is therefore a constant here, matching the cport default, with
---msg-max to override if the firmware was built differently.
+  * ST_MSG_MAX (3328 on the radio firmware against demoapp's 4096) comes
+    from the board's INFO reply, and once the capability handshake has
+    run the peer's declared limit applies too. Part size is NOT on the
+    wire -- each part is self-delimiting -- so the two ends need not
+    agree. --msg-max lowers it by hand.
+  * each queue is ST_MAX_MSGS = 8, so a file cannot simply be dumped
+    into the queue the way app.c dumps it. Parts are paced against the
+    q_bulk depth the board reports.
 """
 import argparse
 import os
@@ -57,11 +52,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 from ofdm_modem import (OfdmModem, VID, PID,        # noqa: E402
                          USBTimeoutError)
 
-FILE_MAGIC = 0x01
-FILE_MAGIC_Z = 0x02
+# 0x01/0x02 are retired (a one-byte part index): never reuse them
 FILE_MAGIC_W = 0x03
 FILE_MAGIC_WZ = 0x04
-FILE_MAGICS = (FILE_MAGIC, FILE_MAGIC_Z, FILE_MAGIC_W, FILE_MAGIC_WZ)
+FILE_MAGICS = (FILE_MAGIC_W, FILE_MAGIC_WZ)
 FILE_TAG = b"FILE:"
 FILE_MAX_SRC = 1 << 19          # same cap app.c uses
 
@@ -73,7 +67,7 @@ QOS_CONTROL, QOS_INTERACTIVE, QOS_BULK = 0, 1, 2
 FLAGS = {0: "data", 1: "last-frag", 2: "no-data", 3: "burst-ack",
          4: "stream", 5: "stream+last", 6: "burst-data", 7: "burst+last"}
 TYPS = {0: "beacon", 4: "data", 5: "ext-data", 6: "bcast"}
-SOFF = {1: "the PHY refused to build", 2: "peer did not follow (sticky)",
+SOFF = {1: "the PHY refused to build", 2: "the peer's walk did not follow",
         3: "windows kept timing out"}
 DIAG_FMT = [
     lambda a, b, c, d: f"tx: rung {a}, {TYPS.get(b, '?')} frame, flags "
@@ -95,7 +89,7 @@ DIAG_FMT = [
     lambda a, b, c, d: f"STREAMED {a} block(s) behind one preamble, {b} "
                        f"samples ({b / 12000.0:.1f} s air), resync {c}",
     lambda a, b, c, d: f"stream rx: {a} of {b} block(s) decoded",
-    lambda a, b, c, d: f"streaming OFF: {SOFF.get(a, a)}"
+    lambda a, b, c, d: f"streaming OFF for this transfer: {SOFF.get(a, a)}"
                        + (", remembered for this peer" if b else ""),
     lambda a, b, c, d: f"reply timer: srtt {a} ms, var {b} ms -> budget "
                        f"{c} ms (air term {d} ms)",
@@ -103,8 +97,8 @@ DIAG_FMT = [
                        f"{d} s air",
     lambda a, b, c, d: f"frag {a} B exceeds the air cap at rung {b} "
                        f"({c} frags) -> disengage, legacy path",
-    lambda a, b, c, d: (f"caps: no answer after {b} tries -- peer assumed "
-                        "legacy, defaults apply" if a == 3 else
+    lambda a, b, c, d: (f"caps: no answer after {b} tries -- defaults "
+                        "apply" if a == 3 else
                         f"caps {('sent', 'sent (reply)', 'received')[a]}: "
                         f"{CAPS_NAMES(b)} msg {c} B, window {d}"),
 ]
@@ -117,7 +111,6 @@ def CAPS_NAMES(f):
                                           (32, "bcstats")) if f & bit)
 QOS_NAME = {0: "ctl", 1: "inter", 2: "bulk"}
 
-BOARD_MSG_MAX = 256             # cport ST_MSG_MAX default
 BOARD_QUEUE = 8                 # cport ST_MAX_MSGS
 INFLIGHT = 4                    # parts we allow in the board's bulk queue
 
@@ -133,8 +126,6 @@ def rung_str(now, last):
     """The rung the next frame would use; the last transmitted one is
     shown only when it differs, which is the case worth seeing -- an
     idle station used to report the rung of a transmission hours old."""
-    if now is None:                       # older firmware: only the last
-        return f"rung {last}"
     shown = "none yet" if now < 0 else str(now)
     if last == now or last < 0:
         return f"rung {shown}"
@@ -243,20 +234,15 @@ class Console:
 
     def on_file_part(self, msg):
         nul = msg.find(b"\0", 6)
-        wide = msg[0] in (FILE_MAGIC_W, FILE_MAGIC_WZ)
-        meta_n = 4 if wide else 2
-        if nul < 0 or len(msg) < nul + 1 + meta_n:
+        if nul < 0 or len(msg) < nul + 5:
             self.say("<< malformed file envelope")
             return
         name = os.path.basename(msg[6:nul].decode("utf-8", "replace")) \
             or "unnamed"
-        if wide:
-            part = int.from_bytes(msg[nul + 1:nul + 3], "little")
-            n_parts = int.from_bytes(msg[nul + 3:nul + 5], "little")
-        else:
-            part, n_parts = msg[nul + 1], msg[nul + 2]
-        data = msg[nul + 1 + meta_n:]
-        zipped = msg[0] in (FILE_MAGIC_Z, FILE_MAGIC_WZ)
+        part = int.from_bytes(msg[nul + 1:nul + 3], "little")
+        n_parts = int.from_bytes(msg[nul + 3:nul + 5], "little")
+        data = msg[nul + 5:]
+        zipped = msg[0] == FILE_MAGIC_WZ
 
         if part == 0:
             self.rx.close()
@@ -464,8 +450,8 @@ class Console:
             self.say(f"<< broadcast starting (ptype {self._bc_ptype}"
                      f"{', storing' if self._bc_ptype == 15 else ''})")
         elif pl[0] & 0x40:
-            fo = int.from_bytes(pl[1:3], "little") if len(pl) >= 5 else 0
-            lo = int.from_bytes(pl[3:5], "little") if len(pl) >= 5 else 0
+            fo = int.from_bytes(pl[1:3], "little") if len(pl) >= 7 else 0
+            lo = int.from_bytes(pl[3:5], "little") if len(pl) >= 7 else 0
             buf = getattr(self, "_bc_buf", b"")
             if getattr(self, "_bc_ptype", 0) == 15:   # opaque: a file
                 with open("rx_broadcast.bin", "wb") as f:
@@ -631,7 +617,8 @@ class Console:
                           else " (awaiting our confirmation)"))
         else:
             self.plain("peer: " + ("did not answer the capability probe -- "
-                                   "legacy defaults" if ps == 1 else
+                                   "defaults until it is asked again"
+                                   if ps == 1 else
                                    "capabilities unknown (asked on the "
                                    "first bulk transfer)"))
 
@@ -747,9 +734,9 @@ def main():
                     help="label for this console (default: FIRST 4 of the "
                          "serial -- the tail is the wafer/lot ID and is "
                          "identical across boards from one wafer)")
-    ap.add_argument("--msg-max", type=int, default=BOARD_MSG_MAX,
-                    help=f"board's ST_MSG_MAX (default {BOARD_MSG_MAX}, the "
-                         "cport default; not discoverable over the wire)")
+    ap.add_argument("--msg-max", type=int, default=None,
+                    help="largest message to submit (default: the board's "
+                         "ST_MSG_MAX, from its INFO reply)")
     ap.add_argument("--no-compress", action="store_true",
                     help="send files without DEFLATE")
     ap.add_argument("--callsign", metavar="CALL",
@@ -780,8 +767,7 @@ def main():
         # identical for chips from one wafer (both boards end ...3436)
         name = args.name or serial[:4]
         # the board's limit comes from INFO; --msg-max only overrides it
-        msg_max = args.msg_max if args.msg_max != BOARD_MSG_MAX \
-            else (info or {}).get("msg_max", BOARD_MSG_MAX)
+        msg_max = args.msg_max or info["msg_max"]
         con = Console(modem, name, msg_max, not args.no_compress)
         con.caps = info.get("caps")
         if args.callsign:

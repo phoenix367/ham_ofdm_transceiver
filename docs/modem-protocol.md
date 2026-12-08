@@ -167,7 +167,7 @@ so a host opens it **by identity** rather than by port number.
 | property | value |
 |---|---|
 | VID:PID | `1209:0001` (pid.codes test ID -- development only) |
-| interface class / subclass / protocol | `0xFF` vendor / `0x4F` (`'O'`) / `0x01` |
+| interface class / subclass / protocol | `0xFF` vendor / `0x4F` (`'O'`) / `0x02` (`UP_PROTO_VER`, the framing, §4) |
 | endpoints | `0x01` bulk OUT, `0x81` bulk IN, 64 bytes |
 | serial string | 24 hex characters: the STM32 96-bit unique ID |
 
@@ -307,21 +307,17 @@ framing **version 2** (`bInterfaceProtocol` 2, `proto_ver` 2):
     `A5 5A 07 00 00 0C 49`. Both test suites pin those bytes.
 - **Why there is a CRC.** USB CRCs and retries every packet, so the bus
   itself loses nothing. A host that cancels a partially filled read can,
-  though (§4.2). Under version 1, which had no CRC, such a frame was
-  delivered CORRUPTED: the parser filled the hole from the next frames'
-  bytes. Under version 2 it is refused and counted, and the frames after
-  it still arrive. Measured on the boards with the old cancelling readers
+  though (§4.2). Under the first framing, which had no CRC, such a frame
+  was delivered CORRUPTED: the parser filled the hole from the next
+  frames' bytes. Now it is refused and counted, and the frames after it
+  still arrive. Measured on the boards with the old cancelling readers
   put back on purpose: the C one at 5 ms lost data as 510 resyncs and 1
   refused frame, the Python one as 124 refused frames. Not one frame was
   delivered corrupted.
-- **Version 1** (`bInterfaceProtocol` 1, the firmware before the CRC) is
-  the same frame without its two trailer bytes. The reference hosts
-  speak both: they read the interface's version at open, strip the
-  trailer from what they send to a v1 board, and set their parser to
-  match. A v1 board gets no protection from this.
-
-Two sync bytes rather than one make resynchronisation after a truncated
-transfer cheap and, in practice, unambiguous.
+- **There is one framing**, `bInterfaceProtocol` 2 (`UP_PROTO_VER`).
+  The first one (protocol 1, no CRC) was dropped on 2026-12-09 along
+  with every other accommodation of older builds: boards and hosts come
+  from one tree, and a host opens only an interface that reports 2.
 
 Two sync bytes rather than one make resynchronisation after a truncated
 transfer cheap and, in practice, unambiguous.
@@ -335,7 +331,7 @@ chunks the bus delivers and frames come out whole. The reference parser:
    `0x5A`, drop **one** byte, count a `resync`, and re-examine.
 2. With a complete header, if `len` > `UP_MAX_PAYLOAD`, treat the header
    as false: drop one byte, count a resync.
-3. With the whole frame in (version 2: trailer included), check the CRC.
+3. With the whole frame in (trailer included), check the CRC.
    On a mismatch, count a `crc_error`, then drop **one** byte (counting a
    resync) and re-examine. Never skip the whole declared length: the
    header may be false (the sync pair inside some payload), and a real
@@ -485,7 +481,7 @@ are logged.
 | `0x86` | D→H | `EVT_LOG` | UTF-8 text, no terminator |
 | `0x87` | D→H | `EVT_AUDIO` | receive audio tap: tick, N, lost, `int16le` samples (§7.7) |
 | `0x88` | D→H | `EVT_BCAST` | `flags:u8, ...` (§10.4) |
-| `0x89` | D→H | `EVT_MSG_FROM` | `src:u8` -- the sender of the `EVT_MESSAGE` that follows (§7.9) |
+| `0x89` | D→H | `EVT_MSG_FROM` | `src:u8 call[10] qth[6]` -- the sender of the `EVT_MESSAGE` that follows, and its declared callsign (§7.9) |
 | `0x8A` | D→H | `EVT_PEERS` | the peer table (§7.10) |
 | `0x8B` | D→H | `EVT_BEACON` | a callsign beacon heard on the air (§7.11) |
 
@@ -604,8 +600,9 @@ drops its "host attached" indication (§3.6) immediately instead of
 also goes IDLE at once and its transfer state is RESET: queued and
 in-flight messages and owed replies are dropped (§3.7). Everything else
 -- the configuration, the link's sequence numbers, ladder and peer
-record -- is untouched. A device that does not know the command (an older firmware)
-ignores it, as it ignores every unknown type.
+record -- is untouched. A device that does not implement the command
+(the emulator's predecessors did not) ignores it, as it ignores every
+unknown type.
 
 ### 6.8 `CMD_SUBMIT_TO` (0x08)
 
@@ -616,7 +613,7 @@ ignores it, as it ignores every unknown type.
   +--------+--------+-------------------------------+
 ```
 
-Station addressing (`UP_CAP_ADDR`; `docs/link.md` "Addressing"). As
+Station addressing (`docs/link.md` "Addressing"). As
 `CMD_SUBMIT`, to station `dst` (1..254). Refused with an `EVT_LOG` line
 while addressing is off (`submit refused: addressing is off (config
 station_id N)`), and when `dst` is not another station's id or the
@@ -704,9 +701,8 @@ most `msg_max` bytes. The device drains its delivered-message log once
 every entry has been staged, so delivery cannot stall at the log's
 capacity.
 
-With station addressing on, every `EVT_MESSAGE` is immediately preceded
-by an `EVT_MSG_FROM` naming its sender (§7.9). The two are staged
-together or not at all.
+Every `EVT_MESSAGE` is immediately preceded by an `EVT_MSG_FROM` naming
+its sender (§7.9). The two are staged together or not at all.
 
 ### 7.3 `EVT_STATUS` (0x83)
 
@@ -776,18 +772,23 @@ A received broadcast, streamed. Layout and semantics §10.4.
 ### 7.9 `EVT_MSG_FROM` (0x89)
 
 ```
-  0
-  +--------+
-  | src:u8 |
-  +--------+
+  0        1                     11        17
+  +--------+---------------------+---------+
+  | src:u8 | call[10]            | qth[6]  |
+  +--------+---------------------+---------+
 ```
 
-The station id of the sender of the `EVT_MESSAGE` that immediately
-follows. Emitted only with addressing on. The device MUST stage the pair
-as a unit -- both or neither, a lone source event would be attributed to
-the next message -- and a ring without room for both drops the message
-and counts it (`dropped`, §7). A host that ignores the type (§4.3) still
-receives every message; it only loses who sent it.
+17 octets (`UP_MSG_FROM_LEN`), pushed with EVERY message: the station id
+of the sender of the `EVT_MESSAGE` that immediately follows (0 =
+addressing off), and its callsign and locator as its capability record
+declared them (link.md, "Capability handshake"), ASCII and space-padded
+as in `EVT_BEACON` -- all blank when the sender declares none (none ever,
+or a cleared callsign). A beacon carries no station id, so this is the
+one place a host learns which callsign sent a message. A host MUST
+refuse a shorter payload. The device MUST stage the pair as a unit --
+both or neither, a lone source event would be attributed to the next
+message -- and a ring without room for both drops the message and
+counts it (`dropped`, §7).
 
 ### 7.10 `EVT_PEERS` (0x8A)
 
@@ -826,14 +827,15 @@ key or station id: the packet is public and unaddressed.
 ## 8. Fixed-layout structures
 
 All structures are little-endian and fixed-size. Each has a **minimum
-decodable length** below which a decoder MUST reject the payload, and
-fields beyond that minimum are **present-by-length** (§14).
+decodable length** below which a decoder MUST reject the payload; for
+`up_info_t` and `up_status_t` that is the whole structure, and a
+longer payload is read as far as the decoder knows (§14).
 
 ### 8.1 `up_info_t` -- 26 bytes
 
 | offset | field | type | meaning |
 |---|---|---|---|
-| 0 | `proto_ver` | u8 | this protocol's version; **1** |
+| 0 | `proto_ver` | u8 | the framing version, `UP_PROTO_VER` = **2** (= `bInterfaceProtocol`) |
 | 1 | `n_modes` | u8 | link modes the PHY offers; 3 |
 | 2 | `fw_ver` | u16le | `(major << 8) \| minor` |
 | 4 | `uid[12]` | u8×12 | STM32 96-bit unique ID, as read |
@@ -841,13 +843,12 @@ fields beyond that minimum are **present-by-length** (§14).
 | 20 | `sample_rate` | u32le | 12000 |
 | 24 | `msg_max` | u16le | largest `CMD_SUBMIT` data length |
 
-Minimum decodable length: **24**. `msg_max` absent (older firmware)
-⇒ a host MUST assume 256. A host's own message buffer MUST be at least
-`msg_max`: the reference host once capped at the protocol's original
+Minimum decodable length: **26** (`UP_INFO_LEN`). A host's own message
+buffer MUST be at least `msg_max`: the reference host once capped at the protocol's original
 1024 while boards grew to 3328, and its parser then resynchronised past
 every delivered file part as garbage.
 
-### 8.2 `up_status_t` -- 61 bytes
+### 8.2 `up_status_t` -- 69 bytes
 
 | offset | field | type | meaning |
 |---|---|---|---|
@@ -860,17 +861,17 @@ every delivered file part as garbage.
 | 24 | `q_ctl` | u16le | queue depths (messages) |
 | 26 | `q_inter` | u16le | |
 | 28 | `q_bulk` | u16le | |
-| 30 | `busy` | u8 | the channel as the device sees it: bit 0 `UP_CHAN_CARRIER` carrier sense hears something, bit 1 `UP_CHAN_TX` our transmitter is keyed, bit 2 `UP_CHAN_RX` a frame is being received (a decoder locked on a preamble, or walking a burst or broadcast), bit 7 `UP_CHAN_VALID` the byte is reported. 0 = NOT REPORTED (every firmware before 2026-12-03 sent 0 here); a host MUST NOT read 0 as idle |
+| 30 | `busy` | u8 | the channel as the device sees it: bit 0 `UP_CHAN_CARRIER` carrier sense hears something, bit 1 `UP_CHAN_TX` our transmitter is keyed, bit 2 `UP_CHAN_RX` a frame is being received (a decoder locked on a preamble, or walking a burst or broadcast), bit 7 `UP_CHAN_VALID` the byte is reported. 0 = NOT REPORTED (the emulator and host builds have no channel to report); a host MUST NOT read 0 as idle |
 | 31 | `pending` | u8 | 1 = a transmitted frame awaits acknowledgement |
-| 32 | `peer_state` | u8 | 0 unknown, 1 legacy (never answered), 2 record held, 3 held and ours confirmed |
+| 32 | `peer_state` | u8 | 0 unknown, 1 no answer to our probes (defaults until it is asked again), 2 record held, 3 held and ours confirmed |
 | 33 | `peer_caps` | u8 | peer's `CAP_*` flags (§12) |
 | 34 | `peer_msg_max` | u16le | peer's largest message |
 | 36 | `peer_win_max` | u8 | peer's streamed-window ceiling |
-| 37 | `peer_max_rung1` | u8 | peer's rung ceiling **+ 1**; 0 = unspecified |
+| 37 | `peer_max_rung1` | u8 | peer's rung ceiling **+ 1**; 0 = no ceiling declared, or no record |
 | 38 | `bc_free` | u16le | free bytes in the broadcast source buffer (§10.2) |
 | 40 | `temp_q8` | i16le | die temperature, °C × 256; `UP_TEMP_NONE` = −32768 when no sensor |
-| 42 | `rung_now` | i8 | rung the **next** frame would go out at; −1 = none yet; `UP_RUNG_ABSENT` = −128 when the field is absent |
-| 43 | `peer_codecs` | u8 | `CODEC_*` bits the peer declared it can decode; 0 = never said |
+| 42 | `rung_now` | i8 | rung the **next** frame would go out at; −1 = none yet |
+| 43 | `peer_codecs` | u8 | `CODEC_*` bits the peer declared it can decode; 0 = its host never said |
 | 44 | `dropped` | u16le | messages abandoned at the retransmission limit (key 21, `max_tries`) since boot, saturating at 65535 |
 | 46 | `station_id` | u8 | station addressing: this station's id; 0 = off |
 | 47 | `dst` | u8 | the default destination (key 27); with addressing on, the `peer_*` fields and `rung_now` above describe **its** link -- the record a file is split against -- rather than the station currently being talked to |
@@ -886,26 +887,11 @@ every delivered file part as garbage.
 | 65 | `inter_acked` | u16le | interactive-class (chat) messages the peer acknowledged **whole**; wraps likewise |
 | 67 | `inter_dropped` | u16le | interactive-class messages given up on; wraps likewise |
 
-Minimum decodable length: **32**. Decoding rules for shorter frames
-(older firmware):
-
-- `len` < 40: the peer block, `bc_free` and everything after it read as
-  0 / `UP_TEMP_NONE` / `UP_RUNG_ABSENT`.
-- `len` < 42: `temp_q8` = `UP_TEMP_NONE`. A decoder MUST NOT default
-  the temperature to 0, which is a real temperature.
-- `len` < 43: `rung_now` = `UP_RUNG_ABSENT`.
-- `len` < 44: `peer_codecs` = 0.
-- `len` < 46: `dropped` = 0. Correct, not a default: a firmware that
-  predates the field had no retransmission limit and never dropped a
-  message.
-- `len` < 49: `station_id`, `dst`, `active` = 0 (no addressing).
-- `len` < 61: the six delivery fields are ABSENT -- all or none. The C
-  decoder clears `xfer` (a decoded-only flag), Python's `decode_status`
-  gives `"xfer": None`. A host MUST then say it cannot see delivery
-  rather than show zeros as progress.
-- `len` < 69: the four control/interactive delivery fields are ABSENT --
-  all or none. The C decoder clears `msgs`, Python gives `"msgs": None`.
-  Same rule: no delivery shown rather than zeros.
+Minimum decodable length: **69**, the whole structure. A decoder MUST
+refuse a shorter status and MUST read a longer one as far as it knows
+(fields appended later, §14). Until 2026-12-09 shorter frames from older
+firmware were decoded field by field with "absent" defaults; boards and
+hosts now come from one tree, so there are none.
 
 A message can leave the queues WITHOUT arriving. When `dropped`
 rises, the station gave up on one, and the same moment produces an
@@ -1120,8 +1106,7 @@ frames-ok / frames-lost / SNR / desired rung. The sender may re-rung the
 next block. This is entirely board-to-board; the host sees only
 `EVT_LOG` lines (`stats keyed: asks rung R` on the receiver, `broadcast
 stats from peer: N ok, M lost, asks rung R [-- re-rung]` or `broadcast:
-no stats reply -- stepping down to rung R` on the sender). An older
-receiver walks past the marker and appends zero bytes.
+no stats reply -- stepping down to rung R` on the sender).
 
 With station addressing on, the broadcast's reserved field (unused
 before) carries the sender's id (bits 19..12) and the ONE station named
@@ -1151,8 +1136,8 @@ the station it named.
 Bits 5 and 4 are reserved (§2.3).
 
 **Start** (`flags & 0x80`): payload is the flags byte, followed by the
-sender's station id (0 when unaddressed; absent from older firmware --
-a host reads only the octets it knows); the stream sink SHOULD be reset.
+sender's station id (0 when unaddressed); the stream sink SHOULD be
+reset.
 Exactly **one** start event per stream, not per group.
 
 **Data** (`flags` = 0): bytes 1.. are payload bytes in decoded order.
@@ -1220,16 +1205,12 @@ between host programs; the board is agnostic to them.
 
 | magic | index width | payload |
 |---|---|---|
-| `0x01` | `part:u8, n_parts:u8` | raw |
-| `0x02` | `part:u8, n_parts:u8` | whole-file DEFLATE |
 | `0x03` | `part:u16le, n_parts:u16le` | raw |
 | `0x04` | `part:u16le, n_parts:u16le` | whole-file DEFLATE |
 
-Senders MUST emit the wide form (`0x03`/`0x04`); receivers MUST accept
-all four. The byte-indexed form's 255-part cap refused a 68 kB file at
-~230 B/part. A distinct magic for the compressed form (rather than a
-flag) means a peer predating compression sees an unknown message rather
-than misparsing a valid-looking one. Compression is applied to the
+`0x01`/`0x02` (the byte-indexed form) are RETIRED and never reused:
+neither sent nor accepted, since their 255-part cap refused a 68 kB
+file at ~230 B/part. Compression is applied to the
 **whole file** before splitting; per-part compression throws the ratio
 away (measured 2.82× on a 14 kB config file).
 
@@ -1265,31 +1246,30 @@ sourced from `CMD_CONFIG` (§9), so a host needs to know its shape:
 | 5 | `pool_slots` | -- |
 | 6 | `fw_ver` u16le | -- |
 | 8 | `max_frags` | -- |
-| 9 | `max_rung + 1` (0 = unspecified) | `peer_max_rung1` |
+| 9 | `max_rung + 1` (0 = no ceiling) | `peer_max_rung1` |
 | 10 | `codecs` (`CODEC_*`) | `peer_codecs` |
+| 11 | callsign + locator, 10 bytes, only while the station has one set | `EVT_MSG_FROM` (§7.9) |
 
-The record **grows** without a version change: minimum accepted length
-is 10, absent fields read as 0 / unspecified, and an older peer takes the
-prefix it knows. Bumping the version would make both directions refuse
-each other, which a capability mechanism cannot afford.
+A record shorter than 11 bytes is refused; a longer one is read as far
+as the receiver knows, and the identity tail is optional (it costs air
+time, +10 s at EXTREME, so it goes only while set).
 
 `peer_state` semantics: the record goes out only when bulk traffic is
-waiting; an unanswered probe is forgiven by the rate controller (silence
-is a fact about an older peer, not the channel); after 2 unanswered
-probes (`CAPS_TRIES`) the peer is **legacy** (state 1) and that verdict
-holds for 300 s (`CAPS_RETRY_S`) before a re-probe. A record older than
-900 s (`CAPS_STALE_S`) is re-asked.
+waiting; an unanswered probe is a timeout like any frame's and counts
+against the rate controller (every station answers a record, so the
+silence is the channel's) unless other stations held the channel; after
+2 unanswered probes (`CAPS_TRIES`) the peer is **unanswered** (state 1)
+and the defaults apply for 300 s (`CAPS_RETRY_S`) before a re-probe. A
+record older than 900 s (`CAPS_STALE_S`) is re-asked.
 
 `CAP_STREAM` is advertised from the `burst_stream` configuration, never
 from whether the firmware happens to have a burst-receive hook.
 
-`CAP_IL2` (bit 6) is what switches a link to header **ver 3**: the
-convolutional code with the spreading interleaver instead of the
-article's transpose (`docs/phy.md`). A receiver older than ver 3 refuses
-such a header outright (rc −2), which is why it is only ever sent to a
-peer that declared the bit -- so a link starts on ver 1 and moves to ver 3
-with the first capability exchange (a bulk transfer, or a broadcast's
-hold-and-probe).
+Every station frame -- link, record, broadcast, BCSTAT -- is header
+**ver 3**: the convolutional code with the spreading interleaver
+instead of the article's transpose (`docs/phy.md`). Only the callsign
+beacon is ver 1, the article's own packet. Bit 6 (`CAP_IL2`) once
+negotiated ver 3 per link; it is RETIRED and never reused.
 
 ## 13. Diagnostic stream
 
@@ -1307,33 +1287,34 @@ nothing; a lost reply costs the session.
 `station_diag_format()` renders any event as a sentence; both consoles
 use it.
 
-## 14. Versioning and compatibility
+## 14. Versioning
 
-### 14.1 Protocol version
+### 14.1 One build, no backward compatibility
 
-`proto_ver` in `RSP_INFO` equals the interface's `bInterfaceProtocol`.
-- It was **1** from the first revision.
-- It is **2** since frames carry a CRC trailer (§4.1).
+The board firmware and every host program are built from ONE tree and
+updated together. Nothing in the protocol accommodates an OLDER build
+of either side (removed 2026-12-09): a format change moves both sides
+in the same commit, and a board and a console from different trees may
+simply refuse each other.
 
-Only a framing change an old host cannot parse bumps it; appending fields
-to a structure does **not**. Hosts read the version from the descriptor,
-before the first frame, and the reference hosts speak 1 and 2.
+`proto_ver` in `RSP_INFO` equals the interface's `bInterfaceProtocol`,
+`UP_PROTO_VER` = **2** (frames carry a CRC trailer, §4.1). A host opens
+only an interface that reports it; it is also what tells this modem
+from another 1209:0001 device.
 
-### 14.2 Grow-only structures
+### 14.2 Appended fields
 
 Structures grow by **appending** fields; a field, once assigned an
-offset, never moves and never changes meaning. Compatibility is by
-**length**, both ways:
+offset, never moves and never changes meaning, and retired numbers
+(INFO caps bit 5, record bit 6, envelope magics 0x01/0x02) are never
+reused. Forward tolerance stays, because it costs nothing:
 
-- A decoder MUST accept any payload at or above the structure's minimum
-  decodable length and MUST substitute the documented "absent" value
-  for each field beyond what was received -- never 0 where 0 is a valid
-  reading (temperature) and never "none" where the field means "never
-  said" (codecs).
+- A decoder MUST refuse a payload shorter than the structure it knows
+  (`UP_INFO_LEN`, `UP_STATUS_LEN`, `UP_MSG_FROM_LEN`, `CAPS_LEN`) and
+  MUST read a longer one as far as it knows.
 - An encoder MUST emit the full current length.
-- An older receiver reads the prefix it knows and ignores the rest.
-
-This is the same contract as the over-the-air capability record (§12).
+- Unknown message types, configuration keys and capability bits are
+  ignored.
 
 ### 14.3 Buffer sizing
 
@@ -1366,24 +1347,25 @@ an IANA considerations section. Every registry below is owned by
 `cport/src/usb_proto.h` (or the header named), and an assignment is
 made by a change there that (a) is mirrored in `host/ofdm_modem.py`,
 (b) is exercised by `cport/tests/test_usb.c` or `host/test_modem.py`,
-and (c) adds the row to Appendix B of this document. Because every
-registry's consumers ignore unknown values (§14.5), a new assignment
-never breaks an older implementation on the other side.
+and (c) adds the row to Appendix B of this document. Every registry's
+consumers ignore unknown values (§14.5), so an experiment can add one
+on one side first; a shipped assignment moves both sides together
+(§14.1). A retired value stays retired.
 
 | registry | owner | assigned | unassigned | experimental use |
 |---|---|---|---|---|
 | message types, host→device | `usb_proto.h` | `0x01`–`0x0A` | `0x0B`–`0x6F` | `0x70`–`0x7F` |
 | message types, device→host | `usb_proto.h` | `0x81`–`0x8B` | `0x8C`–`0xEF` | `0xF0`–`0xFF` |
 | configuration keys | `usb_proto.h` | 1–10, 12–30 | 0, 11, 31–239 | 240–255 |
-| `UP_CAP_*` bits | `usb_proto.h` | 0–6 | 7–31 | -- |
+| `UP_CAP_*` bits | `usb_proto.h` | 0–4, 6 (5 retired) | 7–31 | -- |
 | `CMD_BEACON` ops | `usb_proto.h` | 0, 1 | 2–255 | -- |
-| `CAP_*` bits (air record) | `station.h` | 0–7 (all) | -- | -- |
+| `CAP_*` bits (air record) | `station.h` | 0–5, 7 (6 retired) | -- | -- |
 | `CODEC_*` bits | `station.h` | 0 (1–2 reserved) | 3–7 | -- |
 | broadcast payload types | `broadcast.h` | 0, 3, 15 (1–2 reserved) | 4–14 | -- |
 | diagnostic events | `station.h` | 0–18 | 19–255 | -- |
 | `EVT_BCAST` flag bits | `usb_radio_main.c` | 7, 6 | 5, 4 | -- |
 | `CMD_BCAST` flag bits | `usb_radio_main.c` | 7, 6, 5 | 4 | -- |
-| `FILE:` envelope magics | `demoapp/app.c` | `0x01`–`0x04` | `0x05`–`0xFF` | -- |
+| `FILE:` envelope magics | `demoapp/app.c` | `0x03`, `0x04` (`0x01`, `0x02` retired) | `0x05`–`0xFF` | -- |
 
 **Experimental use** ranges are for a host or firmware under development
 and MUST NOT appear in a shipped image; a value from them carries no
@@ -1396,8 +1378,8 @@ has a name but no implementation. It stays reserved until an
 implementation exists on both ends; a document that assigns it MUST
 also remove the reservation note here.
 
-Structures (§8) are not registries: they grow by appending (§14.2), and
-the appended field's "absent" value is assigned with it.
+Structures (§8) are not registries: they grow by appending (§14.2),
+and the minimum decodable length moves with them.
 
 ## 16. Timing constants
 
@@ -1418,7 +1400,7 @@ the appended field's "absent" value is assigned with it.
 | broadcast block length (stats exchange) | 45 s (20 s after trouble) | device |
 | stats reply window | ~9.4 s | device |
 | ladder staleness decay | 1 rung / 90 s of peer silence, held at the requested mode's lowest rung until it reaches rung 0 | device |
-| caps: probes before legacy / legacy hold / record staleness | 2 / 300 s / 900 s | device |
+| caps: probes before `unanswered` / its hold / record staleness | 2 / 300 s / 900 s | device |
 
 ## 17. Security considerations
 
@@ -1446,7 +1428,7 @@ out. Each below was observed, not predicted.
 | pace `CMD_SUBMIT` on queue depths (§6.2) | messages are refused; a host that ignores the `EVT_LOG` refusal believes they were sent |
 | pace `CMD_BCAST` on `bc_free`; no non-CONT chunk mid-stream (§10.1) | the whole queued broadcast is dropped, or the stream on the air is closed and superseded -- a truncated transmission |
 | four-token alignment for `LSCODEC_25` (§10.5) | one lost group turns the rest of the stream into noise instead of a one-second gap |
-| absent-value defaults on short structures (§8.2, §14.2) | a board with no sensor reports 0 °C; a peer that never declared codecs reads as "supports none" |
+| refuse a structure shorter than its length (§8, §14.2) | a short status read with zero defaults: a board with no sensor reports 0 °C, a link with nothing to report shows zeros as delivery progress |
 | reserved codec bits stay clear (Appendix B.3) | the peer is promised a decoder that does not exist and sends audio nobody can play |
 | `EVT_DIAG` shed under backpressure (§13) | command responses queue behind diagnostics and the session stalls (measured: 549 bytes, then silence) |
 | no broadcast into `pending` (§10.6) | speech keyed into a deaf receiver; nothing reports it |
@@ -1511,11 +1493,12 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 
 | structure | full length | minimum accepted |
 |---|---|---|
-| `up_info_t` | 26 | 24 |
-| `up_status_t` | 61 | 32 |
+| `up_info_t` | 26 | 26 |
+| `up_status_t` | 69 | 69 |
+| `EVT_MSG_FROM` | 17 | 17 |
 | `EVT_DIAG` | 21 | 21 |
 | `EVT_BEACON` | 20 | 20 |
-| capability record (air) | 11 | 10 |
+| capability record (air) | 11 (21 with the callsign) | 11 |
 
 ## Appendix B. Registries
 
@@ -1528,7 +1511,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | 2 | `BURST` -- selective-repeat bursts |
 | 3 | `AUDIO_TAP` -- streams `EVT_AUDIO` on key 5 (§7.7) |
 | 4 | `BCAST` |
-| 5 | `ADDR` -- station addressing: `CMD_SUBMIT_TO`, `CMD_PEERS`, `EVT_MSG_FROM`, keys 26/27 |
+| 5 | RETIRED (was `ADDR`; every build has station addressing). Never reuse |
 | 6 | `BEACON` -- callsign beacon transmitter: `CMD_BEACON` SEND (§6.10). `EVT_BEACON` and keys 28-30 need no bit: a device without a transmitter still holds the identity |
 
 ### B.2 `CAP_*` (capability record `flags`, `peer_caps`)
@@ -1541,7 +1524,7 @@ Companion documents: [usb-protocol.md](usb-protocol.md) (narrative),
 | 3 | `BURST` | selective-repeat bursts at all |
 | 4 | `BCAST` | receives broadcasts |
 | 5 | `BC_STATS` | answers an end-of-block marker with a stats frame |
-| 6 | `IL2` | decodes header ver 3: the **spreading interleaver**. A peer that declared it is sent ver-3 data frames (`station_tx_fec`); CAPS frames and broadcasts stay ver 1 so anyone can read them |
+| 6 | -- | RETIRED (was `IL2`, which negotiated header ver 3; every station frame is ver 3 now). Never reuse |
 | 7 | `ACK` | this record answers yours (a leg, not a capability) |
 
 ### B.3 `CODEC_*` (`codecs` config, `peer_codecs`)
@@ -1587,7 +1570,7 @@ only voice codec in the system today.
 | 13 | `RTO` | srtt ms | rttvar ms | budget ms | air-time term ms |
 | 14 | `BURST_WIN` | ceiling | used | fragments | burst air time, s |
 | 15 | `BURST_REFRAG` | frag_size | rung | nfrags | |
-| 16 | `CAPS` | 0 sent / 1 sent as reply / 2 received / 3 peer assumed legacy | flags | msg_max | win_max |
+| 16 | `CAPS` | 0 sent / 1 sent as reply / 2 received / 3 no answer, defaults apply | flags | msg_max | win_max |
 | 17 | `GIVEUP` | qos | message length | tries | bytes acknowledged |
 | 18 | `RX_DISCARD` | last seq | new seq (−1 = a burst took the buffer) | bytes discarded | |
 
@@ -1605,30 +1588,32 @@ on the wire; `H→D` is host to device.
 ### C.1 Attach: `CMD_INFO`
 
 ```
-H→D  a5 5a 01 00 00
-     └sync┘ ty len=0
+H→D  a5 5a 01 00 00 | ac fb
+     └sync┘ ty len=0  crc
 
-D→H  a5 5a 81 1a 00 | 01 03 04 01 | 24 00 41 00 05 51 33 34 38 36 34 36
+D→H  a5 5a 81 1a 00 | 02 03 04 01 | 24 00 41 00 05 51 33 34 38 36 34 36
      └sync┘ ty len=26  ver n  fw     uid[12]
-                      | 07 00 00 00 | e0 2e 00 00 | 00 01
-                        caps=0x07     rate=12000    msg_max=256
+                      | 07 00 00 00 | e0 2e 00 00 | 00 01 | 3c 54
+                        caps=0x07     rate=12000    msg_max  crc
+                                                    =256
 ```
 
-`proto_ver` 1, three modes, firmware 1.4 (`0x0104`), caps LDPC | EXT |
+`proto_ver` 2, three modes, firmware 1.4 (`0x0104`), caps LDPC | EXT |
 BURST, 12 kHz, and `msg_max` 256 -- this build's `ST_MSG_MAX`; a radio
-image reports 3328 here.
+image reports 3328 here. Every frame ends in its CRC-16, low byte first
+(§4.1).
 
 ### C.2 Keepalive: `CMD_PING` / `RSP_PONG`
 
 ```
-H→D  a5 5a 04 04 00 | ef be ad de          token 0xDEADBEEF
-D→H  a5 5a 85 04 00 | ef be ad de          echoed verbatim
+H→D  a5 5a 04 04 00 | ef be ad de | c2 c2      token 0xDEADBEEF
+D→H  a5 5a 85 04 00 | ef be ad de | 5a d1      echoed verbatim
 ```
 
 ### C.2a Goodbye: `CMD_DISCONNECT`
 
 ```
-H→D  a5 5a 07 00 00                           no payload, no response
+H→D  a5 5a 07 00 00 | 0c 49                    no payload, no response
 ```
 
 The board's LED leaves its "host attached" state at once rather than
@@ -1638,7 +1623,7 @@ queued (§3.7).
 ### C.3 Submit an interactive message
 
 ```
-H→D  a5 5a 02 0c 00 | 01 | 43 51 20 64 65 20 52 32 41 42 43
+H→D  a5 5a 02 0c 00 | 01 | 43 51 20 64 65 20 52 32 41 42 43 | 7f d0
                       qos  "CQ de R2ABC"
 ```
 
@@ -1648,13 +1633,13 @@ No response. The effect is visible in the next status frame (C.5):
 ### C.4 Configuration query and set
 
 ```
-H→D  a5 5a 03 00 00                         empty = query
+H→D  a5 5a 03 05 00 | 09 | 01 00 00 00 | 24 5e   key 9 (codecs) := 1 (LSCODEC_25)
+H→D  a5 5a 03 00 00 | cc 95                      empty = query
 
-D→H  a5 5a 86 6b 00 | 63 6f 6e 66 69 67 3a 20 ...   (107 bytes of text)
+D→H  a5 5a 86 ca 00 | 63 6f 6e 66 69 67 3a 20 ... | f4 dd   (202 bytes of text)
      "config: rung_ceiling 12  win_max 8  burst_window 0  burst_stream 0
-      anchor 0  diag_stream 0  freq_trim_hz 0"
-
-H→D  a5 5a 03 05 00 | 09 | 01 00 00 00      key 9 (codecs) := 1 (LSCODEC_25)
+      anchor 0  diag_stream 0  freq_trim_hz 0  max_tries 8  station_id 0
+      peer 0  callsign -  beacon_auto 0  beacon_every 600  beacon_rung 0"
 ```
 
 The set produces no response; the bit reaches the peer in the next
@@ -1663,7 +1648,7 @@ capability record.
 ### C.5 An unsolicited `EVT_STATUS`, decoded
 
 ```
-D→H  a5 5a 83 2e 00 |                                      len = 46
+D→H  a5 5a 83 45 00 |                                      len = 69
        00 00 00 00   rung            0
        00 9d ff ff   snr_q8          -25344  = -99.0 dB, no measurement (§8.2)
        00 00 00 00   tx_frames       0
@@ -1673,24 +1658,26 @@ D→H  a5 5a 83 2e 00 |                                      len = 46
        00 00         q_ctl           0
        01 00         q_inter         1       <- the message from C.3
        00 00         q_bulk          0
-       00            busy            0
+       00            busy            0       NOT REPORTED (no channel here)
        00            pending         0
        00            peer_state      0       unknown
        00            peer_caps       0
        00 00         peer_msg_max    0
        00            peer_win_max    0
-       00            peer_max_rung1  0       unspecified
+       00            peer_max_rung1  0       no ceiling / no record
        00 00         bc_free         0       no broadcast source in this build
        00 80         temp_q8         -32768  UP_TEMP_NONE: no sensor
        00            rung_now        0
        00            peer_codecs     0       never said
        00 00         dropped         0       nothing given up on
+       00 00 00      station_id, dst, active        addressing off
+       00 00 00 00   bulk_acked, bulk_dropped
+       00 00 00 00   tx_done, tx_len                nothing in flight
+       00 00 00 00   rx_done, rx_len
+       00 00 00 00   ctl_acked, ctl_dropped
+       00 00 00 00   inter_acked, inter_dropped
+     | f1 a5                                         crc
 ```
-
-A 40-byte status from older firmware would end at `bc_free`; a decoder
-then reports `temp_q8` as `UP_TEMP_NONE`, `rung_now` as
-`UP_RUNG_ABSENT` and `peer_codecs` and `dropped` as 0 (§8.2) -- exactly the values
-this full frame happens to carry, which is the point of choosing them.
 
 ### C.6 A chunked real-time broadcast (host side)
 
@@ -1699,20 +1686,21 @@ step at a time -- here 24 tokens = 30 bytes, always a multiple of four
 tokens (§10.5) -- real-time, board-chosen rung:
 
 ```
-H→D  a5 5a 06 20 00 | a3 ff | <30 bytes>     MORE|RT|ptype 3, rung 0xFF: start
-H→D  a5 5a 06 20 00 | e3 ff | <30 bytes>     MORE|CONT|RT: middle
+H→D  a5 5a 06 20 00 | a3 ff | <30 bytes> | crc   MORE|RT|ptype 3, rung 0xFF: start
+H→D  a5 5a 06 20 00 | e3 ff | <30 bytes> | crc   MORE|CONT|RT: middle
      ...
-H→D  a5 5a 06 20 00 | 63 ff | <30 bytes>     CONT|RT, MORE clear: last chunk
+H→D  a5 5a 06 20 00 | 63 ff | <30 bytes> | crc   CONT|RT, MORE clear: last chunk
 ```
 
 On the receiving board the same stream surfaces as:
 
 ```
-D→H  a5 5a 88 01 00 | 83                     START, ptype 3
-D→H  a5 5a 88 61 00 | 00 | <96 bytes>        DATA, one 4-frame group
+D→H  a5 5a 88 02 00 | 83 00 | crc            START, ptype 3, sender id 0
+D→H  a5 5a 88 61 00 | 00 | <96 bytes> | crc  DATA, one 4-frame group
      ...
-D→H  a5 5a 88 07 00 | 43 | 1c 00 | 00 00 | 8c 16
-                      EOS   ok=28   lost=0   snr_q8=5772 = +22.5 dB
+D→H  a5 5a 88 07 00 | 43 | 1c 00 | 00 00 | 8c 16 | e6 c6
+                      EOS   ok=28   lost=0   snr_q8=5772    crc
+                                             = +22.5 dB
 ```
 
 The `CMD_BCAST` and `EVT_BCAST` octets in C.6 are constructed from the

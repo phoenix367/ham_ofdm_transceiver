@@ -918,15 +918,13 @@ demultiplexer, so a receiver that does not know the codec still stores
 the bytes exactly as before.  And the capability record
 (\S\ref{sec:cport_caps}) gains a codec bitmap: which voice codecs a
 station can \emph{decode}, so a sender picks one the far end can play.
-The record grew from 10 to 11 bytes and the version deliberately did
-not move --- an older record parses with the new field reading
-``never said'', an older peer takes the prefix it knows, and both
-directions keep working, which is the one property a capability
-mechanism cannot trade away.  The codec itself lives in the HOST, not
+The record grew from 10 to 11 bytes by appending; a receiver reads a
+longer record as far as it knows, and a host that never set the field
+declares 0, ``never said''.  The codec itself lives in the HOST, not
 the board --- the board moves bytes --- so the host declares its
 codecs over USB (a config key) and reads the peer's declaration back
-from the status frame, both under the same grow-only contract the
-temperature and rung fields established.  Verified on the stand: the
+from the status frame, a field appended like the temperature and rung
+before it.  Verified on the stand: the
 handshake completes with the codec bit crossing the air and arriving
 at the far host.
 

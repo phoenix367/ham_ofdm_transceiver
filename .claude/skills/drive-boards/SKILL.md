@@ -36,12 +36,18 @@ its output; foreground `sleep` is blocked in this harness, so waits go
 - **The boards talk over their RADIOS; the wire is for debugging.**
   Since 2026-12-01 there is no wire between the boards, and since
   2026-12-02 the firmware boots with the radio settings (`rx_input 1`,
-  `ptt_lead 400`, `mic_gain -6`). A run needs no settings file, but a
-  board on older firmware boots on the wire: check `config` (or the
-  first line) shows `rx_input 1` before trusting a silent run. Before
-  that, one 10-minute run logged no receiver event at all. Only a
+  `ptt_lead 400`, `mic_gain -6`). A run needs no settings file; still
+  check `config` (or the first line) shows `rx_input 1` before trusting
+  a silent run -- a board left on the wire setting once ran 10 minutes
+  with no receiver event at all. Only a
   debugging session the operator wires up uses `--config
   demoapp/wire.conf`, on both boards.
+- **Boards and consoles come from ONE build.** There is no backward
+  compatibility (CLAUDE.md): a console from this tree refuses the
+  status frames of a board flashed from an older one, and the records
+  and frames on the air changed with it. After pulling a change that
+  touches `cport/src/`, `cport/usb/` or the consoles, flash BOTH boards
+  (skill `flash-boards`) and rebuild the consoles before a run.
 - **Kill every console before attaching or flashing.** A stale process
   still holds the interface: "cannot claim the modem interface", and
   `make flash-radio-*` fails the same way.

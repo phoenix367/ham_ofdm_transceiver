@@ -381,6 +381,7 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
             qth[6] = 0;
             if (blank) {
                 ident_clear(&m->ident);
+                station_set_ident(m->st, 0, 0);
                 emit(m, UP_EVT_LOG, "callsign cleared", 16);
             } else if (ident_set(&m->ident, call, qth) != 0) {
                 emit(m, UP_EVT_LOG, "callsign refused: a callsign is 1-10 "
@@ -389,6 +390,9 @@ static void on_frame(void *ctx, uint8_t type, const uint8_t *p, int len)
             } else {
                 char line[40], *q = line;
                 ident_text(&m->ident, call, qth);
+                /* declared in the capability record as well: a beacon
+                 * names no station, the record does */
+                station_set_ident(m->st, call, qth);
                 q = um_str(q, "callsign ");
                 q = um_str(q, call);
                 q = um_str(q, " qth ");
@@ -433,7 +437,7 @@ void usb_modem_init(usb_modem_t *m, station_t *st, const uint8_t uid[12],
     up_parser_init(&m->parser);
     /* = bInterfaceProtocol (usb_desc.h), as usb-protocol.md requires:
      * 2 since frames carry a CRC */
-    m->info.proto_ver = UP_FRAMING_V2;
+    m->info.proto_ver = UP_PROTO_VER;
     m->info.n_modes = 3;
     m->info.fw_ver = fw_ver;
     if (uid)
@@ -441,7 +445,6 @@ void usb_modem_init(usb_modem_t *m, station_t *st, const uint8_t uid[12],
     m->info.caps = caps;
     m->info.sample_rate = 12000;
     m->info.msg_max = ST_MSG_MAX;
-    m->info.caps |= UP_CAP_ADDR;   /* the station always can */
     /* what the station declares to its PEER over the air: the link
      * layer's own abilities plus broadcast if this build has it */
     st->fw_ver = fw_ver;
@@ -488,20 +491,29 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
             /* static: a 2 kB message twice over is not for the stack */
             static uint8_t body[1 + ST_MSG_MAX];
             static uint8_t out[UP_FRAME_LEN(1 + ST_MSG_MAX)];
-            uint8_t from[UP_FRAME_LEN(1)], s8 = (uint8_t)src;
-            int n, nf = 0;
+            uint8_t from[UP_FRAME_LEN(UP_MSG_FROM_LEN)];
+            uint8_t fp[UP_MSG_FROM_LEN];
+            char call[BEACON_CALL_MAX + 1], qth[7];
+            int n, nf, i;
             body[0] = 2;                    /* qos: bulk */
             memcpy(body + 1, msg, (size_t)len);
             n = up_encode(UP_EVT_MESSAGE, body, len + 1, out,
                           (int)sizeof(out));
-            if (src)    /* the sender rides immediately before it */
-                nf = up_encode(UP_EVT_MSG_FROM, &s8, 1, from,
-                               (int)sizeof(from));
+            /* the sender, immediately before its message: id, and the
+             * callsign its record declared (blank = none declared) */
+            memset(fp, ' ', sizeof(fp));
+            fp[0] = (uint8_t)src;
+            if (station_peer_ident(m->st, src, call, qth) == 0) {
+                for (i = 0; i < UP_BEACON_CALL_LEN && call[i]; i++)
+                    fp[1 + i] = (uint8_t)call[i];
+                memcpy(fp + 1 + UP_BEACON_CALL_LEN, qth, 6);
+            }
+            nf = up_encode(UP_EVT_MSG_FROM, fp, UP_MSG_FROM_LEN, from,
+                           (int)sizeof(from));
             /* both or neither: a source event without its message would
              * be attributed to the next one */
-            if (n > 0 && nf >= 0 && n + nf <= UM_TXQ - m->txq_len) {
-                if (nf > 0)
-                    txq_push(m, from, nf);
+            if (n > 0 && nf > 0 && n + nf <= UM_TXQ - m->txq_len) {
+                txq_push(m, from, nf);
                 txq_push(m, out, n);
             } else if (n > 0) {
                 m->dropped++;
@@ -533,7 +545,7 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
         s.pending = (uint8_t)(m->st->pending.active ? 1 : 0);
         s.peer_state = (uint8_t)(m->st->peer.valid
                                      ? (m->st->caps_confirmed ? 3 : 2)
-                                     : (m->st->peer.legacy ? 1 : 0));
+                                     : (m->st->peer.unanswered ? 1 : 0));
         s.peer_caps = (uint8_t)m->st->peer.flags;
         s.peer_msg_max = (uint16_t)m->st->peer.msg_max;
         s.peer_win_max = (uint8_t)m->st->peer.win_max;
@@ -578,7 +590,7 @@ void usb_modem_tick(usb_modem_t *m, double now, int status)
             station_peer_link(m->st, m->st->default_dst, &l);
             s.peer_state = (uint8_t)(l.peer.valid
                                          ? (l.caps_confirmed ? 3 : 2)
-                                         : (l.peer.legacy ? 1 : 0));
+                                         : (l.peer.unanswered ? 1 : 0));
             s.peer_caps = (uint8_t)l.peer.flags;
             s.peer_msg_max = (uint16_t)l.peer.msg_max;
             s.peer_win_max = (uint8_t)l.peer.win_max;

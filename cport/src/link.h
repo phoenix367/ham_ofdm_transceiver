@@ -15,10 +15,8 @@
  * -24 dB" and got 19-second EXTREME acks back on a +20 dB link
  * (measured: 3 of 4 replies on the two-board stand). Real measurements
  * clamp into codes 1..15 = -22..+6 dB; at or below -22 dB the peer is
- * capped to rung 0 either way, so the lost code costs nothing. An old
- * peer's sentinel packs to this same code 0, so a patched receiver
- * fixes the exchange even against an unpatched sender. Keep in step
- * with LC_SNR_NONE in ofdm_phy/link.py. */
+ * capped to rung 0 either way, so the lost code costs nothing. Keep in
+ * step with LC_SNR_NONE in ofdm_phy/link.py. */
 #define LC_SNR_NONE (-99.0)
 #define LC_SNR_NONE_MAX (-90.0)
 #define LC_SNR_IS_NONE(x) ((x) <= LC_SNR_NONE_MAX)

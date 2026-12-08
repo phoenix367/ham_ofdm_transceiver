@@ -178,9 +178,7 @@ Nothing in the chain compressed, while every comparable HF system does
 Files are now DEFLATEd whole and the compressed stream is what gets
 split into parts; compressing each part separately would discard most
 of the ratio, since the dictionary never warms up.  A distinct envelope
-magic marks the compressed form, so a peer that predates it sees an
-unknown message rather than misparsing a structurally valid one, and
-the transmitter falls back to sending raw whenever compression fails to
+magic marks the compressed form, and the transmitter falls back to sending raw whenever compression fails to
 shrink the payload.  Compression lives at the application layer
 precisely so the C port stays dependency-free: an embedded build
 substitutes miniz or heatshrink, with plain DEFLATE on the wire either

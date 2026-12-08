@@ -14,9 +14,8 @@ asserted here directly:
     env[head ..]                 data
     head = 1 + len("FILE:") + len(basename) + 1 + 4
 
-That is the WIDE envelope (magic 0x03 raw / 0x04 deflated), which both
-consoles send. The byte-indexed one (0x01 / 0x02, head ... + 2) is
-still accepted on receive; a case below feeds one in.
+That is the envelope (magic 0x03 raw / 0x04 deflated) both consoles
+send and receive. The byte-indexed one (0x01 / 0x02) is retired.
 """
 import os
 import sys
@@ -144,19 +143,9 @@ def main(tmpdir):
         os.chdir(cwd)
     check(f"and round-trips byte-exact ({len(parts)} parts)", got == noise)
 
-    # --- 4c. the byte-indexed envelope is still received -----------
-    legacy = [bytes([bc.FILE_MAGIC]) + bc.FILE_TAG + b"old.bin\0"
-              + bytes([i, 3]) + bytes([i]) * 100 for i in range(3)]
-    os.chdir(tmpdir)
-    try:
-        rx = bc.Console(FakeModem(), "R", 256, True)
-        for p in legacy:
-            rx.on_file_part(p)
-        got = open("rx_old.bin", "rb").read()
-    finally:
-        os.chdir(cwd)
-    check("a legacy 0x01 envelope (part(1) n_parts(1)) still reassembles",
-          got == b"".join(bytes([i]) * 100 for i in range(3)))
+    # --- 4c. the retired byte-indexed magics are not files ----------
+    check("the retired 0x01/0x02 magics are not file envelopes",
+          bc.FILE_MAGICS == (0x03, 0x04))
 
     # --- 5. a name that leaves no room is refused, not truncated --
     m = FakeModem()
@@ -201,7 +190,7 @@ def main(tmpdir):
     ok &= m.beacon is None
     check("callsign / beacon commands reach the driver, bad rungs do not",
           ok)
-    con.caps = 1 << 5                          # addressing, no beacon
+    con.caps = 0                               # no beacon (the emulator)
     con.cmd_beacon("")
     check("firmware without UP_CAP_BEACON: beacon is not sent",
           m.beacon is None)

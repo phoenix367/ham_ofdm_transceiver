@@ -104,7 +104,7 @@ not by a serial-port name, not by enumeration order.
 | `idProduct` | `0x0001` | pid.codes **test** PID -- development only (§10) |
 | `bInterfaceClass` | `0xFF` | vendor-specific: no operating system binds a driver |
 | `bInterfaceSubClass` | `0x4F` (`'O'`) | this device family |
-| `bInterfaceProtocol` | `0x02` | OMHP framing **version 2**: each frame ends with a CRC-16 (OMHP §4.1, §14.1). `0x01` = version 1, the firmware before the CRC |
+| `bInterfaceProtocol` | `0x02` | OMHP framing **version 2** (`UP_PROTO_VER`): each frame ends with a CRC-16 (OMHP §4.1, §14.1). The only value a host opens |
 | `iSerialNumber` | string 3 | 24 uppercase hex digits: the STM32 96-bit unique ID |
 
 The subclass/protocol pair exists so that a future incompatible framing
@@ -399,10 +399,10 @@ driver is the one part of the system that cannot be tested off-target.
 |---|---|---|
 | `idVendor:idProduct` `1209:0001` | pid.codes | **test ID, development only.** A shipped unit MUST carry a PID allocated at https://pid.codes (or a vendor ID of its own); the udev rule and both hosts MUST then be narrowed to it. Two unrelated devices sharing the test ID collide on a user's machine, which is the exact failure identity exists to prevent. |
 | `bInterfaceSubClass` `0x4F` | `usb_desc.h` | identifies this device family; unchanged across framing versions |
-| `bInterfaceProtocol` | `usb_desc.h` | equals OMHP's `proto_ver` (OMHP §14.1). It is incremented **only** for a framing change an old host cannot parse; appending fields to structures does not change it. A host implements a set of values and refuses the rest (§3.1). |
+| `bInterfaceProtocol` | `usb_desc.h` | equals OMHP's `proto_ver` (OMHP §14.1). It is incremented **only** for a framing change; appending fields to structures does not change it. A host opens exactly the value it was built with and refuses the rest (§3.1) -- boards and hosts come from one tree. |
 | `bcdDevice` | `usb_desc.h` | hardware/firmware revision for display; hosts MUST NOT gate behaviour on it -- `RSP_INFO.fw_ver` is the field for that |
 | string indices 1–4 | `usb_desc.h` | fixed; a new string takes the next index |
-| endpoint addresses `0x01` / `0x81` | `usb_desc.h` | fixed for protocol 1 |
+| endpoint addresses `0x01` / `0x81` | `usb_desc.h` | fixed |
 
 One header, `cport/src/usb_desc.h`, holds every value in this table so
 that firmware, udev rule and hosts cannot drift apart; a change is made

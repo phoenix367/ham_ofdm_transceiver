@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ofdm_modem import (OfdmModem, Parser, encode, decode_status,  # noqa
                         CMD_PING, EVT_STATUS, EVT_DIAG, RSP_PONG,
-                        UP_CAP_ADDR, UP_CAP_BEACON, CMD_BEACON,
+                        UP_CAP_BEACON, CMD_BEACON,
                         decode_beacon, encode_beacon_set)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -84,8 +84,9 @@ def main():
         # station addressing: the board takes an id and a destination,
         # reports both in its status, accepts SUBMIT_TO and lists peers
         if info:
-            check("INFO advertises station addressing",
-                  bool(info["caps"] & UP_CAP_ADDR))
+            check("INFO reports the station's message size",
+                  info["msg_max"] >= 256 and not info["caps"] & (1 << 5),
+                  f"{info}")
         m.config("station_id", 5)
         m.config("peer", 7)
         m.submit(b"TO NINE", qos=1, dst=9)
@@ -157,16 +158,21 @@ def main():
     check("host parser rejects an impossible length instead of stalling",
           len(out) == 1 and p.resyncs > 0)
 
-    # bulk delivery: six u16 at 49..60, None from a 49-byte status
-    raw = bytes(49) + struct.pack("<6H", 65535, 2, 600, 3200, 0, 0)
-    x = decode_status(raw)["xfer"]
-    check("decode_status reads bulk delivery, absent from a 49-byte frame",
-          x == {"bulk_acked": 65535, "bulk_dropped": 2, "tx": (600, 3200),
-                "rx": (0, 0)} and decode_status(raw[:49])["xfer"] is None,
-          f"{x}")
+    # one build: a status shorter than its layout is refused, a longer one
+    # (a field a later build appended) is read as far as the layout goes
+    check("decode_status refuses a short frame, reads a longer one",
+          decode_status(bytes(68)) is None
+          and decode_status(bytes(73))["msgs"]["inter_dropped"] == 0)
 
-    # the channel byte (30): None when bit 7 (reported) is clear -- every
-    # firmware before it sent 0 -- and "busy" is the carrier bit alone
+    # bulk delivery: six u16 at 49..60
+    raw = bytes(49) + struct.pack("<6H", 65535, 2, 600, 3200, 0, 0) + bytes(8)
+    x = decode_status(raw)["xfer"]
+    check("decode_status reads bulk delivery",
+          x == {"bulk_acked": 65535, "bulk_dropped": 2, "tx": (600, 3200),
+                "rx": (0, 0)}, f"{x}")
+
+    # the channel byte (30): None when bit 7 (reported) is clear -- the
+    # emulator has no channel to report -- and "busy" is the carrier bit
     st0, st1 = decode_status(bytes(69)), decode_status(
         bytes(30) + bytes([0x80 | 0x04 | 0x01]) + bytes(38))
     check("decode_status reads the channel byte, None when not reported",
@@ -174,14 +180,12 @@ def main():
           and st1["chan"] == {"carrier": True, "tx": False, "rx": True}
           and st1["busy"] is True, f"{st0['chan']} {st1['chan']}")
 
-    # control / interactive delivery: four u16 at 61..68, None from 61
+    # control / interactive delivery: four u16 at 61..68
     raw = bytes(61) + struct.pack("<4H", 3, 4, 65534, 6)
     m = decode_status(raw)["msgs"]
-    check("decode_status reads message delivery, absent from a 61-byte "
-          "frame",
+    check("decode_status reads message delivery",
           m == {"ctl_acked": 3, "ctl_dropped": 4, "inter_acked": 65534,
-                "inter_dropped": 6} and decode_status(raw[:61])["msgs"] is None,
-          f"{m}")
+                "inter_dropped": 6}, f"{m}")
 
     b = decode_beacon(bytes([0, 0x4D, 0x0C, 15]) + b"UB1ABC    KP50AA")
     check("decode_beacon reads the 20-byte event",

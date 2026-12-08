@@ -239,10 +239,7 @@ class Bridge:
     # -- air side -------------------------------------------------------
     def rung(self):
         """The rung the next frame would use; -1 when not yet known."""
-        r = self.status.get("rung_now")
-        if r is None:                       # older firmware: last transmitted
-            r = self.status.get("rung", -1)
-        return r
+        return self.status.get("rung_now", -1)
 
     def board_full(self):
         """Is our QoS class already carrying as much as it should?

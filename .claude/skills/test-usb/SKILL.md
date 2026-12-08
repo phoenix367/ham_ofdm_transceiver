@@ -49,8 +49,10 @@ ls -l /dev/ofdm-modem*                       # udev rule installed?
 
 Expect `iSerial` = the part's 24-hex UID, subclass 79, `ping ok`,
 `resyncs 0`, and a `drained N stale bytes` line on every open after the
-first, and `framing v2` in `--list` (the CRC framing; v1 is firmware
-that predates it). The beacon (skill `read-beacons`) shows the
+first. `--list` shows only interfaces reporting protocol 2 (the CRC
+framing, `UP_PROTO_VER`); anything else is skipped as "not this modem,
+or firmware from another build" -- reflash it, there is no fallback.
+The beacon (skill `read-beacons`) shows the
 counters; `isr_count` in the hundreds is healthy, in the tens of
 millions is the wedge below.
 

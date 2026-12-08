@@ -10,6 +10,6 @@ sequenceDiagram
     A->>B: first burst window — its ack field covers B's seq:<br/>the third leg. B now knows A holds B's record
     end
     rect rgb(255,236,236)
-    Note over A,B: an OLDER peer reads flags 7 as a no-data frame and stays silent.<br/>the probe's timeout is FORGIVEN — silence is a fact about the peer,<br/>not the channel — and after 2 tries the old defaults apply
+    Note over A,B: no answer (record or reply lost): the probe's timeout counts<br/>against the ladder like any frame's, and after 2 tries the<br/>defaults apply until the record is asked again (5 min)
     end
     Note over A,B: window capped by B's declared ceiling, parts split against<br/>B's msg_max, streaming on only if B said so. Handshake cost — one<br/>second on the stand — paid once per peer, re-asked after 15 min

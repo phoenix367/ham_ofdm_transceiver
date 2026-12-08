@@ -1,5 +1,6 @@
 #include "packets.h"
 #include "bits.h"
+#include <string.h>
 
 static uint8_t *put_bits(uint8_t *out, uint32_t val, int count)
 {
@@ -255,4 +256,32 @@ int beacon_unpack(const uint8_t bits[BEACON_BITS], char call[BEACON_CALL_MAX + 1
     if (mode)
         *mode = m;
     return 0;
+}
+
+int call_qth_pack(const char *call, const char *qth,
+                  uint8_t out[CALL_QTH_BYTES])
+{
+    uint8_t bits[BEACON_BITS];
+    int i;
+    if (beacon_pack(call, qth, BEACON_MODE, bits) != BEACON_BITS)
+        return -1;
+    memset(out, 0, CALL_QTH_BYTES);
+    for (i = 0; i < 78; i++)          /* callsign + locator, no mode/CRC */
+        if (bits[i])
+            out[i >> 3] |= (uint8_t)(0x80u >> (i & 7));
+    return 0;
+}
+
+int call_qth_unpack(const uint8_t in[CALL_QTH_BYTES],
+                    char call[BEACON_CALL_MAX + 1], char qth[7])
+{
+    uint8_t bits[BEACON_BITS];
+    int i;
+    if (in[CALL_QTH_BYTES - 1] & 0x03)
+        return -1;                    /* the pad bits must be zero */
+    for (i = 0; i < 78; i++)
+        bits[i] = (uint8_t)((in[i >> 3] >> (7 - (i & 7))) & 1);
+    put_bits(bits + 78, BEACON_MODE, 4);
+    put_bits(bits + 82, crc8_lte(bits, BEACON_BITS - 8), 8);
+    return beacon_unpack(bits, call, qth, 0);
 }

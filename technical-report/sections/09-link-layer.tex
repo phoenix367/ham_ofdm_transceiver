@@ -328,24 +328,24 @@ one second at the control rung:
     \centering
     \includegraphics[width=0.82\textwidth]{images/caps_seq.png}
     \caption{The three-leg capability handshake. The record rides the
-             third impossible flag combination, so an older peer reads
-             it as a no-data frame and simply does not answer --- which
-             is itself the answer, and is forgiven rather than charged
-             to the rate controller.}
+             third impossible flag combination. Every station answers
+             it, so a probe nobody answers is a timeout like any other
+             frame's, and after two the defaults apply.}
     \label{fig:capsseq}
 \end{figure}
 
 Three properties carried the design:
 
-\paragraph{Silence is a fact about the peer, not the channel.} An
-older firmware reads flags~7 as a no-data frame and never answers, so
-the probe's timeout is \emph{forgiven} by the rate controller ---
-charging it would walk \texttt{consecutive\_losses} toward the hard
-rung-0 fallback for talking to an old radio --- and after two
-unanswered tries the peer is marked legacy and today's defaults apply,
-re-asked after five minutes. This is measured in the test suite: the
-legacy-peer case completes its transfer on the defaults with the
-ladder untouched.
+\paragraph{Silence is the channel's.} Every station answers a record,
+so a probe nobody answers is a timeout like any other frame's and is
+charged to the rate controller --- unless other stations held the
+channel meanwhile, when the peer could not have answered. After two
+unanswered tries the peer is marked \emph{unanswered} and the defaults
+apply, re-asked after five minutes; that bound is what ends a probe
+loop on a dead link. The first version forgave the probe instead,
+because firmware that predated the handshake read flags~7 as a no-data
+frame and never answered; with every board and host now built from one
+tree, that accommodation went with the rest of the compatibility code.
 
 \paragraph{A declaration outranks every inference.} A peer that says
 it cannot stream is never streamed to --- the retry counter is set to a
@@ -420,8 +420,7 @@ Both ceilings are now real, runtime, and declared. \texttt{config
 win\_max} bounds the streamed window this station accepts \emph{and}
 sends (byte 4 of the record); \texttt{config rung\_ceiling} bounds
 the rung it transmits at or requests (byte 9, encoded as
-ceiling$+$1 so the zero an older firmware sends still reads as
-``unspecified''). Changing either while a peer is known pushes a
+ceiling$+$1, so zero reads as ``no ceiling''). Changing either while a peer is known pushes a
 refreshed record at once, rather than waiting for the next transfer to
 re-handshake.
 
@@ -490,9 +489,9 @@ both directions at once, which is why the bench primes each direction
 with a small bulk item. The Python station has no capability exchange,
 so this is always its first contact.
 
-\paragraph{An older peer} reads the probe as a no-data frame and stays
-silent. The timeout is forgiven by the rate controller, and after two
-tries the old defaults apply.
+\paragraph{No answer to the probe} (the record or its reply lost): the
+timeout counts against the ladder like any frame's, and after two
+tries the defaults apply.
 
 \paragraph{Station ids set.} The same exchange runs inside one
 conversation (Section~\ref{sec:addressing}). A switches its active

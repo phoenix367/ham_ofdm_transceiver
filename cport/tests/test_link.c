@@ -637,13 +637,13 @@ static void test_burst_stream(void)
 
     stream_case("streamed burst: 250 bytes bit-exact", 1, &streamed,
                 &off_when_streaming);
-    stream_case("fallback (peer cannot decode streams): 250 bytes bit-exact",
-                0, &fallback, &off_on_fallback);
+    stream_case("fallback (the peer's walk fails after block 0): 250 "
+                "bytes bit-exact", 0, &fallback, &off_on_fallback);
 
     check("streaming needs fewer transmissions than per-frame bursts",
           streamed < fallback);
-    check("a peer that cannot follow the stream turns streaming off",
-          off_on_fallback);
+    check("a stream the peer's walk cannot follow turns streaming off "
+          "for the transfer", off_on_fallback);
     printf("  streamed %d transmissions vs %d after fallback\n", streamed,
            fallback);
 }
@@ -655,6 +655,21 @@ static void test_burst_stream(void)
 /* codecs for the next caps_case(); station_init() clears the station, so
  * a caller cannot set my_codecs before the call */
 static int g_case_codecs_a, g_case_codecs_b;
+static const char *g_case_call_a, *g_case_qth_a;   /* test_caps_ident */
+/* A's timeouts in a caps_case run (charged to the ladder, and not) and
+ * the streamed windows it sent */
+static int g_case_to_charged, g_case_to_forgiven, g_case_streams;
+static void case_diag(void *ctx, int ev, int a, int b, int c, int d,
+                      double t)
+{
+    (void)ctx; (void)a; (void)b; (void)d; (void)t;
+    if (ev == ST_EV_TIMEOUT && c == 0)
+        g_case_to_charged++;
+    else if (ev == ST_EV_TIMEOUT)
+        g_case_to_forgiven++;
+    else if (ev == ST_EV_BURST_STREAM)
+        g_case_streams++;
+}
 
 static void caps_case(int a_caps, int b_caps, int b_answers,
                       station_t *A, station_t *B, int *frames_out)
@@ -679,8 +694,12 @@ static void caps_case(int a_caps, int b_caps, int b_answers,
      * by the caller before the call */
     A->my_codecs = g_case_codecs_a;
     B->my_codecs = g_case_codecs_b;
+    if (g_case_call_a)
+        station_set_ident(A, g_case_call_a, g_case_qth_a);
     B->fw_ver = 0x0201;
-    B->caps_disabled = !b_answers;    /* a peer from before the handshake */
+    B->caps_disabled = !b_answers;    /* its record replies all lost */
+    g_case_to_charged = g_case_to_forgiven = g_case_streams = 0;
+    station_set_diag(A, case_diag, 0);
 
     memset(&lc, 0, sizeof(lc));
     lc.flags = FLAG_NO_DATA;
@@ -945,10 +964,12 @@ static void test_caps(void)
     check("caps: B holds A's record", B.peer.valid && B.peer.flags == all);
     check("caps: both sides confirmed (third leg)",
           A.caps_confirmed && B.caps_confirmed);
-    check("caps: neither side thinks the other is legacy",
-          !A.peer.legacy && !B.peer.legacy);
+    check("caps: neither side marks the other unanswered",
+          !A.peer.unanswered && !B.peer.unanswered);
     check("caps: a probe is not a loss for the ladder",
           A.ctl.consecutive_losses == 0);
+    check("caps: a peer that declares streaming is streamed to",
+          g_case_streams > 0);
     printf("  caps: %d frames on air, A tx %d, B tx %d\n", frames,
            A.stats.tx_frames, B.stats.tx_frames);
     plain = frames;
@@ -983,8 +1004,7 @@ static void test_caps(void)
     caps_case(all, all & ~CAP_STREAM, 1, &A, &B, &frames);
     check("caps: a peer that declares no streaming is never streamed to",
           A.peer.valid && !(A.peer.flags & CAP_STREAM)
-          && A.peer_stream_ok == 0 && A.peer_stream_retry == -1
-          && A.btx.streamed_n == 0);
+          && g_case_streams == 0);
     printf("  caps (no-stream peer): %d frames\n", frames);
 
     /* B narrows itself by configuration: a 4-window and a rung-9
@@ -1029,18 +1049,20 @@ static void test_caps(void)
               A2.stats.last_rung <= 9 && A2.stats.last_rung > 0);
     }
 
-    /* B predates the handshake: it never answers. A must give up after
-     * CAPS_TRIES without charging the ladder, then run on the defaults
-     * -- the transfer still completes, streamed (B does decode
-     * streams, it just cannot say so). */
+    /* B's record never arrives (it ignores CAPS: every reply lost). A
+     * gives up after CAPS_TRIES and runs on the defaults -- the transfer
+     * still completes -- and each unanswered probe is a timeout like
+     * any other frame's, charged to the ladder: every station answers a
+     * record, so its silence is the channel's. */
     caps_case(all, all, 0, &A, &B, &frames);
-    check("caps: a legacy peer is detected after the probes go unanswered",
-          !A.peer.valid && A.peer.legacy && A.caps_tries >= CAPS_TRIES);
-    check("caps: the unanswered probes cost the ladder nothing",
-          A.ctl.consecutive_losses == 0);
-    check("caps: the legacy peer never sent a record", !B.caps_sent);
-    printf("  caps (legacy peer): %d frames vs %d with the handshake\n",
-           frames, plain);
+    check("caps: after CAPS_TRIES unanswered probes the peer is "
+          "`unanswered` and the defaults apply",
+          !A.peer.valid && A.peer.unanswered && A.caps_tries >= CAPS_TRIES
+          && !B.caps_sent);
+    check("caps: an unanswered probe is charged to the ladder",
+          g_case_to_charged >= CAPS_TRIES && g_case_to_forgiven == 0);
+    printf("  caps (records lost): %d frames vs %d with the handshake, "
+           "%d probe timeouts charged\n", frames, plain, g_case_to_charged);
 }
 
 /* ---------------- adaptive reply timer ---------------- */
@@ -1327,11 +1349,13 @@ static void test_peer_stream_memory(void)
     station_phy_t phy = { 0, stub_build, 0, stub_build_burst, 0 };
     static uint8_t bulk[250];
     double t = 100.0;
-    int first, after_noack, after_timeout, k, probed = -1;
+    int first, after_noack, after_timeout, declared;
 
-    /* a NOACK verdict is about the PEER: the next transfer must not
-     * bother streaming */
+    /* a NOACK is a walk that failed after its first block -- a fade
+     * forges it as well as a receiver could -- so it holds for THIS
+     * transfer only: the next one streams again */
     station_init(&C, &phy, 101);
+    C.caps_disabled = 1;          /* driven by hand: no probe */
     C.burst_window = 8;
     C.burst_stream = 1;
     prime_rung11(&C, t);
@@ -1339,42 +1363,36 @@ static void test_peer_stream_memory(void)
     check("peer stream: a fresh peer is assumed capable", first == 1);
     C.btx.stream_ok = 1;
     burst_stream_off_pub(&C, ST_SOFF_NOACK, t);
+    check("peer stream: a NOACK stops streaming for this transfer",
+          C.btx.stream_ok == 0);
     after_noack = engage_transfer(&C, &t, bulk, (int)sizeof(bulk));
-    check("peer stream: a NOACK verdict is remembered next transfer",
-          after_noack == 0 && C.peer_stream_ok == 0);
+    check("peer stream: the next transfer streams again after a NOACK",
+          after_noack == 1);
 
-    /* a TIMEOUT verdict is about the CHANNEL: it must NOT stick, or a
-     * fade would disable streaming on a perfectly capable link */
-    station_init(&C, &phy, 102);
-    C.burst_window = 8;
-    C.burst_stream = 1;
-    prime_rung11(&C, t);
-    engage_transfer(&C, &t, bulk, (int)sizeof(bulk));
+    /* a TIMEOUT is the channel: the same */
     C.btx.stream_ok = 1;
     burst_stream_off_pub(&C, ST_SOFF_TIMEOUT, t);
     after_timeout = engage_transfer(&C, &t, bulk, (int)sizeof(bulk));
-    check("peer stream: a TIMEOUT verdict does not stick to the peer",
-          after_timeout == 1 && C.peer_stream_ok == 1);
+    check("peer stream: the next transfer streams again after a TIMEOUT",
+          after_timeout == 1);
 
-    /* and the peer verdict expires, so a fade that forged the NOACK
-     * signature costs one retry period, not the session */
+    /* what the peer DECLARES it cannot do is never tried */
     station_init(&C, &phy, 103);
+    C.caps_disabled = 1;
     C.burst_window = 8;
     C.burst_stream = 1;
     prime_rung11(&C, t);
-    engage_transfer(&C, &t, bulk, (int)sizeof(bulk));
-    C.btx.stream_ok = 1;
-    burst_stream_off_pub(&C, ST_SOFF_NOACK, t);
-    for (k = 1; k <= PEER_STREAM_RETRY + 2; k++) {
-        if (engage_transfer(&C, &t, bulk, (int)sizeof(bulk)) == 1) {
-            probed = k;
-            break;
-        }
-    }
-    check("peer stream: the verdict expires and streaming is re-probed",
-          probed == PEER_STREAM_RETRY);
-    printf("  peer stream: NOACK sticks, TIMEOUT does not, re-probe after "
-           "%d transfers\n", probed);
+    C.peer.valid = 1;
+    C.peer.t = t;
+    C.peer.flags = CAP_EXT | CAP_LDPC | CAP_BURST;   /* no CAP_STREAM */
+    C.peer.msg_max = ST_MSG_MAX;
+    C.peer.win_max = BURST_STREAM_MAX;
+    C.peer.max_rung = -1;
+    declared = engage_transfer(&C, &t, bulk, (int)sizeof(bulk));
+    check("peer stream: a peer whose record lacks CAP_STREAM is not "
+          "streamed to", declared == 0);
+    printf("  peer stream: per-transfer verdicts (%d %d %d), declared "
+           "no-stream %d\n", first, after_noack, after_timeout, declared);
 }
 
 /* ---------------- retransmission limit, hold-off, sequence jump -------- */
@@ -2018,59 +2036,58 @@ static void test_delivery_progress(void)
           && C.stats.msgs_acked[QOS_BULK] == 0 && d == 0 && l == 0);
 }
 
-/* ---------------- spreading interleaver negotiation (CAP_IL2) ---------- */
+/* ---------------- every link frame on the spreading interleaver -------- */
 
-/* PHY stubs that ask the station which interleaver to use, as the
- * firmware and the demo app do; ctx is the station. They count frames by
- * the fec they went out with, and check no CAPS frame ever left as ver 3. */
-static int g_fec_hist[3], g_caps_as_v3;
-static const station_t *g_fec_who;   /* count this station's frames only */
+/* The firmware and the demo app build EVERY link frame with TX_FEC_CC2
+ * (header ver 3, the spreading interleaver), capability records
+ * included: every station is the same build, so there is nothing to
+ * negotiate. These PHY stubs do the same through the real builder, and
+ * the real receiver must take the whole exchange -- probe, record,
+ * bursts -- at ver 3. */
+static int g_v3_caps;
 
 static int lc_flags_of(const uint8_t *bits)
 {
     return (bits[17] << 2) | (bits[18] << 1) | bits[19];
 }
 
-static int phy_build_fec(void *ctx, const uint8_t *bits, int n, int typ,
-                         int rung, int16_t *out, int out_cap)
+static int phy_build_v3(void *ctx, const uint8_t *bits, int n, int typ,
+                        int rung, int16_t *out, int out_cap)
 {
-    int fec = station_tx_fec((const station_t *)ctx);
+    (void)ctx;
     fh(bits, n, typ, rung);
-    fh_byte((uint32_t)fec);
-    if (ctx == g_fec_who)
-        g_fec_hist[fec]++;
-    if (fec == ST_FEC_CC2 && lc_flags_of(bits) == FLAG_CAPS)
-        g_caps_as_v3++;
+    fh_byte((uint32_t)TX_FEC_CC2);
+    if (lc_flags_of(bits) == FLAG_CAPS)
+        g_v3_caps++;
     if (tx_frame_len_ex(ladder_mode(rung), n, ladder_mod(rung),
-                        ladder_spd(rung), fec) > out_cap)
+                        ladder_spd(rung), TX_FEC_CC2) > out_cap)
         return -1;
     return tx_build_frame_ex(ladder_mode(rung), bits, n, typ,
-                             ladder_mod(rung), ladder_spd(rung), fec, out);
+                             ladder_mod(rung), ladder_spd(rung), TX_FEC_CC2,
+                             out);
 }
 
-static int phy_build_burst_fec(void *ctx, const uint8_t *blocks, int pkt_n,
-                               int n_blocks, int typ, int rung,
-                               int resync_every, int16_t *out, int out_cap)
+static int phy_build_burst_v3(void *ctx, const uint8_t *blocks, int pkt_n,
+                              int n_blocks, int typ, int rung,
+                              int resync_every, int16_t *out, int out_cap)
 {
-    int fec = station_tx_fec((const station_t *)ctx);
+    (void)ctx;
     fh(blocks, pkt_n * n_blocks, typ, rung);
-    fh_byte((uint32_t)fec);
-    if (ctx == g_fec_who)
-        g_fec_hist[fec]++;
+    fh_byte((uint32_t)TX_FEC_CC2);
     if (tx_burst_len(ladder_mode(rung), pkt_n, ladder_mod(rung),
                      ladder_spd(rung), n_blocks, resync_every) > out_cap)
         return -1;
     return tx_build_burst_ex(ladder_mode(rung), blocks, pkt_n, n_blocks, typ,
                              ladder_mod(rung), ladder_spd(rung), resync_every,
-                             fec, out);
+                             TX_FEC_CC2, out);
 }
 
-static void il2_case(int b_caps, int *v3, int *v1, int *ok)
+static void test_v3_link(void)
 {
     static station_t A, B;
-    station_phy_t pa = { &A, phy_build_fec, phy_receive, phy_build_burst_fec,
+    station_phy_t pa = { &A, phy_build_v3, phy_receive, phy_build_burst_v3,
                          phy_receive_burst };
-    station_phy_t pb = { &B, phy_build_fec, phy_receive, phy_build_burst_fec,
+    station_phy_t pb = { &B, phy_build_v3, phy_receive, phy_build_burst_v3,
                          phy_receive_burst };
     static uint8_t big[250];
     lc_word_t lc;
@@ -2081,7 +2098,6 @@ static void il2_case(int b_caps, int *v3, int *v1, int *ok)
         big[k] = (uint8_t)(k * 29 + 3);
     station_init(&A, &pa, 5151);
     station_init(&B, &pb, 1515);
-    B.my_caps = b_caps;
     A.burst_window = B.burst_window = 8;
     A.burst_stream = B.burst_stream = 1;
     memset(&lc, 0, sizeof(lc));
@@ -2090,31 +2106,17 @@ static void il2_case(int b_caps, int *v3, int *v1, int *ok)
     lc.snr_db = -4.0;
     ctl_on_rx_frame(&A.ctl, -4.0, &lc, t);
     ctl_on_rx_frame(&B.ctl, -4.0, &lc, t);
-    memset(g_fec_hist, 0, sizeof(g_fec_hist));
-    g_caps_as_v3 = 0;
-    g_fec_who = &A;                   /* the sender's frames */
+    g_v3_caps = 0;
     station_submit(&A, big, 250, QOS_BULK);
     pump(&A, &B, &t, 3000.0, 0);
-    *ok = B.delivered_n >= 1 && B.delivered_len[0] == 250
-          && memcmp(station_delivered(&B, 0), big, 250) == 0;
-    *v3 = g_fec_hist[ST_FEC_CC2];
-    *v1 = g_fec_hist[ST_FEC_CC];
-}
-
-static void test_il2(void)
-{
-    int v3, v1, ok, all = CAP_STREAM | CAP_EXT | CAP_LDPC | CAP_BURST;
-
-    il2_case(all | CAP_IL2, &v3, &v1, &ok);
-    check("il2: a modern pair switches to ver 3 after the caps exchange "
-          "(sender's frames)",
-          ok && v3 > 0 && v1 > 0);
-    check("il2: no CAPS frame ever goes out as ver 3", g_caps_as_v3 == 0);
-    printf("  il2: %d frames ver 3, %d ver 1 (caps exchange first)\n", v3, v1);
-    il2_case(all, &v3, &v1, &ok);
-    check("il2: a peer without CAP_IL2 gets ver 1 only, and the transfer "
-          "still completes", ok && v3 == 0 && v1 > 0);
-    printf("  il2 vs a peer without it: %d frames ver 3, %d ver 1\n", v3, v1);
+    check("ver 3 link: the transfer completes, every frame on the "
+          "spreading interleaver",
+          B.delivered_n >= 1 && B.delivered_len[0] == 250
+          && memcmp(station_delivered(&B, 0), big, 250) == 0);
+    check("ver 3 link: the capability exchange went at ver 3 and both "
+          "records arrived",
+          g_v3_caps >= 2 && A.peer.valid && B.peer.valid);
+    printf("  ver 3 link: %d capability frames at ver 3\n", g_v3_caps);
 }
 
 /* ---------------- ack rung cap (ST_ACK_RUNG_MAX) ------------------------ */
@@ -3206,9 +3208,9 @@ static void test_addr_usb(void)
     uf_cmd(&M, UP_CMD_INFO, 0, 0);
     uf_drain(&M);
     i = uf_find(UP_RSP_INFO);
-    check("addressing over USB: INFO advertises UP_CAP_ADDR",
+    check("addressing over USB: INFO decodes, msg_max is ST_MSG_MAX",
           i >= 0 && up_decode_info(g_uf[i].d, g_uf[i].len, &info) == 0
-          && (info.caps & UP_CAP_ADDR));
+          && info.msg_max == ST_MSG_MAX && !(info.caps & (1u << 5)));
 
     /* off: SUBMIT_TO is refused with a reason, SUBMIT works as ever */
     p[0] = 7; p[1] = 1; p[2] = 'x';
@@ -3248,11 +3250,13 @@ static void test_addr_usb(void)
     usb_modem_tick(&M, t, 1);
     uf_drain(&M);
     i = uf_find(UP_EVT_MSG_FROM);
-    ok = i >= 0 && i + 1 < g_uf_n && g_uf[i].len == 1 && g_uf[i].d[0] == 7
+    ok = i >= 0 && i + 1 < g_uf_n && g_uf[i].len == UP_MSG_FROM_LEN
+         && g_uf[i].d[0] == 7
+         && memcmp(g_uf[i].d + 1, "                ", 16) == 0
          && g_uf[i + 1].type == UP_EVT_MESSAGE && g_uf[i + 1].len == 11
          && memcmp(g_uf[i + 1].d + 1, "from seven", 10) == 0;
-    check("addressing over USB: MSG_FROM rides immediately before its "
-          "message", ok);
+    check("addressing over USB: MSG_FROM (id, no callsign declared: "
+          "blank) rides immediately before its message", ok);
     i = uf_find(UP_EVT_STATUS);
     check("addressing over USB: status carries station_id, dst and the "
           "active peer",
@@ -3417,6 +3421,169 @@ static void test_beacon_usb(void)
           "a finished exchange frees it", ok);
 }
 
+/* THE CALLSIGN IN THE CAPABILITY RECORD (station.h CAPS_ID_LEN). A beacon
+ * names no station, so on a channel with several the console could not
+ * say who sent a message (measured: three stations, every label "peer").
+ * The record carries the callsign only while one is set -- the pre-pin
+ * suites never set one, and the frame hash above is the proof that a
+ * record without it is unchanged. */
+static void test_caps_ident(void)
+{
+    static station_t A, B;
+    int frames, ok, all = CAP_STREAM | CAP_EXT | CAP_LDPC | CAP_BURST;
+    char call[BEACON_CALL_MAX + 1], qth[7];
+    uint8_t v[CALL_QTH_BYTES];
+    double t;
+
+    ok = call_qth_pack("r9feu", "lo88ca", v) == 0
+         && call_qth_unpack(v, call, qth) == 0
+         && !strcmp(call, "R9FEU") && !strcmp(qth, "LO88CA")
+         && call_qth_pack("R9-FEU", "LO88CA", v) != 0
+         && call_qth_pack("R9FEU", "LO88", v) != 0
+         && call_qth_pack("ABCDEFGHIJK", "LO88CA", v) != 0;
+    v[CALL_QTH_BYTES - 1] |= 1;               /* a pad bit set */
+    ok &= call_qth_unpack(v, call, qth) != 0;
+    check("ident: the 10-byte form round-trips, refuses what a beacon "
+          "refuses and a nonzero pad", ok);
+
+    /* unaddressed: A declares a callsign, B none */
+    g_case_call_a = "R9FEU";
+    g_case_qth_a = "LO88CA";
+    caps_case(all, all, 1, &A, &B, &frames);
+    g_case_call_a = 0;
+    check("ident: the peer learns a station's callsign from its record",
+          station_peer_ident(&B, 0, call, qth) == 0
+          && !strcmp(call, "R9FEU") && !strcmp(qth, "LO88CA"));
+    check("ident: a station with none declares none",
+          A.peer.valid && !A.peer.has_ident
+          && station_peer_ident(&A, 0, call, qth) != 0);
+
+    /* setting one while the peer is known pushes the record */
+    t = 3500.0;
+    ok = station_set_ident(&B, "UB1ABC", "KP50AA") == 0 && B.caps_reply_due;
+    ok &= station_set_ident(&B, "UB1-ABC", "KP50AA") != 0;  /* kept */
+    pump(&A, &B, &t, t + 300.0, B.delivered_n);
+    ok &= station_peer_ident(&A, 0, call, qth) == 0
+          && !strcmp(call, "UB1ABC") && !strcmp(qth, "KP50AA");
+    /* ...and clearing it does too: the peer forgets it */
+    ok &= station_set_ident(&A, 0, 0) == 0 && A.caps_reply_due;
+    pump(&A, &B, &t, t + 300.0, B.delivered_n);
+    ok &= station_peer_ident(&B, 0, call, qth) != 0 && B.peer.valid;
+    check("ident: a callsign set or cleared while the peer is known "
+          "reaches it (a refused one changes nothing)", ok);
+
+    {   /* addressed: two senders' callsigns at one receiver, kept per id
+         * -- the active peer's and the remembered one's */
+        station_t *st3[3];
+        static uint8_t big[60];
+        double ta = 100.0;
+        st3[0] = &g_SA;
+        st3[1] = &g_SB;
+        st3[2] = &g_SC;
+        ad_reset();
+        memset(big, 0x5A, sizeof(big));
+        ad_init(&g_SA, 401, 1, ta);
+        ad_init(&g_SB, 402, 2, ta);
+        ad_init(&g_SC, 403, 3, ta);
+        g_SA.caps_disabled = g_SB.caps_disabled = g_SC.caps_disabled = 0;
+        station_set_ident(&g_SB, "R9FEU", "LO88CA");
+        station_set_ident(&g_SC, "UB1ABC", "KP50AA");
+        ad_link(&g_SB, 1, 11, ta);
+        ad_link(&g_SC, 1, 11, ta);
+        /* one after the other: this harness never reports a busy
+         * channel, so contention is the next case's subject */
+        station_submit_to(&g_SB, 1, big, 60, QOS_BULK);
+        ad_run(st3, 3, &ta, 6000);
+        station_submit_to(&g_SC, 1, big, 60, QOS_BULK);
+        ad_run(st3, 3, &ta, 6000);
+        ok = ad_count_from(1, 2) == 1 && ad_count_from(1, 3) == 1;
+        ok &= station_peer_ident(&g_SA, 2, call, qth) == 0
+              && !strcmp(call, "R9FEU");
+        ok &= station_peer_ident(&g_SA, 3, call, qth) == 0
+              && !strcmp(call, "UB1ABC") && !strcmp(qth, "KP50AA");
+        ok &= station_peer_ident(&g_SA, 9, call, qth) != 0
+              && station_peer_ident(&g_SA, 0, call, qth) != 0;
+        check("ident: addressed, each sender's callsign is kept under its "
+              "own id", ok);
+        packets_set_tx_addr(0);
+        packets_set_rx_addr(0);
+    }
+
+    {   /* A probe unanswered while OTHER stations held the channel is not
+         * a try: the peer could not have answered. Counting it marked a
+         * stranger busy with a third station legacy for CAPS_RETRY_S --
+         * no capabilities and no callsign from it for five minutes. */
+        static int16_t out[16];
+        int busy, tries[2];
+        double ta = 200.0;
+        for (busy = 0; busy < 2; busy++) {
+            double au, tt;
+            ad_init(&g_SA, 411, 1, ta);
+            g_SA.caps_disabled = 0;
+            ad_link(&g_SA, 2, 11, ta);
+            station_submit_to(&g_SA, 2, (const uint8_t *)"bulk", 4,
+                              QOS_BULK);
+            station_on_tx_end(&g_SA, ta + (double)station_poll_tx(
+                                  &g_SA, ta, 0, out, 16) / 12000.0);
+            au = g_SA.await_until;        /* the probe; nobody answers */
+            for (tt = ta; busy && tt < au + 5.0; tt += 0.25)
+                station_poll_tx(&g_SA, tt, 1, out, 16);
+            station_poll_tx(&g_SA, au + 5.0, 0, out, 16);
+            tries[busy] = g_SA.caps_tries;
+            station_drop_traffic(&g_SA);
+        }
+        check("ident: a probe unanswered behind other stations' traffic "
+              "does not count toward \"legacy\"",
+              tries[0] == 1 && tries[1] == 0);
+        packets_set_tx_addr(0);
+        packets_set_rx_addr(0);
+    }
+}
+
+/* ...and over the host protocol: SET declares it, and a delivered
+ * message's UP_EVT_MSG_FROM carries the sender's -- unaddressed too */
+static void test_ident_usb(void)
+{
+    static usb_modem_t M;
+    static station_t T;
+    uint8_t uid[12], p[UP_BEACON_SET_LEN], v[CALL_QTH_BYTES];
+    char call[BEACON_CALL_MAX + 1], qth[7];
+    double t = 100.0;
+    int i, ok;
+
+    memset(uid, 0, sizeof(uid));
+    lb_init(&g_SA, 321, 0, t);
+    g_SA.caps_disabled = 0;
+    usb_modem_init(&M, &g_SA, uid, 0x0102, 0);
+    memcpy(p, "\0UB1ABC    KP50AA", UP_BEACON_SET_LEN);
+    p[0] = UP_BEACON_SET;
+    uf_cmd(&M, UP_CMD_BEACON, p, UP_BEACON_SET_LEN);
+    uf_drain(&M);
+    check("ident over USB: SET declares the callsign in the record too",
+          g_SA.my_ident_set && call_qth_pack("UB1ABC", "KP50AA", v) == 0
+          && memcmp(v, g_SA.my_ident, CALL_QTH_BYTES) == 0);
+
+    lb_init(&T, 322, 0, t);
+    T.caps_disabled = 0;
+    station_set_ident(&T, "R9FEU", "LO88CA");
+    station_submit(&T, (const uint8_t *)"hello", 5, QOS_BULK);
+    uf_exchange(&T, &t);
+    M.now = t;
+    usb_modem_tick(&M, t, 0);
+    uf_drain(&M);
+    i = uf_find(UP_EVT_MSG_FROM);
+    ok = i >= 0 && i + 1 < g_uf_n && g_uf[i].len == UP_MSG_FROM_LEN
+         && g_uf[i].d[0] == 0
+         && memcmp(g_uf[i].d + 1, "R9FEU     LO88CA", 16) == 0
+         && g_uf[i + 1].type == UP_EVT_MESSAGE && g_uf[i + 1].len == 6;
+    check("ident over USB: an unaddressed message comes with its sender's "
+          "declared callsign", ok);
+    check("ident over USB: the record went the other way as well",
+          station_peer_ident(&T, 0, call, qth) == 0
+          && !strcmp(call, "UB1ABC"));
+    station_drop_traffic(&g_SA);
+}
+
 int main(void)
 {
     test_lc();
@@ -3444,7 +3611,7 @@ int main(void)
     test_caps_waits_for_message();
     test_burst_giveup();
     test_burst_takeover();
-    test_il2();
+    test_v3_link();
     test_ack_rung_cap();
     /* the pin: every frame the unaddressed suites build (a refactor of
      * the station must leave it unchanged) */
@@ -3466,6 +3633,8 @@ int main(void)
     test_addr_phy();
     test_addr_usb();
     test_beacon_usb();
+    test_caps_ident();
+    test_ident_usb();
     check("message store: no allocation refused, no slot double-freed",
           station_pool_refused() == 0 && station_pool_double_free() == 0);
     printf("  message store peak %d of %d slots\n",

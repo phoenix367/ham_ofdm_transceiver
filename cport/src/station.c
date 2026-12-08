@@ -64,11 +64,6 @@ static void rto_sample(station_t *st, double overhead)
                           + RTO_ALPHA * overhead;
     }
     st->rto_backoff = 1.0;
-    /* optimistic until a bitmap says otherwise -- unless the peer has
-     * DECLARED it cannot stream (retry -1), which no clean exchange
-     * can overturn */
-    if (st->peer_stream_retry != -1)
-        st->peer_stream_ok = 1;
 }
 
 double estimate_air_time(int rung_idx, int payload_len)
@@ -344,11 +339,10 @@ void station_init(station_t *st, const station_phy_t *phy, uint64_t seed)
     st->rng = seed ? seed : 1;
     st->diag_last_rung = -1;
     st->rto_backoff = 1.0;
-    st->peer_stream_ok = 1;
     /* what we declare: everything the link layer implements. The
-     * firmware ORs in CAP_BCAST; a test masks bits out to play an older
-     * peer. */
-    st->my_caps = CAP_STREAM | CAP_EXT | CAP_LDPC | CAP_BURST | CAP_IL2;
+     * firmware ORs in CAP_BCAST; an operator or a test masks bits out
+     * (a station with streaming switched off declares it). */
+    st->my_caps = CAP_STREAM | CAP_EXT | CAP_LDPC | CAP_BURST;
     st->my_win_max = BURST_STREAM_MAX;
     st->my_max_rung = ladder_n() - 1;
     st->caps_next_t = 0.0; /* optimistic until a bitmap says otherwise */
@@ -429,8 +423,6 @@ static void link_save(const station_t *st, st_link_t *m)
     m->last_rx_seq = st->last_rx_seq;
     m->last_tx_rung = st->last_tx_rung;
     m->peer = st->peer;
-    m->peer_stream_ok = st->peer_stream_ok;
-    m->peer_stream_retry = st->peer_stream_retry;
     m->caps_reply_due = st->caps_reply_due;
     m->caps_sent = st->caps_sent;
     m->caps_confirmed = st->caps_confirmed;
@@ -460,8 +452,6 @@ static void link_load(station_t *st, const st_link_t *m)
     st->last_rx_seq = m->last_rx_seq;
     st->last_tx_rung = m->last_tx_rung;
     st->peer = m->peer;
-    st->peer_stream_ok = m->peer_stream_ok;
-    st->peer_stream_retry = m->peer_stream_retry;
     st->caps_reply_due = m->caps_reply_due;
     st->caps_sent = m->caps_sent;
     st->caps_confirmed = m->caps_confirmed;
@@ -496,7 +486,6 @@ static void link_fresh(st_link_t *m, int id, double t)
     m->last_rx_seq = -1;
     m->last_tx_rung = -1;
     m->rto_backoff = 1.0;
-    m->peer_stream_ok = 1;
 }
 
 static int peer_find(const station_t *st, int id)
@@ -738,6 +727,40 @@ int station_peer_at(const station_t *st, int n)
     return 0;
 }
 
+int station_set_ident(station_t *st, const char *call, const char *qth)
+{
+    uint8_t v[CALL_QTH_BYTES];
+    int set = call != 0;
+    if (set && call_qth_pack(call, qth, v) != 0)
+        return -1;
+    if (set == st->my_ident_set
+        && (!set || memcmp(v, st->my_ident, CALL_QTH_BYTES) == 0))
+        return 0;                     /* no change: nothing to push */
+    st->my_ident_set = set;
+    if (set)
+        memcpy(st->my_ident, v, CALL_QTH_BYTES);
+    else
+        memset(st->my_ident, 0, CALL_QTH_BYTES);
+    if (st->peer.valid)
+        st->caps_reply_due = 1;       /* push the new record */
+    return 0;
+}
+
+int station_peer_ident(const station_t *st, int id,
+                       char call[BEACON_CALL_MAX + 1], char qth[7])
+{
+    const st_caps_t *c = &st->peer;   /* unaddressed: the one peer */
+    if (addr_on(st) && !(st->ai >= 0 && id == st->peer_id)) {
+        int idx = id ? peer_find(st, id) : -1;
+        if (idx < 0)
+            return -1;
+        c = &st->peers[idx].peer;     /* saved when it stopped being active */
+    }
+    if (!c->valid || !c->has_ident)
+        return -1;
+    return call_qth_unpack(c->ident, call, qth);
+}
+
 int station_frame_src(const station_t *st, const uint8_t *bits, int nbits)
 {
     int i, v = 0;
@@ -864,11 +887,11 @@ void station_diag_format(int ev, int a, int b, int c, int d,
                  a, b);
         break;
     case ST_EV_BURST_SOFF:
-        snprintf(out, (size_t)cap, "streaming OFF: %s%s",
+        snprintf(out, (size_t)cap, "streaming OFF for this transfer: %s",
                  a == ST_SOFF_BUILD ? "the PHY refused to build"
-                 : a == ST_SOFF_NOACK ? "peer did not follow (sticky)"
+                 : a == ST_SOFF_NOACK ? "the peer's walk did not follow"
                  : a == ST_SOFF_TIMEOUT ? "windows kept timing out"
-                 : "?", b ? ", remembered for this peer" : "");
+                 : "?");
         break;
     case ST_EV_RTO:
         snprintf(out, (size_t)cap, "reply timer: srtt %d ms, var %d ms "
@@ -885,17 +908,16 @@ void station_diag_format(int ev, int a, int b, int c, int d,
     case ST_EV_CAPS:
         if (a == 3)
             snprintf(out, (size_t)cap, "caps: no answer after %d tries -- "
-                     "peer assumed legacy, defaults apply", b);
+                     "defaults apply", b);
         else
-            snprintf(out, (size_t)cap, "caps %s: %s%s%s%s%s%s%s msg %d B, "
+            snprintf(out, (size_t)cap, "caps %s: %s%s%s%s%s%s msg %d B, "
                      "window %d", a == 2 ? "received" : a == 1 ? "sent (reply)"
                                                                 : "sent",
                      (b & CAP_STREAM) ? "stream " : "",
                      (b & CAP_EXT) ? "ext " : "", (b & CAP_LDPC) ? "ldpc " : "",
                      (b & CAP_BURST) ? "burst " : "",
                      (b & CAP_BCAST) ? "bcast " : "",
-                     (b & CAP_BC_STATS) ? "bcstats " : "",
-                     (b & CAP_IL2) ? "il2 " : "", c, d);
+                     (b & CAP_BC_STATS) ? "bcstats " : "", c, d);
         break;
     case ST_EV_GIVEUP:
         snprintf(out, (size_t)cap, "message DROPPED: %d B %s message, "
@@ -986,13 +1008,6 @@ int station_submit_to(station_t *st, int dst, const uint8_t *data, int len,
     st->qdst[qos][pos] = addr_on(st) ? dst : 0;
     st->qcount[qos]++;
     return 0;
-}
-
-int station_tx_fec(const station_t *st)
-{
-    if (st->building_caps || !st->peer.valid || st->peer.legacy)
-        return ST_FEC_CC;
-    return (st->peer.flags & CAP_IL2) ? ST_FEC_CC2 : ST_FEC_CC;
 }
 
 int station_has_traffic(const station_t *st)
@@ -1142,7 +1157,7 @@ static int st_rx_request(station_t *st, double t)
 
 /* ---- capability handshake ---- */
 
-static void caps_encode(const station_t *st, int ack, uint8_t *p)
+static int caps_encode(const station_t *st, int ack, uint8_t *p)
 {
     int f = (st->my_caps | (ack ? CAP_ACK : 0)) & 0xFF;
     /* Streaming is declared from the operator knob, NOT from the PHY
@@ -1166,16 +1181,19 @@ static void caps_encode(const station_t *st, int ack, uint8_t *p)
     p[8] = (uint8_t)BURST_MAX_FRAGS;
     p[9] = (uint8_t)(st->my_max_rung + 1);  /* 0 = unspecified */
     p[10] = (uint8_t)st->my_codecs;         /* 0 = we never said */
+    if (!st->my_ident_set)
+        return CAPS_LEN;      /* no identity: no air time spent on one */
+    memcpy(p + CAPS_LEN, st->my_ident, CALL_QTH_BYTES);
+    return CAPS_ID_LEN;
 }
 
 static int caps_decode(const uint8_t *pkt_bits, int pkt_n, st_caps_t *c)
 {
     int plen = (pkt_n - 36) / 8, j, have;
-    uint8_t p[CAPS_LEN];
-    if (plen < CAPS_MIN_LEN)
-        return -1;                    /* not even the original record */
-    memset(p, 0, sizeof(p));          /* absent fields read as unspecified */
-    have = plen < CAPS_LEN ? plen : CAPS_LEN;
+    uint8_t p[CAPS_ID_LEN];
+    if (plen < CAPS_LEN)
+        return -1;
+    have = plen < CAPS_ID_LEN ? plen : CAPS_ID_LEN;
     for (j = 0; j < have; j++) {
         int v = 0, b;
         for (b = 0; b < 8; b++)
@@ -1190,8 +1208,15 @@ static int caps_decode(const uint8_t *pkt_bits, int pkt_n, st_caps_t *c)
     c->pool_slots = p[5];
     c->fw_ver = p[6] | (p[7] << 8);
     c->max_frags = p[8];
-    c->max_rung = p[9] > 0 ? p[9] - 1 : -1;
-    c->codecs = p[10];                /* 0 = older record, said nothing */
+    c->max_rung = p[9] - 1;           /* 0 on the wire = -1: no ceiling */
+    c->codecs = p[10];                /* 0 = its host never said */
+    if (plen >= CAPS_ID_LEN) {        /* the identity, when it is whole */
+        char call[BEACON_CALL_MAX + 1], qth[7];
+        if (call_qth_unpack(p + CAPS_LEN, call, qth) == 0) {
+            memcpy(c->ident, p + CAPS_LEN, CALL_QTH_BYTES);
+            c->has_ident = 1;
+        }
+    }
     return 0;
 }
 
@@ -1202,10 +1227,10 @@ static int caps_probe_wanted(station_t *st, double t)
 {
     if (st->peer.valid && t - st->peer.t < CAPS_STALE_S)
         return 0;
-    if (st->peer.legacy) {
+    if (st->peer.unanswered) {
         if (t < st->caps_next_t)
             return 0;
-        st->peer.legacy = 0;          /* re-probe: firmware may have changed */
+        st->peer.unanswered = 0;      /* re-probe: the link may be back */
         st->caps_tries = 0;
     }
     if (!(q_ready(st, QOS_BULK) || st->cur_bulk.active || st->caps_kick))
@@ -1215,7 +1240,7 @@ static int caps_probe_wanted(station_t *st, double t)
     if (t < st->caps_next_t)
         return 0;
     if (st->caps_tries >= CAPS_TRIES) {
-        st->peer.legacy = 1;
+        st->peer.unanswered = 1;
         st->caps_next_t = t + CAPS_RETRY_S;
         diag(st, ST_EV_CAPS, 3, st->caps_tries, 0, 0, t);
         return 0;
@@ -1327,20 +1352,11 @@ static int burst_try_engage(station_t *st, int rung_idx)
     st->btx.cursor = 0;
     st->btx.miss = 0;
     st->btx.tries = 0;
-    {   /* a peer that has shown it cannot follow a stream is not asked
-         * again for a while -- without this the station pays two failed
-         * windows re-learning the same thing on every transfer */
-        int can = st->burst_stream && st->phy.build_burst != 0;
-        if (!st->peer_stream_ok) {
-            if (st->peer_stream_retry > 0)
-                st->peer_stream_retry--;
-            if (st->peer_stream_retry == 0)
-                st->peer_stream_ok = 1; /* time to probe again */
-            else
-                can = 0;
-        }
-        st->btx.stream_ok = can;
-    }
+    /* every transfer starts streaming, unless the peer DECLARED it
+     * cannot follow a stream (its record without CAP_STREAM) */
+    st->btx.stream_ok = st->burst_stream && st->phy.build_burst != 0
+                        && !(st->peer.valid
+                             && !(st->peer.flags & CAP_STREAM));
     st->btx.streamed_n = 0;
     st->btx.stream_strikes = 0;
     memset(st->btx.acked, 0, sizeof(st->btx.acked));
@@ -1407,16 +1423,11 @@ static int burst_stream_ready(const station_t *st)
 /* give up on streaming for the rest of this transfer */
 static void burst_stream_off(station_t *st, int reason, double t)
 {
-    int sticky = reason == ST_SOFF_NOACK;
     if (!st->btx.stream_ok)
         return;
     st->btx.stream_ok = 0;
     st->btx.streamed_n = 0;
-    if (sticky) { /* a peer property, not a channel one -- remember it */
-        st->peer_stream_ok = 0;
-        st->peer_stream_retry = PEER_STREAM_RETRY;
-    }
-    diag(st, ST_EV_BURST_SOFF, reason, sticky, st->peer_stream_retry, 0, t);
+    diag(st, ST_EV_BURST_SOFF, reason, 0, 0, 0, t);
 }
 
 void burst_stream_off_pub(station_t *st, int reason, double t)
@@ -1756,23 +1767,22 @@ static int poll_tx(station_t *st, double t, int channel_busy,
             st->rto_backoff = RTO_MAX_BACKOFF;
         st->rto_ambiguous = 1; /* Karn: whatever answers next is ambiguous */
         st->rto_pending = 0;
-        /* a burst ack window's FIRST miss is forgiven: the bitmap ack is
-         * routinely a little late (peer decodes the long frame, waits for
-         * carrier release, replies at ITS control rung), and penalizing
-         * the controller for that poisons rung offsets and walks
-         * consecutive_losses toward the >=4 hard rung-0 -- the observed
-         * "rung 0 right after sendfile". The probe still goes out; only
-         * a repeated miss counts as a real loss. */
         if (st->caps_inflight) {
-            /* an older peer never answers a CAPS frame at all; that is
-             * information about the peer, not about the channel */
+            /* a record probe nobody answered. Every station answers
+             * one, so the silence is the channel's -- charged below like
+             * any other frame's -- and it counts toward CAPS_TRIES;
+             * unless other stations held the channel (the busy rule):
+             * then the peer could not have answered, and a stranger busy
+             * with a third station must not end up `unanswered` for
+             * CAPS_RETRY_S, its capabilities and callsign with it */
             st->caps_inflight = 0;
-            st->caps_tries++;
             st->caps_next_t = t + 2.0;
-            diag(st, ST_EV_TIMEOUT, st->ctl.consecutive_losses,
-                 st->last_tx_rung, 1, 0, t);
-        } else if (addr_on(st)
-                   && st->busy_wait_s > st->rto_air_est + ST_BUSY_FORGIVE_S) {
+            if (!(addr_on(st)
+                  && st->busy_wait_s > st->rto_air_est + ST_BUSY_FORGIVE_S))
+                st->caps_tries++;
+        }
+        if (addr_on(st)
+            && st->busy_wait_s > st->rto_air_est + ST_BUSY_FORGIVE_S) {
             /* other stations held the channel while we waited: the peer
              * could not have answered, so this says nothing about the
              * link -- charging it would walk the ladder to EXTREME on
@@ -1781,6 +1791,14 @@ static int poll_tx(station_t *st, double t, int channel_busy,
             diag(st, ST_EV_TIMEOUT, st->ctl.consecutive_losses,
                  st->last_tx_rung, 2, 0, t);
         } else if (st->btx.active && st->btx.miss == 0) {
+            /* a burst ack window's FIRST miss is forgiven: the bitmap ack
+             * is routinely a little late (peer decodes the long frame,
+             * waits for carrier release, replies at ITS control rung),
+             * and penalizing the controller for that poisons rung
+             * offsets and walks consecutive_losses toward the >=4 hard
+             * rung-0 -- the observed "rung 0 right after sendfile". The
+             * probe still goes out; only a repeated miss counts as a
+             * real loss. */
             st->btx.miss = 1;
             st->streak++;
             diag(st, ST_EV_TIMEOUT, st->ctl.consecutive_losses,
@@ -1904,7 +1922,7 @@ static int poll_tx(station_t *st, double t, int channel_busy,
     if (!st->caps_disabled && !legacy_partial(st)
         && (st->caps_reply_due || caps_probe_wanted(st, t))) {
         int reply = st->caps_reply_due;
-        caps_encode(st, reply, payload);
+        int clen = caps_encode(st, reply, payload);
         st->seq = (st->seq + 1) & 3;
         lc.seq = st->seq;
         lc.ack = st->last_rx_seq >= 0 ? st->last_rx_seq : 0;
@@ -1912,13 +1930,11 @@ static int poll_tx(station_t *st, double t, int channel_busy,
         lc.snr_db = ctl_filtered_snr(&st->ctl, t);
         lc.freq_corr_hz = 0.0;
         lc.flags = FLAG_CAPS;
-        pkt_n = st_data_encode(st, lc_pack(&lc), payload, CAPS_LEN,
+        pkt_n = st_data_encode(st, lc_pack(&lc), payload, clen,
                                pkt_bits);
         rung_idx = st_ack_rung(st, t);
-        st->building_caps = 1;        /* station_tx_fec: ver 1 */
         n = st_build(st, pkt_bits, pkt_n, PKT_TYP_DATA, rung_idx, out,
                      out_cap);
-        st->building_caps = 0;
         if (n <= 0)
             return 0;
         st->caps_reply_due = 0;
@@ -1931,14 +1947,16 @@ static int poll_tx(station_t *st, double t, int channel_busy,
         diag_rung(st, rung_idx, t);
         diag(st, ST_EV_CAPS, reply ? 1 : 0, payload[1] & ~CAP_ACK,
              ST_MSG_MAX, BURST_STREAM_MAX, t);
-        diag(st, ST_EV_TX, rung_idx, PKT_TYP_DATA, lc.flags, CAPS_LEN, t);
+        diag(st, ST_EV_TX, rung_idx, PKT_TYP_DATA, lc.flags, clen, t);
         st->stats.tx_frames++;
         st->stats.last_rung = rung_idx;
         st->last_tx_rung = rung_idx;
         st->reply_due = 0;
         st->expects_reply = 1;
         st->reply_rung_guess = ack_rung_cap(st_rx_request(st, t));
-        st->reply_len_guess = CAPS_LEN + addr_bytes(st);
+        /* the peer's record may carry its identity: budget for it --
+         * a reply shorter than budgeted only answers early */
+        st->reply_len_guess = CAPS_ID_LEN + addr_bytes(st);
         return n;
     }
 
@@ -2468,14 +2486,6 @@ static int on_decoded(station_t *st, const uint8_t *pkt_bits, int pkt_n,
             c.t = t;
             st->peer = c;
             st->caps_tries = 0;
-            if (c.flags & CAP_STREAM) {
-                st->peer_stream_ok = 1;
-                st->peer_stream_retry = 0;
-            } else {
-                /* declared, not inferred: never probe for it */
-                st->peer_stream_ok = 0;
-                st->peer_stream_retry = -1;
-            }
             if (pkt_bits[20 + 8 + 0] & 1)      /* p[1] bit 7 = CAP_ACK */
                 st->caps_confirmed = 1;
             else

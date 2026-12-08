@@ -68,10 +68,7 @@ FREQ_MAX_HZ = 15 * FREQ_STEP_HZ  # +-120 Hz per frame
 # +20 dB link (measured on the two-board stand, 3 of 4 replies).
 # Genuine measurements therefore clamp into codes 1..15 = -22..+6 dB;
 # anything at or below -22 dB caps the peer to rung 0 either way, so the
-# lost code costs nothing. Old peers pack their "no measurement"
-# sentinel into this same code 0, so a patched receiver reads them
-# correctly too, and an unpatched receiver reads code 0 as -24 dB
-# exactly as before.
+# lost code costs nothing.
 LC_SNR_NONE = -99.0
 LC_SNR_NONE_MAX = -90.0    # anything this low means "no measurement"
 

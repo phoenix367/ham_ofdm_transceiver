@@ -6,21 +6,18 @@
 #include <libusb-1.0/libusb.h>
 
 #include "usb_host.h"
+#include "../cport/src/usb_proto.h"   /* UP_PROTO_VER */
 
 #define VID 0x1209
 #define PID 0x0001
 #define EP_OUT 0x01
 #define EP_IN 0x81
-/* bInterfaceProtocol is the framing version ON THE WIRE (usb_desc.h):
- * a future incompatible framing is told apart here, before anything is
- * opened, rather than by parsing garbage from the first byte. */
-/* 2 = frames carry a CRC-16 trailer (usb_proto.h); 1 = the firmware
- * before it. Both are spoken: usbh_framing() says which, and the caller
- * sets its parser and strips the trailer from what it sends to a v1 board,
- * so the tools keep working with boards not yet reflashed. */
-#define IF_PROTOCOL_MIN 1
-#define IF_PROTOCOL_MAX 2
-#define IF_OK(p) ((p) >= IF_PROTOCOL_MIN && (p) <= IF_PROTOCOL_MAX)
+/* bInterfaceProtocol is the framing version ON THE WIRE (usb_desc.h,
+ * UP_PROTO_VER): anything else on the shared test PID is told apart
+ * here, before anything is opened, rather than by parsing garbage from
+ * the first byte. Boards and hosts are built together; there is one. */
+#define IF_PROTOCOL UP_PROTO_VER
+#define IF_OK(p) ((p) == IF_PROTOCOL)
 #define USBH_WRITE_TIMEOUT_MS 5000
 
 /* READING NEVER CANCELS A TRANSFER THAT MAY HOLD DATA.
@@ -34,9 +31,10 @@
  * a length of 0 for data it had already taken -- measured on the stand
  * (xHCI, the boards behind a USB 2.0 hub): a received file part was
  * missing exactly 128 bytes, two whole 64-byte packets at frame offset
- * 64, and since the framing has no checksum the parser filled the hole
- * with the next frames' bytes and delivered the part corrupted
- * ("corrupt compressed stream", 43 resyncs). usb_soak reproduces it.
+ * 64, and since the framing then had no checksum the parser filled the
+ * hole with the next frames' bytes and delivered the part corrupted
+ * ("corrupt compressed stream", 43 resyncs). usb_soak reproduces it;
+ * the CRC (usb_proto.h) now refuses such a frame as well.
  *
  * So the IN endpoint now keeps RX_XFERS transfers of ONE packet each
  * permanently queued, with no timeout of their own: every packet
@@ -53,7 +51,6 @@ struct usbh {
     libusb_device_handle *dev;
     char serial[64];
     int stale;
-    int framing;                        /* bInterfaceProtocol: 1 or 2 */
     int sync_read;                      /* OFDM_USB_SYNC_READ: the old path */
     int mps;                            /* EP_IN max packet size */
     struct libusb_transfer *rx[RX_XFERS];
@@ -182,11 +179,9 @@ int usbh_list(void)
         } else {
             snprintf(ser, sizeof(ser), "<open failed -- udev rule?>");
         }
-        printf("  bus %03d dev %03d  serial %s  framing v%d%s\n",
+        printf("  bus %03d dev %03d  serial %s\n",
                libusb_get_bus_number(list[i]),
-               libusb_get_device_address(list[i]), ser,
-               if_protocol(list[i]),
-               if_protocol(list[i]) < 2 ? " (no CRC: reflash)" : "");
+               libusb_get_device_address(list[i]), ser);
         count++;
     }
     libusb_free_device_list(list, 1);
@@ -222,9 +217,9 @@ usbh_t *usbh_open(const char *serial)
             continue;
         if (!IF_OK(if_protocol(list[i]))) {
             fprintf(stderr, "skipping a 1209:0001 device whose interface "
-                            "protocol is %d, not %d..%d (not this modem, "
-                            "or an incompatible framing)\n",
-                    if_protocol(list[i]), IF_PROTOCOL_MIN, IF_PROTOCOL_MAX);
+                            "protocol is %d, not %d (not this modem, or "
+                            "firmware from another build)\n",
+                    if_protocol(list[i]), IF_PROTOCOL);
             continue;
         }
         if (libusb_open(list[i], &h) != 0)
@@ -237,7 +232,6 @@ usbh_t *usbh_open(const char *serial)
         matches++;
         if (!found) {
             found = h;
-            u->framing = if_protocol(list[i]);
             snprintf(u->serial, sizeof(u->serial), "%s", ser);
         } else {
             libusb_close(h);
@@ -327,7 +321,6 @@ int usbh_read(usbh_t *u, void *buf, int cap, int timeout_ms)
 }
 
 long usbh_overflow(usbh_t *u) { return u->overflow; }
-int usbh_framing(usbh_t *u) { return u->framing; }
 
 /* The device stops servicing USB for as long as its worst blocking
  * receive burst -- 2283 ms measured on the part (the end-of-frame commit

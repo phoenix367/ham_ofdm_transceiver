@@ -73,7 +73,7 @@ int up_encode(uint8_t type, const void *payload, int len,
 
 int up_encode_info(const up_info_t *info, uint8_t *out, int out_cap)
 {
-    uint8_t p[26];
+    uint8_t p[UP_INFO_LEN];
     p[0] = info->proto_ver;
     p[1] = info->n_modes;
     put_u16(p + 2, info->fw_ver);
@@ -81,7 +81,7 @@ int up_encode_info(const up_info_t *info, uint8_t *out, int out_cap)
     put_u32(p + 16, info->caps);
     put_u32(p + 20, info->sample_rate);
     put_u16(p + 24, info->msg_max);
-    return up_encode(UP_RSP_INFO, p, 26, out, out_cap);
+    return up_encode(UP_RSP_INFO, p, UP_INFO_LEN, out, out_cap);
 }
 
 int up_encode_status(const up_status_t *st, uint8_t *out, int out_cap)
@@ -195,7 +195,6 @@ int up_decode_beacon_evt(const uint8_t *payload, int len,
 void up_parser_init(up_parser_t *p)
 {
     memset(p, 0, sizeof(*p));
-    p->framing = UP_FRAMING_V2;
 }
 
 /* Drop one byte from the front and re-examine. Only reached when the
@@ -246,12 +245,11 @@ int up_parser_push(up_parser_t *p, const uint8_t *data, int n,
                     slip(p);
                     continue;
                 }
-                p->want = UP_HDR_LEN + len
-                          + (p->framing == UP_FRAMING_V1 ? 0 : UP_CRC_LEN);
+                p->want = UP_HDR_LEN + len + UP_CRC_LEN;
             }
             if (p->have < p->want)
                 break;                      /* payload incomplete */
-            if (p->framing != UP_FRAMING_V1) {
+            {
                 /* A bad CRC is a corrupted frame or a false header (the
                  * sync pair inside some payload): drop ONE byte and hunt
                  * on, so a real frame inside the span is still found */
@@ -265,8 +263,7 @@ int up_parser_push(up_parser_t *p, const uint8_t *data, int n,
             }
             if (cb)
                 cb(ctx, p->buf[2], p->buf + UP_HDR_LEN,
-                   p->want - UP_HDR_LEN
-                   - (p->framing == UP_FRAMING_V1 ? 0 : UP_CRC_LEN));
+                   p->want - UP_HDR_LEN - UP_CRC_LEN);
             delivered++;
             if (p->have > p->want)
                 memmove(p->buf, p->buf + p->want,
@@ -280,7 +277,7 @@ int up_parser_push(up_parser_t *p, const uint8_t *data, int n,
 
 int up_decode_info(const uint8_t *payload, int len, up_info_t *out)
 {
-    if (len < 24)
+    if (len < UP_INFO_LEN)
         return -1;
     out->proto_ver = payload[0];
     out->n_modes = payload[1];
@@ -288,13 +285,13 @@ int up_decode_info(const uint8_t *payload, int len, up_info_t *out)
     memcpy(out->uid, payload + 4, 12);
     out->caps = get_u32(payload + 16);
     out->sample_rate = get_u32(payload + 20);
-    out->msg_max = len >= 26 ? get_u16(payload + 24) : 0;
+    out->msg_max = get_u16(payload + 24);
     return 0;
 }
 
 int up_decode_status(const uint8_t *payload, int len, up_status_t *out)
 {
-    if (len < 32)
+    if (len < UP_STATUS_LEN)   /* longer is fine: fields appended later */
         return -1;
     out->rung = (int32_t)get_u32(payload + 0);
     out->snr_q8 = (int32_t)get_u32(payload + 4);
@@ -307,45 +304,28 @@ int up_decode_status(const uint8_t *payload, int len, up_status_t *out)
     out->q_bulk = get_u16(payload + 28);
     out->busy = payload[30];
     out->pending = payload[31];
-    if (len >= 40) {
-        out->peer_state = payload[32];
-        out->peer_caps = payload[33];
-        out->peer_msg_max = get_u16(payload + 34);
-        out->peer_win_max = payload[36];
-        out->peer_max_rung1 = payload[37];
-        out->bc_free = get_u16(payload + 38);
-        out->temp_q8 = len >= 42 ? (int16_t)get_u16(payload + 40)
-                                 : UP_TEMP_NONE;
-        out->rung_now = len >= 43 ? (int8_t)payload[42] : UP_RUNG_ABSENT;
-        out->peer_codecs = len >= 44 ? payload[43] : 0;
-        out->dropped = len >= 46 ? get_u16(payload + 44) : 0;
-        out->station_id = len >= 49 ? payload[46] : 0;
-        out->dst = len >= 49 ? payload[47] : 0;
-        out->active = len >= 49 ? payload[48] : 0;
-    } else {
-        out->peer_state = out->peer_caps = out->peer_win_max = 0;
-        out->peer_msg_max = 0;
-        out->peer_max_rung1 = 0;
-        out->bc_free = 0;
-        out->temp_q8 = UP_TEMP_NONE;
-        out->rung_now = UP_RUNG_ABSENT;
-        out->peer_codecs = 0;
-        out->dropped = 0;
-        out->station_id = out->dst = out->active = 0;
-    }
-    /* bulk delivery: all six or none */
-    out->xfer = len >= 61;
-    out->bulk_acked = out->xfer ? get_u16(payload + 49) : 0;
-    out->bulk_dropped = out->xfer ? get_u16(payload + 51) : 0;
-    out->tx_done = out->xfer ? get_u16(payload + 53) : 0;
-    out->tx_len = out->xfer ? get_u16(payload + 55) : 0;
-    out->rx_done = out->xfer ? get_u16(payload + 57) : 0;
-    out->rx_len = out->xfer ? get_u16(payload + 59) : 0;
-    /* control / interactive delivery: all four or none */
-    out->msgs = len >= 69;
-    out->ctl_acked = out->msgs ? get_u16(payload + 61) : 0;
-    out->ctl_dropped = out->msgs ? get_u16(payload + 63) : 0;
-    out->inter_acked = out->msgs ? get_u16(payload + 65) : 0;
-    out->inter_dropped = out->msgs ? get_u16(payload + 67) : 0;
+    out->peer_state = payload[32];
+    out->peer_caps = payload[33];
+    out->peer_msg_max = get_u16(payload + 34);
+    out->peer_win_max = payload[36];
+    out->peer_max_rung1 = payload[37];
+    out->bc_free = get_u16(payload + 38);
+    out->temp_q8 = (int16_t)get_u16(payload + 40);
+    out->rung_now = (int8_t)payload[42];
+    out->peer_codecs = payload[43];
+    out->dropped = get_u16(payload + 44);
+    out->station_id = payload[46];
+    out->dst = payload[47];
+    out->active = payload[48];
+    out->bulk_acked = get_u16(payload + 49);
+    out->bulk_dropped = get_u16(payload + 51);
+    out->tx_done = get_u16(payload + 53);
+    out->tx_len = get_u16(payload + 55);
+    out->rx_done = get_u16(payload + 57);
+    out->rx_len = get_u16(payload + 59);
+    out->ctl_acked = get_u16(payload + 61);
+    out->ctl_dropped = get_u16(payload + 63);
+    out->inter_acked = get_u16(payload + 65);
+    out->inter_dropped = get_u16(payload + 67);
     return 0;
 }

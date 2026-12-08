@@ -111,7 +111,7 @@ static int build_group(int eob, int *total_out)
     }
     g_txs = txs_open(ladder_mode(g_rung), g_blocks, pkt_n, nf,
                      PKT_TYP_BCAST, ladder_mod(g_rung), ladder_spd(g_rung),
-                     BURST_STREAM_RESYNC, 0, total_out);
+                     BURST_STREAM_RESYNC, TX_FEC_CC2, total_out);
     if (!g_txs)
         return -1;
     {

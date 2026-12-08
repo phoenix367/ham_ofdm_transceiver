@@ -21,9 +21,9 @@
  *
  * CLASS. Vendor-specific (0xFF) rather than CDC, so no operating system
  * binds a driver of its own and the interface is claimable directly.
- * Subclass 0x4F ('O') and protocol 0x01 identify this protocol version,
- * so a future incompatible framing can be told apart on the wire rather
- * than by trial.
+ * Subclass 0x4F ('O') and protocol 0x02 identify this protocol version,
+ * so a host skips anything else on the shared test PID rather than
+ * finding out by trial.
  *
  * WINDOWS. Linux and macOS bind nothing to a vendor-class interface, so
  * libusb can claim it unaided. Windows needs to be told once, either by
@@ -46,9 +46,8 @@
 
 #define OFDM_USB_IF_CLASS    0xFF
 #define OFDM_USB_IF_SUBCLASS 0x4F  /* 'O' */
-#define OFDM_USB_IF_PROTOCOL 0x02  /* usb_proto.h framing, version 2: each
-                                    * frame ends with a CRC-16 (UP_CRC_LEN);
-                                    * 1 = none, the firmware before it */
+#define OFDM_USB_IF_PROTOCOL 0x02  /* usb_proto.h framing (UP_PROTO_VER):
+                                    * each frame ends with a CRC-16 */
 
 /* string descriptor indices */
 #define OFDM_USB_STR_MFR    1
