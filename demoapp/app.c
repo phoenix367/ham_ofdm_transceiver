@@ -40,33 +40,28 @@
 #include <zlib.h>
 
 /* app-level envelope: files travel as
- *   \x01 FILE: <name> \0 <part_idx> <n_parts> <data>
- * split into parts small enough for one burst-ARQ transfer each
- * (127 fragments x 25 bytes); parts arrive in order (FIFO bulk queue).
+ *   \x03 FILE: <name> \0 <part_idx:u16> <n_parts:u16> <data>
+ * (little-endian) split into parts of one station message each; parts
+ * arrive in order (FIFO bulk queue).
  *
- * Magic \x02 is the same envelope carrying a DEFLATE stream: the file is
+ * Magic \x04 is the same envelope carrying a DEFLATE stream: the file is
  * compressed once, whole, and the compressed bytes are what get split
  * into parts -- compressing each 3 KB part separately would throw away
- * most of the ratio. A distinct magic (rather than a flag inside the
- * envelope) means a peer that predates compression sees an unknown
- * message instead of misparsing a valid-looking one.
+ * most of the ratio. A sender keeps \x03 when DEFLATE does not shrink
+ * the file.
+ *
+ * Magics 0x01/0x02 are RETIRED: the same pair with a one-byte part
+ * index, whose 255-part cap refused a 68 kB PNG over USB. Do not reuse
+ * them.
  *
  * Compression lives here, at the application layer, exactly as Winlink's
  * B2F does it: cport/ stays dependency-free and MCU-portable. An
  * embedded build would swap zlib for miniz or heatshrink; the wire
  * format is plain DEFLATE either way. */
-#define FILE_MAGIC 0x01        /* part(1) n_parts(1): 255 parts */
-#define FILE_MAGIC_Z 0x02      /* the same, DEFLATEd whole */
-/* Wide envelope: part(2) n_parts(2), little-endian. The byte-sized
- * index capped a transfer at 255 x ~230 B = 58 kB over USB, which a
- * 68 kB PNG hit on the stand. Senders emit the wide form; receivers
- * take both, so an old console still receives from a new one as long
- * as the file fits its cap. */
 #define FILE_MAGIC_W 0x03
 #define FILE_MAGIC_WZ 0x04
-#define FILE_IS_MAGIC(m) ((m) >= FILE_MAGIC && (m) <= FILE_MAGIC_WZ)
-#define FILE_IS_ZIPPED(m) ((m) == FILE_MAGIC_Z || (m) == FILE_MAGIC_WZ)
-#define FILE_IS_WIDE(m) ((m) >= FILE_MAGIC_W)
+#define FILE_IS_MAGIC(m) ((m) == FILE_MAGIC_W || (m) == FILE_MAGIC_WZ)
+#define FILE_IS_ZIPPED(m) ((m) == FILE_MAGIC_WZ)
 #define FILE_TAG "FILE:"
 #define FILE_PART_DATA 3000
 #define FILE_MAX_SRC (1 << 19) /* 512 KB source cap before compression */
@@ -228,9 +223,9 @@ static int phy_build(void *ctx, const uint8_t *bits, int n, int typ,
                      int rung, int16_t *out, int out_cap)
 {
     (void)ctx;
-    /* ver 3 (spreading interleaver) once the peer declared CAP_IL2 */
-    return build_streamed(rung, bits, n, 1, typ, 0, station_tx_fec(&g_st),
-                          out, out_cap);
+    /* every link frame on the spreading interleaver (header ver 3) */
+    return build_streamed(rung, bits, n, 1, typ, 0, TX_FEC_CC2, out,
+                          out_cap);
 }
 
 static int phy_build_burst(void *ctx, const uint8_t *blocks, int pkt_n,
@@ -239,7 +234,7 @@ static int phy_build_burst(void *ctx, const uint8_t *blocks, int pkt_n,
 {
     (void)ctx;
     return build_streamed(rung, blocks, pkt_n, n_blocks, typ, resync_every,
-                          station_tx_fec(&g_st), out, out_cap);
+                          TX_FEC_CC2, out, out_cap);
 }
 
 static int phy_receive_unused(void *ctx, const int16_t *s, int n,
@@ -323,17 +318,13 @@ static const char *snr_str(char *buf, size_t n, double db, const char *none)
 static const char *rung_str(char *buf, size_t n, int now, int last)
 {
     char nb[16], lb[16];
-    if (now == UP_RUNG_ABSENT)                  /* older firmware */
-        snprintf(buf, n, "rung %d", last);
+    if (now < 0) snprintf(nb, sizeof(nb), "none yet");
+    else snprintf(nb, sizeof(nb), "%d", now);
+    if (last == now || last < 0)
+        snprintf(buf, n, "rung %s", nb);
     else {
-        if (now < 0) snprintf(nb, sizeof(nb), "none yet");
-        else snprintf(nb, sizeof(nb), "%d", now);
-        if (last == now || last < 0)
-            snprintf(buf, n, "rung %s", nb);
-        else {
-            snprintf(lb, sizeof(lb), "%d", last);
-            snprintf(buf, n, "rung %s (last tx %s)", nb, lb);
-        }
+        snprintf(lb, sizeof(lb), "%d", last);
+        snprintf(buf, n, "rung %s (last tx %s)", nb, lb);
     }
     return buf;
 }
@@ -638,8 +629,7 @@ static struct {
 } g_xtx;
 
 static struct {
-    int known;               /* -1 no report yet, 0 the firmware predates
-                              * it (status frame without the fields), 1 */
+    int known;               /* -1 no report yet, 1 reported */
     int valid;               /* counters baselined */
     unsigned acked, dropped;
     int tx_done, tx_len, rx_done, rx_len;
@@ -811,17 +801,14 @@ static void xfer_retire(int ok)
 }
 
 /* one delivery report: from each status frame (USB) or each loop pass
- * over the local station (socket mode). known = 0: the firmware sends no
- * such fields, and the view falls back to what the queue depth shows. */
-static void xfer_report(int known, unsigned acked, unsigned dropped,
+ * over the local station (socket mode) */
+static void xfer_report(unsigned acked, unsigned dropped,
                         int txd, int txl, int rxd, int rxl)
 {
     unsigned da, dd;
     double now = mono_s();
 
-    g_xs.known = known;
-    if (!known)
-        return;
+    g_xs.known = 1;
     if (rxd != g_xs.rx_done) {
         if (g_xs.rx_done == 0 && !g_rxfile.f)
             g_xs.rx_t0 = now;          /* a new inbound transfer */
@@ -919,36 +906,33 @@ static void mq_refused(void)
     g_mq.n--;
 }
 
-/* one report: `known` = the counters exist (a firmware that sends them,
- * or socket mode); `q` = the station's interactive queue depth */
-static void mq_report(int known, unsigned acked, unsigned dropped, int q)
+/* one report; `q` = the station's interactive queue depth */
+static void mq_report(unsigned acked, unsigned dropped, int q)
 {
     int k, left;
     double now = mono_s();
-    if (known) {
-        if (!g_mq.valid) {
-            g_mq.valid = 1;
-            g_mq.acked = acked;
-            g_mq.dropped = dropped;
-        } else {
-            unsigned da = (acked - g_mq.acked) & 0xFFFFu;
-            unsigned dd = (dropped - g_mq.dropped) & 0xFFFFu;
-            g_mq.acked = acked;
-            g_mq.dropped = dropped;
-            if (da >= 0x8000u || dd >= 0x8000u) {
-                /* the counters went BACK: the station restarted, and
-                 * what it held of ours with it */
-                while (g_mq.n)
-                    mq_retire(TUI_MS_FAILED);
-                return;
-            }
-            /* an ack and a drop take a message's air time each, so one
-             * report's interval does not hold both: the order is moot */
-            while (da-- > 0)
-                mq_retire(TUI_MS_DELIVERED);
-            while (dd-- > 0)
+    if (!g_mq.valid) {
+        g_mq.valid = 1;
+        g_mq.acked = acked;
+        g_mq.dropped = dropped;
+    } else {
+        unsigned da = (acked - g_mq.acked) & 0xFFFFu;
+        unsigned dd = (dropped - g_mq.dropped) & 0xFFFFu;
+        g_mq.acked = acked;
+        g_mq.dropped = dropped;
+        if (da >= 0x8000u || dd >= 0x8000u) {
+            /* the counters went BACK: the station restarted, and
+             * what it held of ours with it */
+            while (g_mq.n)
                 mq_retire(TUI_MS_FAILED);
+            return;
         }
+        /* an ack and a drop take a message's air time each, so one
+         * report's interval does not hold both: the order is moot */
+        while (da-- > 0)
+            mq_retire(TUI_MS_DELIVERED);
+        while (dd-- > 0)
+            mq_retire(TUI_MS_FAILED);
     }
     /* the oldest n - q of ours have left the queue: on the air */
     left = g_mq.n - (q > 0 ? q : 0);
@@ -961,6 +945,9 @@ static void mq_report(int known, unsigned acked, unsigned dropped, int q)
 
 /* station addressing: who sent what is being delivered (0 = none) */
 static int g_rx_from;
+static void rx_who(char *who, size_t n, int from);
+static int decl_ident(int id, char *call, char *qth);
+static int addressing_off(void);
 
 static void store_file(const uint8_t *msg, int len, int zipped)
 {
@@ -969,21 +956,15 @@ static void store_file(const uint8_t *msg, int len, int zipped)
     const uint8_t *meta;
     int name_len, data_len, part, n_parts;
 
-    int wide = FILE_IS_WIDE(msg[0]);
     name_len = (int)strnlen(name, (size_t)(len - 1 - (int)strlen(FILE_TAG)));
     meta = (const uint8_t *)name + name_len + 1;
-    data_len = len - (int)(meta + (wide ? 4 : 2) - msg);
+    data_len = len - (int)(meta + 4 - msg);
     if (data_len < 0) {
         tprintf(TUI_ERR, "\n%s [%s] << malformed file envelope\n> ", tstamp(), g_name);
         return;
     }
-    if (wide) {
-        part = meta[0] | (meta[1] << 8);
-        n_parts = meta[2] | (meta[3] << 8);
-    } else {
-        part = meta[0];
-        n_parts = meta[1];
-    }
+    part = meta[0] | (meta[1] << 8);
+    n_parts = meta[2] | (meta[3] << 8);
     /* basename only -- no path traversal from the peer */
     {
         const char *slash = strrchr(name, '/');
@@ -1047,7 +1028,7 @@ static void store_file(const uint8_t *msg, int len, int zipped)
     }
 
     if (g_rxfile.zipped) {
-        int rc = inflate_part(meta + (wide ? 4 : 2), data_len);
+        int rc = inflate_part(meta + 4, data_len);
         if (rc < 0) {
             tprintf(TUI_ERR, "\n%s [%s] << file '%s': corrupt compressed stream, "
                    "transfer dropped\n> ", tstamp(), g_name,
@@ -1059,7 +1040,7 @@ static void store_file(const uint8_t *msg, int len, int zipped)
             return;
         }
     } else {
-        fwrite(meta + (wide ? 4 : 2), 1, (size_t)data_len, g_rxfile.f);
+        fwrite(meta + 4, 1, (size_t)data_len, g_rxfile.f);
         g_rxfile.out_total += data_len;
     }
     g_rxfile.total += data_len;
@@ -1112,9 +1093,8 @@ static void handle_delivered(int before)
             && !memcmp(m + 1, FILE_TAG, strlen(FILE_TAG))) {
             store_file(m, len, FILE_IS_ZIPPED(m[0]));
         } else if (tui_active()) {
-            char who[16];
-            snprintf(who, sizeof(who), g_rx_from ? "#%d" : "peer",
-                     g_rx_from);
+            char who[32];
+            rx_who(who, sizeof(who), g_rx_from);
             tui_msg(TUI_RXMSG, who, m, len, TUI_MS_NONE);
         } else {
             if (g_rx_from)
@@ -1155,11 +1135,10 @@ static void handle_delivered(int before)
  * is PACED against the q_bulk depth the board reports twice a second
  * rather than dumped into the queue. */
 
-/* The board tells us its ST_MSG_MAX in the INFO reply (2048 on the
- * radio firmware now, 256 before -- and 256 is what an older firmware
- * that does not report one gets). Once the capability handshake has
- * run, the PEER's limit applies too: a part the receiver cannot hold
- * is refused there, not here. */
+/* The board tells us its ST_MSG_MAX in the INFO reply (3328 on the
+ * radio firmware). Until that reply arrives the console assumes 256.
+ * Once the capability handshake has run, the PEER's limit applies too:
+ * a part the receiver cannot hold is refused there, not here. */
 #define USB_MSG_CAP 3328         /* buffer size: the largest we handle
                                   * (the radio boards' ST_MSG_MAX; run 3
                                   * of the throughput measurement split
@@ -1269,7 +1248,7 @@ static void ago_str(char *b, size_t n, double s)
 static void heard_note(const char *call, const char *qth, double snr_db,
                        int rung)
 {
-    int i;
+    int i, new_call = 0;
     for (i = 0; i < g_heard_n; i++)
         if (!strcmp(g_heard[i].call, call))
             break;
@@ -1280,6 +1259,7 @@ static void heard_note(const char *call, const char *qth, double snr_db,
             g_heard_n++;
         memset(&g_heard[i], 0, sizeof(g_heard[i]));
         snprintf(g_heard[i].call, sizeof(g_heard[i].call), "%s", call);
+        new_call = 1;
     }
     snprintf(g_heard[i].qth, sizeof(g_heard[i].qth), "%s", qth);
     snprintf(g_heard[i].when, sizeof(g_heard[i].when), "%s", tstamp());
@@ -1298,6 +1278,21 @@ static void heard_note(const char *call, const char *qth, double snr_db,
             printf("%d", rung);
         printf("%s%s%s\n> ", path[0] ? "  (" : "", path, path[0] ? ")" : "");
     }
+    /* Measured on the virtual channel: three unaddressed stations, two
+     * messages to one of them -- one delivered, the other ACKED AND
+     * DROPPED (both senders started on the same sequence number, so it
+     * read as a repeat), and each sender delivered the other's message.
+     * Nothing on any console said so. Say it when it becomes likely. */
+    if (new_call && g_heard_n >= 2 && addressing_off()) {
+        int k;
+        tprintf(TUI_ERR, "%s [%s] !! %d callsigns heard on this channel (",
+                tstamp(), g_name, g_heard_n);
+        for (k = 0; k < g_heard_n; k++)
+            printf("%s%s", k ? ", " : "", g_heard[k].call);
+        printf(") and addressing is off: messages between several stations "
+               "can be mixed up or lost without an error. Give every station "
+               "an id: config station_id N (--id N on a socket)\n> ");
+    }
     fflush(stdout);
 }
 
@@ -1315,10 +1310,34 @@ static int heard_latest(void)
  * its locator, distance and bearing. A beacon carries no station id, so
  * with several stations on the channel this is the LATEST callsign, and
  * the line says how many others there are. */
-static void peer_ident(char *b, size_t n)
+static void peer_ident(char *b, size_t n, int id)
 {
-    char path[64], ago[24], more[48] = "";
+    char path[64], ago[24], more[48] = "", call[BEACON_CALL_MAX + 1], qth[7];
     int i = heard_latest();
+    if (decl_ident(id, call, qth) == 0) {
+        /* the peer's own record named it: no guessing from beacons */
+        int k, h = -1;
+        for (k = 0; k < g_heard_n; k++)
+            if (!strcmp(g_heard[k].call, call))
+                h = k;
+        path_str(path, sizeof(path), qth);
+        if (g_heard_n > (h >= 0 ? 1 : 0))
+            snprintf(more, sizeof(more), TUI_W "  +%d other callsign%s "
+                     "(heard)", g_heard_n - (h >= 0 ? 1 : 0),
+                     g_heard_n - (h >= 0 ? 1 : 0) == 1 ? "" : "s");
+        if (h >= 0) {
+            ago_str(ago, sizeof(ago), mono_s() - g_heard[h].t);
+            snprintf(b, n, TUI_G "%s" TUI_L " " TUI_V "%s" TUI_L "%s%s   "
+                     "declared   beacon %s ago at " TUI_V "%+.1f dB%s",
+                     call, qth, path[0] ? "  " : "", path, ago,
+                     g_heard[h].snr_db, more);
+        } else {
+            snprintf(b, n, TUI_G "%s" TUI_L " " TUI_V "%s" TUI_L "%s%s   "
+                     "declared%s", call, qth, path[0] ? "  " : "", path,
+                     more);
+        }
+        return;
+    }
     if (i < 0) {        /* learned only from a beacon heard this session */
         snprintf(b, n, TUI_L "callsign " TUI_W "unknown" TUI_L
                  ": no beacon heard since this console started");
@@ -1384,6 +1403,67 @@ static usbh_t *g_usb;
 static up_parser_t g_up;
 static up_status_t g_ust;
 static int g_ust_valid;
+
+/* ---- who a station says it is: the callsign its capability record
+ * declared (station.h CAPS_ID_LEN). A beacon carries no station id; the
+ * record does. Socket mode asks this process's station; a board reports
+ * the sender's with each message (UP_EVT_MSG_FROM), so USB mode keeps
+ * the last one per station id (0 = the unaddressed peer). */
+static struct {
+    char call[BEACON_CALL_MAX + 1], qth[7];
+} g_decl[256];
+
+static int decl_ident(int id, char *call, char *qth)
+{
+    if (!g_usb)
+        return station_peer_ident(&g_st, id, call, qth);
+    if (id < 0 || id > 255 || !g_decl[id].call[0])
+        return -1;
+    memcpy(call, g_decl[id].call, sizeof(g_decl[id].call));
+    memcpy(qth, g_decl[id].qth, sizeof(g_decl[id].qth));
+    return 0;
+}
+
+/* The full-screen chat's name for a received message's sender: the
+ * callsign its record declared ("R9FEU #2" addressed); else "#id" when
+ * addressing names the station; else the callsign heard on the channel
+ * when it is the ONLY one heard since this console started -- with two
+ * or more a beacon could name the wrong station -- else "peer". Plain
+ * output never uses it: scripts parse "<< message". */
+static void rx_who(char *who, size_t n, int from)
+{
+    char call[BEACON_CALL_MAX + 1], qth[7];
+    if (decl_ident(from, call, qth) == 0) {
+        if (from)
+            snprintf(who, n, "%s #%d", call, from);
+        else
+            snprintf(who, n, "%s", call);
+    } else if (from) {
+        snprintf(who, n, "#%d", from);
+    } else if (g_heard_n == 1) {
+        snprintf(who, n, "%s", g_heard[0].call);
+    } else {
+        snprintf(who, n, "peer");
+    }
+}
+
+/* addressing is off on this station (a board: as its last status says) */
+static int addressing_off(void)
+{
+    if (g_usb)
+        return g_ust_valid && !g_ust.station_id;
+    return !g_st.my_id;
+}
+
+/* socket mode: this station declares the console's identity */
+static void ident_sync(void)
+{
+    char call[BEACON_CALL_MAX + 1], qth[7];
+    if (ident_text(&g_ident, call, qth) == 0)
+        station_set_ident(&g_st, call, qth);
+    else
+        station_set_ident(&g_st, 0, 0);
+}
 /* outgoing file, split into ready-made messages */
 /* enough for FILE_MAX_SRC at the smallest useful part: ~600 kB static,
  * which a host can afford and a 255-entry table could not deliver */
@@ -1471,8 +1551,6 @@ static void usb_send_frame(uint8_t type, const void *payload, int len)
 {
     uint8_t out[UP_MAX_FRAME];
     int n = up_encode(type, payload, len, out, (int)sizeof(out));
-    if (n > 0 && usbh_framing(g_usb) < UP_FRAMING_V2)
-        n -= UP_CRC_LEN;   /* firmware before the CRC: no trailer */
     if (n > 0 && usbh_write(g_usb, out, n) != n)
         tprintf(TUI_ERR, "%s [%s] usb write failed\n", tstamp(), g_name);
 }
@@ -1514,6 +1592,7 @@ static void usb_submit(const uint8_t *data, int len, int qos)
 static int g_upart_dst;
 /* the sender of the next UP_EVT_MESSAGE (UP_EVT_MSG_FROM) */
 static int g_umsg_from;
+static char g_umsg_call[BEACON_CALL_MAX + 1], g_umsg_qth[7];
 static int64_t g_ucaps = -1;     /* INFO caps; -1 = not read yet */
 /* the attach-time config query whose reply is read, not printed: the
  * board reports its own callsign only in that line (own_qth) */
@@ -1580,21 +1659,11 @@ static void usb_pump_file(void)
         g_upart_sent++;
     }
     if (g_upart_sent >= g_upart_n) {
-        if (g_xs.known == 1)     /* delivery is reported: a detail */
-            tprintf(TUI_EVENT, "\n%s [%s] file '%s': all %d part(s) handed to "
-                    "the board\n> ", tstamp(), g_name,
-                    short_name(nm, sizeof(nm), g_upfile, LINE_NAME_COLS),
-                    g_upart_n);
-        else {                   /* ... else the last word there is */
-            tprintf(TUI_TX, "\n%s [%s] file '%s': all %d part(s) handed to "
-                    "the board\n> ", tstamp(), g_name,
-                    short_name(nm, sizeof(nm), g_upfile, LINE_NAME_COLS),
-                    g_upart_n);
-            tprintf(TUI_ERR, "%s [%s] this board's firmware does not report "
-                    "delivery: the receiving console shows the file arrive "
-                    "-- reflash for progress here\n> ", tstamp(), g_name);
-            g_xtx.active = 0;
-        }
+        /* a detail: the delivery report has the last word */
+        tprintf(TUI_EVENT, "\n%s [%s] file '%s': all %d part(s) handed to "
+                "the board\n> ", tstamp(), g_name,
+                short_name(nm, sizeof(nm), g_upfile, LINE_NAME_COLS),
+                g_upart_n);
         fflush(stdout);
         g_upart_n = g_upart_sent = 0;
     }
@@ -1609,7 +1678,7 @@ static void usb_sendfile(const char *path)
     FILE *f = fopen(path, "rb");
     long fsz;
     uLongf zlen;
-    int head, part_data, n_parts, i, magic = FILE_MAGIC, body_len;
+    int head, part_data, n_parts, i, magic = FILE_MAGIC_W, body_len;
 
     base = base ? base + 1 : path;
     if (g_upart_n || g_xtx.active) {
@@ -1645,7 +1714,7 @@ static void usb_sendfile(const char *path)
         && (long)zlen < fsz) {
         body = zbuf;
         body_len = (int)zlen;
-        magic = FILE_MAGIC_Z;
+        magic = FILE_MAGIC_WZ;
     }
 
     head = 1 + (int)strlen(FILE_TAG) + (int)strlen(base) + 1 + 4;
@@ -1674,7 +1743,6 @@ static void usb_sendfile(const char *path)
                "%d\n", tstamp(), g_name, body_len, n_parts, USB_PARTS_MAX);
         return;
     }
-    magic = magic == FILE_MAGIC_Z ? FILE_MAGIC_WZ : FILE_MAGIC_W;
     for (i = 0; i < n_parts; i++) {
         int dlen = body_len - i * part_data;
         uint8_t *env = g_uparts[i];
@@ -1722,7 +1790,7 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
     case UP_RSP_INFO: {
         up_info_t inf;
         if (up_decode_info(pl, len, &inf) == 0) {
-            g_umsg_max = inf.msg_max ? inf.msg_max : 256;
+            g_umsg_max = inf.msg_max;
             g_ucaps = (int64_t)inf.caps;
             g_uinfo = inf;
             g_uinfo_valid = 1;
@@ -1740,18 +1808,29 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
                 g_urx_t = mono_s();
             g_urx_seen = g_ust.rx_frames;
             g_urx_valid = 1;
-            xfer_report(g_ust.xfer, g_ust.bulk_acked, g_ust.bulk_dropped,
+            xfer_report(g_ust.bulk_acked, g_ust.bulk_dropped,
                         g_ust.tx_done, g_ust.tx_len, g_ust.rx_done,
                         g_ust.rx_len);
-            mq_report(g_ust.msgs, g_ust.inter_acked, g_ust.inter_dropped,
+            mq_report(g_ust.inter_acked, g_ust.inter_dropped,
                       g_ust.q_inter);
             usb_pump_file();
             usb_pump_bcfile();
         }
         break;
     case UP_EVT_MSG_FROM:
-        /* pushed together with the message it names */
-        g_umsg_from = len >= 1 ? pl[0] : 0;
+        /* pushed with every message, immediately before it: the
+         * sender's id and declared callsign (blank: none declared) */
+        if (len >= UP_MSG_FROM_LEN) {
+            int k, e = UP_BEACON_CALL_LEN;
+            g_umsg_from = pl[0];
+            while (e > 0 && pl[e] == ' ')
+                e--;
+            for (k = 0; k < e; k++)
+                g_umsg_call[k] = (char)pl[1 + k];
+            g_umsg_call[e] = 0;
+            memcpy(g_umsg_qth, pl + 1 + UP_BEACON_CALL_LEN, 6);
+            g_umsg_qth[6] = 0;
+        }
         break;
     case UP_EVT_PEERS:
         if (len >= 1) {
@@ -1783,6 +1862,11 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             break;
         g_rx_from = g_umsg_from;
         g_umsg_from = 0;
+        /* what the sender's record says now: an identity, or none (a
+         * cleared callsign, or a station that never declared one) */
+        memcpy(g_decl[g_rx_from].call, g_umsg_call, sizeof(g_umsg_call));
+        memcpy(g_decl[g_rx_from].qth, g_umsg_qth, sizeof(g_umsg_qth));
+        g_umsg_call[0] = 0;
         /* pl[0] = qos, then the message: classify exactly as the socket
          * path's handle_delivered does, sharing store_file() */
         if (len - 1 > 1 + (int)strlen(FILE_TAG)
@@ -1790,9 +1874,8 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
             && !memcmp(pl + 2, FILE_TAG, strlen(FILE_TAG))) {
             store_file(pl + 1, len - 1, FILE_IS_ZIPPED(pl[1]));
         } else if (tui_active()) {
-            char who[16];
-            snprintf(who, sizeof(who), g_rx_from ? "#%d" : "peer",
-                     g_rx_from);
+            char who[32];
+            rx_who(who, sizeof(who), g_rx_from);
             tui_msg(TUI_RXMSG, who, pl + 1, len - 1, TUI_MS_NONE);
         } else {
             if (g_rx_from)
@@ -1847,9 +1930,10 @@ static void usb_on_frame(void *ctx, uint8_t type, const uint8_t *pl, int len)
                    tstamp(), g_name, g_ubc_ptype,
                    g_ubc_ptype == BC_PT_OPAQUE ? ", storing" : "");
         } else if (pl[0] & BC_EOS) {
-            int fo = len >= 5 ? pl[1] | (pl[2] << 8) : 0;
-            int lo = len >= 5 ? pl[3] | (pl[4] << 8) : 0;
-            double snr = len >= 7
+            int full = len >= 7;      /* flags frames(2) lost(2) snr(2) */
+            int fo = full ? pl[1] | (pl[2] << 8) : 0;
+            int lo = full ? pl[3] | (pl[4] << 8) : 0;
+            double snr = full
                 ? (int16_t)(pl[5] | (pl[6] << 8)) / 256.0 : 0.0;
             tprintf(TUI_RX, "\n%s [%s] << broadcast ended: %d frame(s), %d lost, "
                    "snr %+.1f dB (gaps are NOT repaired)\n", tstamp(),
@@ -2290,8 +2374,8 @@ static int usb_command(char *line)
             }
             if (g_ust.peer_state < 2)
                 printf("  peer: %s\n", g_ust.peer_state == 1
-                       ? "did not answer the capability probe -- legacy "
-                         "defaults"
+                       ? "did not answer the capability probe -- "
+                         "defaults until it is asked again"
                        : "capabilities unknown (asked on the first "
                          "bulk transfer)");
         }
@@ -2304,9 +2388,8 @@ static int usb_command(char *line)
             printf("sending '%s': %d/%d parts handed over\n", g_upfile,
                    g_upart_sent, g_upart_n);
         printf("usb resyncs %u (0 on a healthy link)\n", g_up.resyncs);
-        printf("usb crc errors %u (framing v%d%s)\n", g_up.crc_errors,
-               usbh_framing(g_usb), usbh_framing(g_usb) < UP_FRAMING_V2
-               ? ": no CRC, so none can be counted -- reflash" : "");
+        printf("usb crc errors %u (0 on a healthy link)\n",
+               g_up.crc_errors);
     } else if (!strcmp(cmd, "config")) {
         char *key = rest ? strtok(rest, " \t") : 0;
         char *val = key ? strtok(0, " \t") : 0;
@@ -2580,13 +2663,6 @@ static int xfer_send_line(char *b, size_t n)
 
     if (!g_xtx.active)
         return 0;
-    if (g_xs.known != 1) {               /* firmware without the report */
-        snprintf(b, n, TUI_L "send    " TUI_C "%s" TUI_L "  handed "
-                 TUI_V "%d/%d" TUI_L " parts to the board",
-                 short_name(nm, sizeof(nm), g_xtx.name, name_cols()),
-                 g_upart_sent, g_upart_n);
-        return 1;
-    }
     shown = g_xtx.air_done;
     for (i = 0; i < g_xq.n; i++) {
         int k = (g_xq.head + i) % XQ_MAX;
@@ -2743,7 +2819,8 @@ static void status_usb(void)
                  temp_str(t3, sizeof(t3), g_ust.temp_q8));
         {
             char who[200], id[96], heard[48], caps[300];
-            peer_ident(who, sizeof(who));
+            peer_ident(who, sizeof(who), !g_ust.station_id ? 0
+                       : g_ust.active ? g_ust.active : g_ust.dst);
             peer_station(id, sizeof(id), g_ust.station_id, g_ust.dst,
                          g_ust.active);
             if (g_urx_t > 0.0) {
@@ -2777,7 +2854,7 @@ static void status_usb(void)
             } else {
                 snprintf(caps, sizeof(caps), TUI_L "%s",
                          g_ust.peer_state == 1
-                         ? "did not answer the capability probe: legacy"
+                         ? "did not answer the capability probe: defaults"
                          : "capabilities unknown until the first bulk "
                            "transfer");
             }
@@ -2794,7 +2871,7 @@ static void status_usb(void)
         snprintf(b[n++], sizeof(b[0]), TUI_L "frames  tx " TUI_V "%u" TUI_L
                  "  rx " TUI_V "%u" TUI_L "  timeouts %s%u" TUI_L
                  "  retransmissions %s%u" TUI_L "  dropped %s%u" TUI_L
-                 "   usb resyncs %u  crc errors %s%u%s" TUI_L
+                 "   usb resyncs %u  crc errors %s%u" TUI_L
                  "   callsigns heard %d",
                  g_ust.tx_frames, g_ust.rx_frames,
                  g_ust.timeouts ? TUI_W : TUI_V, g_ust.timeouts,
@@ -2802,8 +2879,7 @@ static void status_usb(void)
                  g_ust.retransmissions, g_ust.dropped ? TUI_E : TUI_V,
                  g_ust.dropped, g_up.resyncs,
                  g_up.crc_errors ? TUI_E : TUI_V, g_up.crc_errors,
-                 usbh_framing(g_usb) < UP_FRAMING_V2
-                 ? TUI_W " (no CRC: reflash)" : "", g_heard_n);
+                 g_heard_n);
         n += xfer_send_line(b[n], sizeof(b[0]));
         n += xfer_recv_line(b[n], sizeof(b[0]));
     }
@@ -2827,7 +2903,6 @@ static int usb_console(const char *serial)
     sigaction(SIGINT, &sa, 0);
     sigaction(SIGTERM, &sa, 0);
     up_parser_init(&g_up);
-    g_up.framing = usbh_framing(g_usb);
     if (want_tui()) {
         char where[96];
         snprintf(where, sizeof(where), "board %s", usbh_serial(g_usb));
@@ -2839,10 +2914,6 @@ static int usb_console(const char *serial)
     printf("[%s] attached to board %s -- the station runs ON the board; "
            "this is a terminal onto it. 'help' for commands.\n", g_name,
            usbh_serial(g_usb));
-    if (usbh_framing(g_usb) < UP_FRAMING_V2)
-        tprintf(TUI_ERR, "[%s] this board's firmware predates the frame "
-                "CRC (USB framing v1): a lost USB packet corrupts a "
-                "message instead of dropping it -- reflash it\n", g_name);
     usb_send_frame(UP_CMD_INFO, 0, 0);
     g_cfg_quiet = 1;                 /* our callsign, for distances */
     usb_send_frame(UP_CMD_CONFIG, 0, 0);
@@ -3100,7 +3171,7 @@ static int bc_build_next(void)
             memcpy(packed + (size_t)i * pkt_n, blocks + (size_t)i * 2600,
                    (size_t)pkt_n);
         n = build_streamed(g_bc_rung, packed, pkt_n, nf, PKT_TYP_BCAST,
-                           BURST_STREAM_RESYNC, TX_FEC_CC,   /* public */
+                           BURST_STREAM_RESYNC, TX_FEC_CC2,
                            g_bc_air + g_bc_pending,
                            (int)(sizeof(g_bc_air) / sizeof(g_bc_air[0]))
                                - g_bc_pending);
@@ -3265,7 +3336,7 @@ static void cmd_sendfile(const char *path)
     FILE *f = fopen(path, "rb");
     long fsz;
     uLongf zlen = 0;
-    int head, n_parts, p, q_free, magic = FILE_MAGIC, body_len;
+    int head, n_parts, p, q_free, magic = FILE_MAGIC_W, body_len;
 
     base = base ? base + 1 : path;
     if (g_xtx.active) {
@@ -3308,14 +3379,13 @@ static void cmd_sendfile(const char *path)
             && (long)zlen < fsz) {
             body = zbuf;
             body_len = (int)zlen;
-            magic = FILE_MAGIC_Z;
+            magic = FILE_MAGIC_WZ;
         }
     }
 
     head = 1 + (int)strlen(FILE_TAG) + (int)strlen(base) + 1 + 4;
     n_parts = body_len <= 0 ? 1
                             : (body_len + FILE_PART_DATA - 1) / FILE_PART_DATA;
-    magic = magic == FILE_MAGIC_Z ? FILE_MAGIC_WZ : FILE_MAGIC_W;
     /* Negotiate before committing. ctl_tx_rung() decays the rung by one
      * step per STALE_S of peer silence, so a transfer started after a
      * quiet spell opens at a rung the link has not actually been tested
@@ -3411,10 +3481,10 @@ static void xfer_poll_local(void)
     int td, tl, rd, rl;
     station_tx_progress(&g_st, &td, &tl);
     station_rx_progress(&g_st, &rd, &rl);
-    xfer_report(1, (unsigned)g_st.stats.msgs_acked[QOS_BULK] & 0xFFFFu,
+    xfer_report((unsigned)g_st.stats.msgs_acked[QOS_BULK] & 0xFFFFu,
                 (unsigned)g_st.stats.msgs_dropped[QOS_BULK] & 0xFFFFu,
                 td, tl, rd, rl);
-    mq_report(1, (unsigned)g_st.stats.msgs_acked[QOS_INTERACTIVE] & 0xFFFFu,
+    mq_report((unsigned)g_st.stats.msgs_acked[QOS_INTERACTIVE] & 0xFFFFu,
               (unsigned)g_st.stats.msgs_dropped[QOS_INTERACTIVE] & 0xFFFFu,
               g_st.qcount[QOS_INTERACTIVE]);
 }
@@ -3548,6 +3618,7 @@ static void handle_command(char *line)
                 printf("%s [%s] callsign %s qth %s\n", tstamp(), g_name,
                        call, qth);
             }
+            ident_sync();       /* declared in the capability record */
         }
     } else if (!strcmp(line, "beacon") || !strncmp(line, "beacon -r", 9)) {
         int r = line[6] ? atoi(line + 9) : g_ident.rung;
@@ -3634,7 +3705,8 @@ static void status_socket(void)
              ld.rx_age_s >= 1e8 ? "" : " ago");
     {
         char who[200], id[96];
-        peer_ident(who, sizeof(who));
+        peer_ident(who, sizeof(who), !g_st.my_id ? 0
+                   : g_st.peer_id ? g_st.peer_id : g_st.default_dst);
         peer_station(id, sizeof(id), g_st.my_id, g_st.default_dst,
                      g_st.peer_id);
         snprintf(b[n++], sizeof(b[0]), TUI_L "peer    %s   %s", who, id);
@@ -3850,6 +3922,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "--id: 1..254\n");
         return 2;
     }
+    ident_sync();               /* --callsign: declared in the record */
     /* modes are self-labeling by ZC preamble root: one streaming receiver
      * per mode, all fed the same audio -- only the sender's mode locks */
     g_rxs[0] = rxs_open(MODE_NORMAL, 0);
@@ -4165,7 +4238,7 @@ int main(int argc, char **argv)
                     g_ident_req = -1;
                     if (ident_bits(&g_ident, bb) == BEACON_BITS)
                         nf = build_streamed(r, bb, BEACON_BITS, 1,
-                                            PKT_TYP_BEACON, 0, TX_FEC_CC,
+                                            PKT_TYP_BEACON, 0, TX_FEC_CC, /* article */
                                             g_frame, 600000);
                     if (nf > 0) {
                         g_tx_is_id = 1;

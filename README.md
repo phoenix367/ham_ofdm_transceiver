@@ -58,11 +58,44 @@ With a board attached, the PC only moves messages over USB.
 
 ## Quick start
 
+### 0. Setting up
+
+The build happens in a container, so it does not depend on the host OS;
+all the host needs is Docker. `./bootstrap.sh` builds the image the first
+time (Ubuntu 24.04, with the compilers the boards' firmware is built
+with), builds the checkout in it, and opens a shell there:
+
+```bash
+./bootstrap.sh                 # a shell in the build container, the demo console built
+./bootstrap.sh --firmware      # + the firmware's submodules and the radio image
+./bootstrap.sh --check         # + every C suite and the article checks
+./bootstrap.sh --hw            # all of the host's /dev and its network: the JTAG probe, flashing
+./bootstrap.sh --report        # the image with LaTeX and mermaid-cli, + the report PDF
+```
+
+Run `./bootstrap.sh` again in another terminal for a second shell in the
+SAME container; the two-station demo below needs three. The container
+stops when its last shell exits. Files come out owned by you. Inside,
+`python` is the image's own venv (`/opt/venv`): type `python
+experiments/...` where these docs say `./venv/bin/python`. A host
+`./venv` is never used or touched. Anything built on the host that cannot
+run in the container is rebuilt there. On a Linux host the container
+reaches the boards over USB without `--hw` (your udev permissions
+apply); Docker Desktop on macOS and Windows passes no USB through. The
+image is 2.5 GB (the ARM newlib is most of it); the report image adds
+2.6 GB.
+
+`docker/run.sh COMMAND` runs one command in a container of its own
+(`docker/run.sh make -C cport radiofw`). `./bootstrap.sh --native` sets up
+an Ubuntu/Debian machine itself instead: the missing apt packages (it
+asks first), `./venv` at the versions pinned in `constraints.txt`, the
+build and the checks.
+
 ### 1. The Python model (no hardware)
 
 ```bash
 python3 -m venv venv
-./venv/bin/pip install -r requirements.txt
+./venv/bin/pip install -r requirements.txt -c constraints.txt
 
 ./venv/bin/python experiments/verify_article.py      # 44 bit-exact checks
 ./venv/bin/python experiments/smoke_e2e.py           # end-to-end TX -> channel -> RX

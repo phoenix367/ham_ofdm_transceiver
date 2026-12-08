@@ -67,7 +67,7 @@ in the technical report, §12):
 |---|---|
 | 68 kB file over burst ARQ, rung 12 | 114 B/s = 87 % of the raw channel rate (window-aligned 3.2 kB parts, window 16) — reproduce with `host/measure_sendfile.sh` |
 | The same file before the capability handshake era | 87 B/s (2 kB parts, window 8, 3 acks/part) |
-| Capability handshake | one second, three legs; unanswered probes forgiven, legacy peers get old defaults |
+| Capability handshake | one second, three legs; an unanswered probe is a ladder loss, and after two the defaults apply |
 | 73 kB broadcastfile (non-ARQ) | byte-identical in 22.3 min at rung 12, 3089 frames, 0 lost |
 | Adaptive broadcast under a deep fade (`make bcfade`, −5 dB floor) | +32 % delivered vs fixed rung; trajectory 12→10→8→4→12 |
 | SNR output map (fixed twin) | ladder climbs 0→11 in one exchange; EXTREME reads +16.2 dB where it read +0.5 |

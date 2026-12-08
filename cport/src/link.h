@@ -15,10 +15,8 @@
  * -24 dB" and got 19-second EXTREME acks back on a +20 dB link
  * (measured: 3 of 4 replies on the two-board stand). Real measurements
  * clamp into codes 1..15 = -22..+6 dB; at or below -22 dB the peer is
- * capped to rung 0 either way, so the lost code costs nothing. An old
- * peer's sentinel packs to this same code 0, so a patched receiver
- * fixes the exchange even against an unpatched sender. Keep in step
- * with LC_SNR_NONE in ofdm_phy/link.py. */
+ * capped to rung 0 either way, so the lost code costs nothing. Keep in
+ * step with LC_SNR_NONE in ofdm_phy/link.py. */
 #define LC_SNR_NONE (-99.0)
 #define LC_SNR_NONE_MAX (-90.0)
 #define LC_SNR_IS_NONE(x) ((x) <= LC_SNR_NONE_MAX)
@@ -51,6 +49,13 @@ typedef struct {
     double snr_hist_v[SNR_HIST_LEN];
     int snr_hist_n, snr_hist_head;
     int my_req;
+    /* the request as it last went ON THE WIRE (set by the station when
+     * it builds a frame, ceiling applied). my_req is re-evaluated on
+     * every decode, so between a decode and our next frame it can say
+     * what the peer has not been told yet; the peer transmits at THIS
+     * one, and that is what a receiver choosing its modes must follow
+     * (usb_radio_main.c follow_rung). The controller never reads it. */
+    int req_sent;
     double last_rx_time;
     /* tx side (outbound link) */
     int peer_req;

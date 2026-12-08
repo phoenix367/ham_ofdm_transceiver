@@ -92,7 +92,9 @@ typedef struct {
     uint32_t adc_ready, rxs_ready;
     int32_t  last_rung, last_snr_q8;
     uint32_t loops, rx_samples, push_ms_max;
-    uint32_t rx_active_mask, my_req, follow_changes;
+    uint32_t rx_active_mask, my_req, follow_changes; /* my_req = the
+                         * request as last SENT (ctl.req_sent), the one
+                         * follow_rung listens for */
     uint32_t burst_starts, burst_blocks, burst_misses;
     uint32_t burst_refused, ring_miss;
     uint32_t tx_short, tx_last_pulled, tx_last_total;
@@ -153,46 +155,37 @@ typedef struct {
                                * 12 kHz ticks: lead + frame + tail +
                                * drain latency (compare tx_last_total) */
     /* receive input as APPLIED by the tick (not merely requested):
-     * RX_INPUT_TAG | 0 = PA6, | 1 = PA0. Tagged because the beacon is
-     * read by length, so an older image shows whatever follows its
-     * struct here -- the tag tells "not reported" from a real 0. */
+     * 0 = PA6, 1 = PA0. The struct is APPEND-ONLY and mirrored by
+     * bench/radio_beacon.py's FIELDS; the reader and the image come
+     * from one tree. */
     uint32_t rx_input;
-    /* the receivers' COLOURED-NOISE MODE (rx_stream.c): RX_COLOUR_TAG |
-     * bit i = instance i (NORMAL, ROBUST, EXTREME) engaged | the
+    /* the receivers' COLOURED-NOISE MODE (rx_stream.c): bit i =
+     * instance i (NORMAL, ROBUST, EXTREME) engaged | the
      * EXTREME instance's |tilt| in 1/16 octave << 8 (engages above 16 =
      * 1 octave; an open-squelch FM radio reads ~70) | carrier sense:
      * bit 3 = the input is an open-squelch FM radio (csense.h noise
-     * squelch deciding), bit 4 = quieted (a carrier) right now. Tagged
-     * like rx_input. */
+     * squelch deciding), bit 4 = quieted (a carrier) right now. */
     uint32_t rx_colour;
-    /* the RECEIVE GATE (`config rx_gate`, rx_stream.c): RX_GATE_TAG |
-     * bit 0 enabled | bits 1-2 what carrier sense judges by (0 = it
-     * cannot judge this input, gate open; 1 = FM quieting; 2 = energy
-     * over a quiet floor) | bit 3 carrier flag on the newest sample.
-     * rx_gated: RX_GATED_TAG | tone commits refused, all receivers,
-     * saturating at 2^24-1. Tagged like rx_input. */
+    /* the RECEIVE GATE (`config rx_gate`, rx_stream.c): bit 0 enabled
+     * | bits 1-2 what carrier sense judges by (0 = it cannot judge this
+     * input, gate open; 1 = FM quieting; 2 = energy over a quiet floor)
+     * | bit 3 carrier flag on the newest sample. rx_gated: tone commits
+     * refused, all receivers, saturating at 2^24-1. */
     uint32_t rx_gate;
     uint32_t rx_gated;
-    /* the RECEIVE STATE (rx_state_tick): RX_STATE_TAG | bit 0 RECEIVING
-     * (a host is attached; else IDLE: receivers muted, transmitter
-     * held) | IDLE -> RECEIVING transitions mod 256 << 1 | RECEIVING ->
-     * IDLE resets mod 128 << 9. rx_dropped: RX_DROPPED_TAG | messages
-     * those resets dropped (saturating). Tagged like rx_input. */
+    /* the RECEIVE STATE (rx_state_tick): bit 0 RECEIVING (a host is
+     * attached; else IDLE: receivers muted, transmitter held) | IDLE ->
+     * RECEIVING transitions mod 256 << 1 | RECEIVING -> IDLE resets mod
+     * 128 << 9. rx_dropped: messages those resets dropped (saturating
+     * at 65535). */
     uint32_t rx_state;
     uint32_t rx_dropped;
-    /* BROADCAST PTT HOLD (`config bc_hold`): BC_HELD_TAG | groups keyed
-     * INSIDE a held transmission, i.e. without a key-up of their own
-     * (mod 65536). tx_frames counts them, ptt_keyups does not: the two
-     * reconcile as keyups + held. Tagged like rx_input. */
+    /* BROADCAST PTT HOLD (`config bc_hold`): groups keyed INSIDE a held
+     * transmission, i.e. without a key-up of their own (mod 65536).
+     * tx_frames counts them, ptt_keyups does not: the two reconcile as
+     * keyups + held. */
     uint32_t bc_held;
 } beacon_t;
-#define RX_INPUT_TAG 0x52580000u               /* 'RX' */
-#define RX_COLOUR_TAG 0x434C0000u              /* 'CL' */
-#define RX_GATE_TAG 0x47540000u                /* 'GT' */
-#define RX_GATED_TAG 0x47000000u               /* 'G' */
-#define RX_STATE_TAG 0x52530000u               /* 'RS' */
-#define RX_DROPPED_TAG 0x52440000u             /* 'RD' */
-#define BC_HELD_TAG 0x42480000u                /* 'BH' */
 volatile beacon_t g_beacon __attribute__((section(".results"), used));
 enum { ST_ENTER = 1, ST_SUPPLY, ST_ANALOG, ST_RXS, ST_TUSB, ST_LOOP,
        ST_MOUNTED };
@@ -597,16 +590,12 @@ static int phy_build_stream(const uint8_t *blocks, int pkt_n, int n_blocks,
     return total;
 }
 
-/* the station's interleaver codes are the transmitter's */
-typedef char st_fec_is_tx_fec[(ST_FEC_CC == TX_FEC_CC
-                               && ST_FEC_CC2 == TX_FEC_CC2) ? 1 : -1];
-
 static int phy_build(void *c, const uint8_t *b, int n, int typ, int rung,
                      int16_t *out, int cap)
 {
     (void)c; (void)out; (void)cap;    /* never written: we stream instead */
-    /* the station says which interleaver the PEER can take (CAP_IL2) */
-    return phy_build_stream(b, n, 1, typ, rung, 0, station_tx_fec(&g_st));
+    /* every link frame on the spreading interleaver (header ver 3) */
+    return phy_build_stream(b, n, 1, typ, rung, 0, TX_FEC_CC2);
 }
 
 static int phy_build_burst(void *c, const uint8_t *blocks, int pkt_n,
@@ -615,7 +604,7 @@ static int phy_build_burst(void *c, const uint8_t *blocks, int pkt_n,
 {
     (void)c; (void)out; (void)cap;
     return phy_build_stream(blocks, pkt_n, n_blocks, typ, rung,
-                            resync_every, station_tx_fec(&g_st));
+                            resync_every, TX_FEC_CC2);
 }
 
 static int phy_recv_unused(void *c, const int16_t *s, int n, uint8_t *bits,
@@ -1013,8 +1002,7 @@ static uint8_t g_ident_bits[BEACON_BITS];
 /* Block-structured stats (CAP_BC_STATS): when the peer's record says
  * it will answer, the stream is cut into ~45 s BLOCKS. Each block ends
  * with an EOB marker -- a dataless single-frame group (SYNC, dlen 0,
- * no EOS), which an old receiver appends zero bytes for and walks past
- * -- and the sender then PAUSES for the reply window. The stats frame
+ * no EOS) -- and the sender then PAUSES for the reply window. The stats frame
  * (typ BCSTAT) carries frames ok, lost, SNR and the receiver's desired
  * rung, and the sender re-rungs the next groups to it: every group
  * re-announces its geometry, so a mid-stream rung change is already
@@ -1221,7 +1209,7 @@ static void bc_cmd(void *ctx, int ptype, int rung, const uint8_t *data,
         g_bc_waiting = 1;
         g_bc_wait_deadline = g_ms + BC_LINK_TIMEOUT_MS;
         g_bc_next_probe = g_ms + BC_PROBE_EVERY_MS;
-        if (!g_st.peer.valid && !g_st.peer.legacy
+        if (!g_st.peer.valid && !g_st.peer.unanswered
             && (!g_st.my_id || g_st.peer_id == g_st.default_dst)) {
             g_st.caps_kick = 1;
         } else {
@@ -1320,7 +1308,7 @@ static void bc_poll_link(void)
     }
     if ((int32_t)(g_ms - g_bc_next_probe) >= 0) {
         g_bc_next_probe = g_ms + BC_PROBE_EVERY_MS;
-        if (!g_st.peer.valid && !g_st.peer.legacy
+        if (!g_st.peer.valid && !g_st.peer.unanswered
             && (!g_st.my_id || g_st.peer_id == g_st.default_dst)) {
             /* probe WITH the capability record: the exchange moves the
              * ladder exactly as a LINK frame would, and fills the peer
@@ -1358,9 +1346,8 @@ static uint8_t g_bc_blocks[BC_GROUP * (36 + 8 * BC_FRAME)];
  * (bits 11..4): with several receivers, every one holding CAP_BC_STATS
  * used to reply into the same window and they collided. The named
  * responder is the default destination, if its record declares the
- * capability; 0 = nobody named (unaddressed, or no such record), which
- * is also what every older sender sends -- a receiver then answers as
- * before. */
+ * capability; 0 = nobody named (unaddressed, or no such record), and
+ * then every receiver answers -- right for the one-receiver link. */
 static int bc_stats_dst(void)
 {
     st_link_t l;
@@ -1435,7 +1422,7 @@ static int bc_open_group(void)
         }
         pkt_n = data_encode(bc_reserved(), payload, BC_FRAME, blocks);
         return phy_build_stream(blocks, pkt_n, 1, PKT_TYP_BCAST, g_bc_rung,
-                                BURST_STREAM_RESYNC, TX_FEC_CC);   /* public */
+                                BURST_STREAM_RESYNC, TX_FEC_CC2);
     }
     if (g_bc_src_off >= g_bc_src_len)
         return 0;
@@ -1479,7 +1466,7 @@ static int bc_open_group(void)
     {
         int n = phy_build_stream(blocks, pkt_n, nf, PKT_TYP_BCAST,
                                  g_bc_rung, BURST_STREAM_RESYNC,
-                                 TX_FEC_CC);   /* public: any receiver */
+                                 TX_FEC_CC2);
         if (n > 0) {
             g_bc_block_air += (double)n / 12000.0;
             /* NOT in real time. The block/stats exchange cuts the stream,
@@ -1746,9 +1733,11 @@ static void led_tick(void)
 
 /* Listen where the peer is actually going to transmit.
  *
- * The peer transmits at the rung WE asked it for -- ctl.my_req, the
- * inbound half of the link control word -- so that is the mode to
- * listen for. Two more are kept active alongside it, and both matter:
+ * The peer transmits at the rung WE asked it for -- ctl.req_sent, the
+ * inbound half of the link control word as it last went out (not
+ * ctl.my_req, which a decode re-evaluates before we have said it) --
+ * so that is the mode to listen for. Two more are kept active
+ * alongside it, and both matter:
  *
  *   EXTREME, always. It is rung 0, so it is the bootstrap; it is where
  *   the ladder decays to after RX_STALE_S of silence; and it is what a
@@ -1756,7 +1745,7 @@ static void led_tick(void)
  *   link undiscoverable and unrecoverable exactly when recovery is
  *   needed.
  *
- *   The mode we LAST decoded on. my_req is a request, not an
+ *   The mode we LAST decoded on. The request is a request, not an
  *   observation: the peer only moves once it has received it, so
  *   between our raising the request and the peer acting on it, the peer
  *   is still transmitting at the old mode. Dropping that mode the
@@ -1766,7 +1755,7 @@ static void led_tick(void)
  *   until the peer actually moves (or until it goes stale) costs one
  *   muted-to-active detector during the handover and nothing after.
  *
- * In the settled bootstrap state -- my_req 0, last decode EXTREME --
+ * In the settled bootstrap state -- request 0, last decode EXTREME --
  * this is a single active detector, which is what makes the whole thing
  * fit real time on this part. */
 static int g_last_rx_mode = -1;
@@ -1925,7 +1914,8 @@ static void rx_state_tick(void)
 static void follow_rung(double now)
 {
     int want = 1 << (int)MODE_EXTREME;
-    int i, req = g_st.ctl.my_req;
+    int i, req = g_st.ctl.req_sent;   /* what the peer was TOLD; my_req
+                                         * may already say more */
 
     if (req < 0)
         req = 0;
@@ -1933,11 +1923,9 @@ static void follow_rung(double now)
     if (g_last_rx_mode >= 0 && now - g_last_rx_t < RX_MODE_STALE_S)
         want |= 1 << g_last_rx_mode;
     /* Addressed: a peer we are NOT talking to calls at the rung it holds
-     * for us, which is our stored request for it. Listen there too --
+     * for us, which is the request we last sent it. Listen there too --
      * but only within the part's budget of two detectors outside a walk
-     * (three cost the receiver its real-time margin). Reads the stored
-     * request: ctl_rx_request mutates and is never called on an
-     * inactive entry. */
+     * (three cost the receiver its real-time margin). */
     if (g_st.my_id)
         for (i = 0; i < ST_PEERS; i++) {
             const st_link_t *pl = &g_st.peers[i];
@@ -1945,8 +1933,8 @@ static void follow_rung(double now)
             if (!pl->id || i == g_st.ai || pl->heard_t < 0.0
                 || now - pl->heard_t >= RX_MODE_STALE_S)
                 continue;
-            bit = 1 << (int)ladder_mode(pl->ctl.my_req < 0 ? 0
-                                                           : pl->ctl.my_req);
+            bit = 1 << (int)ladder_mode(pl->ctl.req_sent < 0
+                                            ? 0 : pl->ctl.req_sent);
             for (nb2 = 0, w = want | bit; w; w &= w - 1)
                 nb2++;
             if (nb2 <= 2)
@@ -1993,7 +1981,7 @@ static void follow_rung(double now)
  * the ring until the ISR laps them. */
 #define TAP_FRAME UP_FRAME_LEN(AUDTAP_HDR + 2 * AUDTAP_MAX)
 #define TAP_ROOM (UM_TXQ - UP_FRAME_LEN(1 + ST_MSG_MAX) \
-                  - UP_FRAME_LEN(1)   /* its UP_EVT_MSG_FROM */ \
+                  - UP_FRAME_LEN(UP_MSG_FROM_LEN) /* its MSG_FROM */ \
                   - UP_FRAME_LEN(UP_STATUS_LEN))
 typedef char tap_room_fits_a_frame[(TAP_ROOM >= TAP_FRAME) ? 1 : -1];
 static volatile int g_audio_tap;
@@ -2569,10 +2557,9 @@ int main(void)
             g_beacon.ptt_lead_ms = (uint32_t)ptt_lead_ms(&g_ptt);
             g_beacon.ptt_tail_ms = (uint32_t)ptt_tail_ms(&g_ptt);
             g_beacon.ptt_last_ticks = g_ptt.last_on_ticks;
-            g_beacon.rx_input = RX_INPUT_TAG
-                                | (g_adc_ch == ADC_CHANNEL_ALT ? 1u : 0u);
+            g_beacon.rx_input = g_adc_ch == ADC_CHANNEL_ALT ? 1u : 0u;
             {
-                uint32_t cl = RX_COLOUR_TAG;
+                uint32_t cl = 0;
                 int32_t c16 = 0;
                 for (i = 0; i < 3; i++)
                     if (g_rxs[i] && rxs_coloured(g_rxs[i], i == 2 ? &c16
@@ -2593,20 +2580,18 @@ int main(void)
                 for (i = 0; i < 3; i++)
                     if (g_rxs[i])
                         gated += rxs_gated(g_rxs[i]);
-                g_beacon.rx_gate = RX_GATE_TAG | (g_rx_gate ? 1u : 0u)
+                g_beacon.rx_gate = (g_rx_gate ? 1u : 0u)
                                    | ((g_cs.gate_word >> 30) << 1)
                                    | ((uint32_t)car_bit(g_cap_w - 1u) << 3);
-                g_beacon.rx_gated = RX_GATED_TAG
-                                    | (uint32_t)(gated > 0xFFFFFF ? 0xFFFFFF
-                                                                  : gated);
+                g_beacon.rx_gated = (uint32_t)(gated > 0xFFFFFF ? 0xFFFFFF
+                                                                : gated);
             }
-            g_beacon.rx_state = RX_STATE_TAG | (g_rx_open ? 1u : 0u)
+            g_beacon.rx_state = (g_rx_open ? 1u : 0u)
                                 | ((g_rx_opens & 0xFFu) << 1)
                                 | ((g_rx_resets & 0x7Fu) << 9);
-            g_beacon.bc_held = BC_HELD_TAG | (g_bc_held & 0xFFFFu);
-            g_beacon.rx_dropped = RX_DROPPED_TAG
-                                  | (g_rx_dropped > 0xFFFFu ? 0xFFFFu
-                                                            : g_rx_dropped);
+            g_beacon.bc_held = g_bc_held & 0xFFFFu;
+            g_beacon.rx_dropped = g_rx_dropped > 0xFFFFu ? 0xFFFFu
+                                                         : g_rx_dropped;
             g_host_seen = tud_mounted() && g_host_last_ms
                           && (uint32_t)(g_ms - g_host_last_ms) < HOST_ALIVE_MS;
             led_tick();
@@ -2717,7 +2702,7 @@ int main(void)
                         int n2 = phy_build_stream(bits, pn, 1,
                                                   PKT_TYP_BCSTAT,
                                                   BURST_MIN_RUNG, 0,
-                                                  TX_FEC_CC);
+                                                  TX_FEC_CC2);
                         if (n2 > 0 && g_txs) {
                             tx_begin();     /* FIFO, chanimp, PTT tail */
                             tx_fill(0);
@@ -2793,7 +2778,7 @@ int main(void)
                             == BEACON_BITS
                         && phy_build_stream(g_ident_bits, BEACON_BITS, 1,
                                             PKT_TYP_BEACON, r, 0,
-                                            TX_FEC_CC) > 0
+                                            TX_FEC_CC) > 0   /* article */
                         && g_txs) {
                         uint32_t ki = g_beacon.keyups & 3u;
                         tx_begin();     /* FIFO, chanimp, PTT tail */

@@ -18,7 +18,7 @@ import ofdm_modem  # noqa: E402
 from ofdm_modem import (_read_serial, Parser, encode, MAX_PAYLOAD,  # noqa: E402
                         OfdmModem, CMD_DISCONNECT, _UsbTransport,
                         USBTimeoutError, READER_TIMEOUT_MS, EP_IN, crc16,
-                        to_v1, HDR, CRC_LEN, EVT_STATUS, EVT_MESSAGE)
+                        HDR, EVT_STATUS, EVT_MESSAGE, EVT_MSG_FROM)
 
 PASS = FAIL = 0
 
@@ -230,7 +230,7 @@ def test_reader():
 
 
 def test_crc():
-    """Framing v2 (usb_proto.h): a CRC-16 trailer turns a frame that lost
+    """The framing's CRC-16 trailer (usb_proto.h) turns a frame that lost
     bytes on the way from CORRUPTED into REFUSED. The goodbye bytes are
     pinned in cport/tests/test_usb.c as well: both languages, one wire."""
     check("CRC-16/CCITT-FALSE check value: 123456789 -> 0x29B1",
@@ -254,20 +254,8 @@ def test_crc():
         return s[:at] + s[at + 128:]
     p = Parser()
     out = p.push(holed(frames))
-    check("v2: the holed file part is dropped, all 5 status frames arrive",
+    check("the holed file part is dropped, all 5 status frames arrive",
           [t for t, _ in out] == [EVT_STATUS] * 5 and p.crc_errors >= 1)
-    p = Parser(framing=1)
-    out = p.push(holed([to_v1(f) for f in frames]))
-    check("control, v1: the same hole is delivered as a full-length, "
-          "CORRUPTED part",
-          any(t == EVT_MESSAGE and len(d) == 2172 and d != msg
-              for t, d in out))
-
-    old = encode(0x85, b"legacy") + encode(0x81, b"ok")
-    p = Parser(framing=1)
-    check("framing v1 (old firmware): trailers stripped, frames parse",
-          p.push(to_v1(old)) == [(0x85, b"legacy"), (0x81, b"ok")]
-          and len(to_v1(old)) == len(old) - 2 * CRC_LEN and p.resyncs == 0)
 
     class WriteDev:
         def __init__(self):
@@ -275,12 +263,32 @@ def test_crc():
 
         def write(self, ep, data, timeout):
             self.out.append(bytes(data))
-    for framing, want in ((2, old), (1, to_v1(old))):
-        t = _UsbTransport.__new__(_UsbTransport)
-        t.dev, t.framing = WriteDev(), framing
-        t.write(old)
-        check(f"the transport writes framing-v{framing} bytes to a "
-              f"v{framing} board", t.dev.out == [want])
+    frames = encode(0x85, b"hello") + encode(0x81, b"ok")
+    t = _UsbTransport.__new__(_UsbTransport)
+    t.dev = WriteDev()
+    t.write(frames)
+    check("the transport writes the frames as encoded, trailers and all",
+          t.dev.out == [frames])
+
+
+def test_msg_from():
+    """EVT_MSG_FROM (src, call[10], qth[6]) names the sender; events()
+    folds it into the message, and only into that one. A blank callsign
+    (a sender that declared none) gives the id alone."""
+    m = OfdmModem.__new__(OfdmModem)
+    m.t = RecordingTransport()
+    m.q = deque([(EVT_MSG_FROM, bytes([2]) + b"R9FEU     LO88CA"),
+                 (EVT_MESSAGE, b"\x02hi"),
+                 (EVT_MSG_FROM, bytes([3]) + b" " * 16),
+                 (EVT_MESSAGE, b"\x02yo"),
+                 (EVT_MESSAGE, b"\x02plain")])
+    got = [p for k, p in m.events(timeout=0, poke=False) if k == "message"]
+    check("a declared callsign rides with its message",
+          got[0]["src"] == 2 and got[0].get("call") == "R9FEU"
+          and got[0].get("qth") == "LO88CA" and got[0]["data"] == b"hi")
+    check("an id-only event names no callsign, and nothing leaks forward",
+          got[1]["src"] == 3 and "call" not in got[1]
+          and got[2]["src"] == 0 and "call" not in got[2])
 
 
 def main():
@@ -289,6 +297,7 @@ def main():
     test_disconnect()
     test_reader()
     test_crc()
+    test_msg_from()
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

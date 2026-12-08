@@ -172,7 +172,7 @@ def test_mapping():
     ok = len(b.m.written) == 1
     if ok:
         f = b.m.written[0]
-        # A5 5A type len16 | ptype rung payload | crc16 (framing v2)
+        # A5 5A type len16 | ptype rung payload | crc16
         ok = (f[:2] == b"\xa5\x5a" and f[2] == 0x06
               and f[5] == 0x0F            # OPAQUE, bits 7/6 clear = one-shot
               and f[6] == 0xFF            # let the board choose the rung

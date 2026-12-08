@@ -183,8 +183,8 @@ sets the callsign beacon's identity at attach.
 What it shares with `app.c`, byte for byte, is the application envelope
 --- `magic "FILE:" basename NUL part n_parts data`, with `part` and
 `n_parts` as 16-bit little-endian (magic `0x03`, or `0x04` for a
-whole-file DEFLATE stream; the byte-indexed `0x01`/`0x02` form is still
-received, but its 255-part cap stopped a 68 kB PNG on the two-board
+whole-file DEFLATE stream; the byte-indexed `0x01`/`0x02` form is
+retired, its 255-part cap having stopped a 68 kB PNG on the two-board
 stand) --- so a file sent from a board console is
 received by an `app.c` station and vice versa. Nothing at run time would
 report a mismatch (it would just look like a peer sending garbage), so
@@ -195,15 +195,13 @@ report a mismatch (it would just look like a peer sending garbage), so
 python3 test_board_console.py
 ```
 
-Two board limits it has to respect, because the firmware is built with
-`cport`'s MCU-modest defaults rather than `demoapp`'s:
+Two board limits it has to respect, because the firmware is built
+with MCU-sized buffers rather than `demoapp`'s:
 
-- `ST_MSG_MAX` is **256** on the board against `demoapp`'s 4096, so a
-  part carries ~240 bytes rather than 3000. Part size is not on the
-  wire --- each part is self-delimiting --- so the two ends need not
-  agree, and a board happily receives 3000-byte parts from an `app.c`
-  peer. The limit is **not discoverable**: `up_info_t` does not carry
-  it, so it is a constant here with `--msg-max` to override.
+- `ST_MSG_MAX` is **3328** on the radio boards against `demoapp`'s
+  4096. The console reads the board's value from the INFO reply
+  (`msg_max`) and the peer's from the status frame, and splits files
+  against the smaller; `--msg-max` overrides it downwards.
 - `ST_POOL_SLOTS` is 12 and each queue holds `ST_MAX_MSGS` = 8, so a
   file cannot be dumped into the queue the way `app.c` dumps it. Parts
   are paced against the `q_bulk` depth the board reports twice a

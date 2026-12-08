@@ -166,13 +166,14 @@ int main(void)
         up_info_t in, out2;
         int i;
         memset(&in, 0, sizeof(in));
-        in.proto_ver = 1;
+        in.proto_ver = UP_PROTO_VER;
         in.n_modes = 3;
         in.fw_ver = 0x0104;
         for (i = 0; i < 12; i++)
             in.uid[i] = (uint8_t)(0x10 + i);
         in.caps = UP_CAP_LDPC | UP_CAP_BURST;
         in.sample_rate = 12000;
+        in.msg_max = 3328;
         n = up_encode_info(&in, buf, sizeof(buf));
         reset();
         up_parser_init(&par);
@@ -181,10 +182,12 @@ int main(void)
         check("info payload round trips exactly",
               g_n == 1 && g_f[0].type == UP_RSP_INFO &&
               up_decode_info(g_f[0].data, g_f[0].len, &out2) == 0 &&
-              out2.proto_ver == 1 && out2.n_modes == 3 &&
+              out2.proto_ver == UP_PROTO_VER && out2.n_modes == 3 &&
               out2.fw_ver == 0x0104 && out2.caps == in.caps &&
-              out2.sample_rate == 12000 &&
+              out2.sample_rate == 12000 && out2.msg_max == 3328 &&
               memcmp(out2.uid, in.uid, 12) == 0);
+        check("an INFO one byte short (no msg_max) is refused",
+              up_decode_info(g_f[0].data, UP_INFO_LEN - 1, &out2) == -1);
     }
     {
         up_status_t in, out2;
@@ -250,40 +253,36 @@ int main(void)
               out3.temp_q8 == (int16_t)(37 * 256));
         check("the current rung survives the round trip",
               out3.rung_now == 9);
-        {   /* the record GREW for peer_codecs: a 43-byte frame from a
-             * firmware that predates it must still decode, with the
-             * codec field reading 0 = "never said" rather than being
-             * refused. Same contract temp_q8 and rung_now established. */
+        {   /* every board and host is built from one tree: a status
+             * shorter than UP_STATUS_LEN is refused, never read with
+             * defaults; a LONGER one (fields a later build appended) is
+             * read as far as this build knows */
             up_status_t o43;
-            /* `exact` holds a full frame; its payload truncated to 43
-             * bytes is precisely what a pre-codec firmware would send */
-            check("a 43-byte status decodes, peer_codecs absent",
-                  up_decode_status(exact + UP_HDR_LEN, 43, &o43) == 0
-                  && o43.peer_codecs == 0 && o43.rung_now == 9);
-            /* and the drop counter: present at 46, 0 from a 44-byte
-             * frame (a firmware with no retransmission limit) */
+            uint8_t longer[UP_STATUS_LEN + 4];
+            check("a status one byte short is refused",
+                  up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN - 1,
+                                   &o43) == -1);
+            memcpy(longer, exact + UP_HDR_LEN, UP_STATUS_LEN);
+            memset(longer + UP_STATUS_LEN, 0xEE, 4);
+            check("a longer status is read as far as this build knows",
+                  up_decode_status(longer, sizeof(longer), &o43) == 0
+                  && o43.inter_dropped == 6 && o43.rung_now == 9);
             check("the dropped-message count survives the round trip",
                   up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
                                    &o43) == 0 && o43.dropped == 1234);
-            /* station addressing: three bytes at 46..48, and a 46-byte
-             * frame (a firmware without addressing) reads them as 0 */
+            /* station addressing: three bytes at 46..48 */
             check("station id, destination and active peer round-trip",
                   up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
                                    &o43) == 0 && o43.station_id == 5
                   && o43.dst == 7 && o43.active == 9);
-            check("a 46-byte status decodes, addressing absent = 0",
-                  up_decode_status(exact + UP_HDR_LEN, 46, &o43) == 0
-                  && o43.station_id == 0 && o43.dst == 0 && o43.active == 0
-                  && o43.dropped == 1234);
-            /* bulk delivery: six u16 at 49..60, all or none */
+            /* bulk delivery: six u16 at 49..60 */
             check("bulk delivery counters and progress round-trip",
                   up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
-                                   &o43) == 0 && o43.xfer == 1
+                                   &o43) == 0
                   && o43.bulk_acked == 65535 && o43.bulk_dropped == 2
                   && o43.tx_done == 1600 && o43.tx_len == 3200
                   && o43.rx_done == 400 && o43.rx_len == 3184);
-            /* control / interactive delivery: four u16 at 61..68, all
-             * or none; a 61-byte frame is the firmware before them */
+            /* control / interactive delivery: four u16 at 61..68 */
             check("the channel byte round-trips (reported, receiving, "
                   "carrier)",
                   up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
@@ -292,42 +291,20 @@ int main(void)
                                   | UP_CHAN_CARRIER));
             check("control and interactive delivery counters round-trip",
                   up_decode_status(exact + UP_HDR_LEN, UP_STATUS_LEN,
-                                   &o43) == 0 && o43.msgs == 1
+                                   &o43) == 0
                   && o43.ctl_acked == 3 && o43.ctl_dropped == 4
                   && o43.inter_acked == 65534 && o43.inter_dropped == 6);
-            check("a 61-byte status decodes, message delivery absent",
-                  up_decode_status(exact + UP_HDR_LEN, 61, &o43) == 0
-                  && o43.msgs == 0 && o43.inter_acked == 0
-                  && o43.inter_dropped == 0 && o43.xfer == 1
-                  && o43.rx_len == 3184);
-            check("a 49-byte status decodes, bulk delivery absent",
-                  up_decode_status(exact + UP_HDR_LEN, 49, &o43) == 0
-                  && o43.xfer == 0 && o43.bulk_acked == 0
-                  && o43.tx_len == 0 && o43.rx_len == 0
-                  && o43.active == 9);
-            check("a 44-byte status decodes, dropped absent = 0",
-                  up_decode_status(exact + UP_HDR_LEN, 44, &o43) == 0
-                  && o43.dropped == 0 && o43.rung_now == 9);
         }
-        /* an older firmware's 40-byte status must still decode, with
-         * the temperature reported ABSENT rather than as 0 C */
-        memset(&out3, 0, sizeof(out3));
-        check("a 40-byte status decodes, temperature absent",
-              up_decode_status(g_f[0].data, 40, &out3) == 0 &&
-              out3.temp_q8 == UP_TEMP_NONE
-              && out3.rung_now == UP_RUNG_ABSENT);
-        /* -1 is a legitimate value ("no rung yet") and must not be
-         * confused with the field being missing */
         memset(&out3, 0, sizeof(out3));
         in.rung_now = -1;
         n = up_encode_status(&in, exact, (int)sizeof(exact));
         reset();
         up_parser_init(&par);
         up_parser_push(&par, exact, n, sink, 0);
-        check("rung -1 (none yet) is distinct from the field being absent",
+        check("rung -1 (none yet) survives the round trip",
               g_n == 1 &&
               up_decode_status(g_f[0].data, g_f[0].len, &out3) == 0 &&
-              out3.rung_now == -1 && out3.rung_now != UP_RUNG_ABSENT);
+              out3.rung_now == -1);
     }
 
     /* ---- truncated fixed payloads are refused, not read past ---- */
@@ -383,7 +360,7 @@ int main(void)
               "a short one is refused", ok);
     }
 
-    /* ---- framing v2: the CRC trailer ---- */
+    /* ---- framing: the CRC trailer ---- */
     {
         static const uint8_t goodbye[7] = {
             UP_SYNC0, UP_SYNC1, UP_CMD_DISCONNECT, 0x00, 0x00, 0x0C, 0x49 };
@@ -408,12 +385,12 @@ int main(void)
     }
     {   /* THE FIELD FAILURE: a host lost 128 bytes (two 64-byte packets)
          * at frame offset 64 of a 2172-byte file part, between status
-         * frames. Framing v1 filled the hole from the next frames and
-         * delivered the part corrupted; v2 must drop it and deliver every
-         * status frame. */
-        static uint8_t msg[2172], stream[8192], v1[8192];
+         * frames. The framing before the CRC (2026-12-01) filled the hole
+         * from the next frames and delivered the part corrupted, full
+         * length; the CRC must drop it and deliver every status frame. */
+        static uint8_t msg[2172], stream[8192];
         static const uint8_t st[UP_STATUS_LEN] = { 0 };
-        int i, pos = 0, len_m, ok1, k, statuses, p1 = 0, frames[8], nf = 0;
+        int i, pos = 0, len_m, ok1, k, statuses, frames[8], nf = 0;
         for (i = 0; i < (int)sizeof(msg); i++)
             msg[i] = (uint8_t)(i * 131 + 7);
         for (k = 0; k < 6; k++) {               /* S M S S S S */
@@ -427,20 +404,11 @@ int main(void)
             frames[nf++] = at;
         }
         frames[nf] = pos;
-        /* v1 copy of the same frames, each without its trailer */
-        for (k = 0; k < nf; k++) {
-            int fl = frames[k + 1] - frames[k] - UP_CRC_LEN;
-            memcpy(v1 + p1, stream + frames[k], (size_t)fl);
-            p1 += fl;
-        }
-        /* the hole: 128 bytes at offset 64 of the message frame, in both */
+        /* the hole: 128 bytes at offset 64 of the message frame */
         len_m = frames[1];
         memmove(stream + len_m + 64, stream + len_m + 192,
                 (size_t)(pos - len_m - 192));
         pos -= 128;
-        memmove(v1 + len_m + 64, v1 + len_m + 192,
-                (size_t)(p1 - len_m - 192));
-        p1 -= 128;
 
         reset();
         up_parser_init(&par);
@@ -449,29 +417,8 @@ int main(void)
             statuses += g_f[k].type == UP_EVT_STATUS;
             ok1 &= g_f[k].type != UP_EVT_MESSAGE;
         }
-        check("v2: the holed file part is dropped, all 5 status frames "
+        check("the holed file part is dropped, all 5 status frames "
               "arrive", ok1 && statuses == 5 && par.crc_errors >= 1);
-
-        reset();
-        up_parser_init(&par);
-        par.framing = UP_FRAMING_V1;
-        up_parser_push(&par, v1, p1, sink, 0);
-        for (k = 0, ok1 = 0; k < g_n; k++)
-            if (g_f[k].type == UP_EVT_MESSAGE && g_f[k].len == 2172
-                && memcmp(g_f[k].data, msg, sizeof(msg)) != 0)
-                ok1 = 1;
-        check("control, v1: the same hole is delivered as a full-length, "
-              "CORRUPTED part", ok1);
-    }
-    {   /* old firmware: a v1 frame is the v2 frame without its trailer */
-        n = up_encode(UP_EVT_LOG, "legacy", 6, buf, sizeof(buf));
-        reset();
-        up_parser_init(&par);
-        par.framing = UP_FRAMING_V1;
-        up_parser_push(&par, buf, n - UP_CRC_LEN, sink, 0);
-        check("framing v1 (old firmware) still parses",
-              g_n == 1 && g_f[0].len == 6
-              && memcmp(g_f[0].data, "legacy", 6) == 0 && par.resyncs == 0);
     }
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);

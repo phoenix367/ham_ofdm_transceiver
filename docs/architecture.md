@@ -91,7 +91,7 @@ raw LLRs). System-level improvements are opt-in and live at the link layer:
 |---|---|
 | LLR recalibration (`llr_recal="auto"`) | `LinkStation` |
 | LDPC data coding (`fec="ldpc"`, header ver=2) | caller's choice |
-| Spreading interleaver (`fec="cc2"`, header ver=3): survives dead subcarriers at every frame length | caller's choice; the C station sends it to a peer that declared `CAP_IL2` |
+| Spreading interleaver (`fec="cc2"`, header ver=3): survives dead subcarriers at every frame length | caller's choice; the C stations use it for every frame but the callsign beacon |
 | HARQ chase combining | `LinkStation` |
 | AFC netting | `LinkStation` + `freq_trim_cb` |
 

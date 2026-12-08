@@ -57,9 +57,9 @@ What changes the picture:
   once, which is why the bench primes each direction with a small bulk
   item. The Python station (`station.py`) has no capability exchange, so
   this is always its first contact.
-- **An older peer** reads the CAPS frame (flags 7) as a no-data frame and
-  stays silent. The probe's timeout is forgiven by the rate controller,
-  and after `CAPS_TRIES` (2) the old defaults apply; see
+- **No answer to the probe** (the record or its reply lost): the probe's
+  timeout counts against the ladder like any frame's, and after
+  `CAPS_TRIES` (2) the defaults apply until `CAPS_RETRY_S`; see
   [Capability handshake](#capability-handshake).
 - **Station ids set** ([Addressing](#addressing-several-stations-on-one-channel)):
   - The same exchange runs inside one conversation. A switches its
@@ -71,10 +71,19 @@ What changes the picture:
     record is re-asked after 15 min, and the requests decay as below.
 - **There is nothing to close.** A silent link decays instead.
   - The receiver's own request falls one rung per 45 s without a frame.
+    The decay is charged when the station next builds a frame. Every
+    DECODE re-evaluates the request from the fresh measurement, so the
+    decay starts from what the latest frame supports: a pause costs one
+    rung, and the next pause one rung again. Evaluated only at build, a
+    measurement taken between two of our frames was thrown away with
+    the stale history. A one-sided exchange (A sends every minute, B only
+    acks) then walked A's request down a rung per message: the radio
+    stand read rung 11 at +22.9 dB after one 64.6-s pause (2026-12-09).
   - The sender discounts the peer's last request one rung per 90 s.
   - What the sender picks on its own stays HEARABLE. A board listens on
-    EXTREME plus the mode of the request it last sent (the part has the
-    CPU for two detectors, not three). So the decay, the loss fallback,
+    EXTREME plus the mode of the request it last SENT (`ctl.req_sent`,
+    not the re-evaluated `my_req`, which may say what the peer has not
+    been told; the part has the CPU for two detectors, not three). So the decay, the loss fallback,
     the report cap and the class margin are held at the lowest rung of
     the requested mode, and go to EXTREME only when the controller itself
     says rung 0. A rung-12 request is NORMAL rung 4 from 12 min of
@@ -335,8 +344,9 @@ Measured, B→A chats stalled 70–150 s every 3rd–4th message. A's 1-byte
 rung-11 bitmap acks decoded at B's header and failed the data CRC 5–6
 times in a row, until B's ladder collapsed to EXTREME. In simulation
 (C TX → cheby1-10 @315 Hz → C streaming RX), rung 7 decodes every content
-under both interleavers. Rung 8 does so only under ver 3, and CAPS records
-are always ver 1. The cap costs 0.09 s per ack against rung 11–12.
+under both interleavers. Rung 8 does so only under ver 3, which every
+station frame now uses, so 8 is a candidate the stand has not measured
+yet. The cap costs 0.09 s per ack against rung 11–12.
 
 Data frames are not capped: their failures time out at the sender, and its
 ladder learns from that. The reply-timer budget assumes the capped rung for
@@ -405,13 +415,11 @@ for a reply that comes in about 1 s.
 
 `station.c` (`FLAG_CAPS`). Before this, what the peer could do was
 discovered by failing at it: streaming was learned from a window that
-came back one-eighth acked (`ST_SOFF_NOACK`, then re-probed every
-`PEER_STREAM_RETRY` transfers), the fragment size was sized from *our*
-limits, and `sendfile` fired a bare `LINK` frame just to wake the ladder.
-The record makes it explicit, and it rides on the third impossible
-flag combination — `NO_DATA|LAST|PRIO` = 7 — the same trick that gave
-the burst frames their types, so an older peer reads it as a no-data
-frame and simply does not answer.
+came back one-eighth acked (`ST_SOFF_NOACK`), the fragment size was
+sized from *our* limits, and `sendfile` fired a bare `LINK` frame just
+to wake the ladder. The record makes it explicit, and it rides on the
+third impossible flag combination — `NO_DATA|LAST|PRIO` = 7 — the same
+trick that gave the burst frames their types.
 
 ```
 A -> B   CAPS             A has bulk to send and knows nothing about B
@@ -420,16 +428,19 @@ A -> B   (any frame)      its ack of B's seq is the third leg: B now
                           knows A holds B's record
 ```
 
-Ten bytes: version, capability bits (`stream ext ldpc burst bcast bcstats il2`),
-`msg_max`, `win_max`, pool slots, firmware version, max fragments. It
-goes out at the control rung, and only when there is bulk to carry — a
-chat message gains nothing from the peer's window size. Three things
-the record decides:
+Eleven bytes: version, capability bits (`stream ext ldpc burst bcast bcstats`),
+`msg_max`, `win_max`, pool slots, firmware version, max fragments, the
+rung ceiling and the voice codecs it decodes -- plus, only while the
+station has a callsign set, ten more: its callsign and locator
+(below). A record shorter than eleven bytes is refused; a longer one
+is read as far as the receiver knows. It goes out at the control rung,
+and only when there is bulk to carry — a chat message gains nothing
+from the peer's window size. What the record decides:
 
 - **streaming is declared, not inferred**: a peer that says no is never
-  streamed to (`peer_stream_retry = -1`, which no clean exchange can
-  overturn); a peer that says yes keeps the `NOACK` fallback, because a
-  fade can still forge that signature;
+  streamed to; a peer that says yes keeps the per-transfer `NOACK`
+  fallback, because a fade can still forge that signature (the next
+  transfer streams again);
 - **the window is capped by the peer's `win_max`** at engage;
 - **the message size is the peer's**: the boards report their own
   `ST_MSG_MAX` in the USB INFO reply and the peer's in STATUS, and the
@@ -440,12 +451,35 @@ the record decides:
   for). Both are enforced at every rung decision and at window engage,
   against our own setting and against whatever the peer declared — and
   changing either while the peer is known pushes a refreshed record
-  immediately.
+  immediately;
+- **who the peer is**: its callsign and locator (`CAPS_ID_LEN`, the
+  beacon's 78 bits of callsign and locator values in 10 bytes, under
+  the frame's CRC-16). A beacon carries no station id, so on a channel
+  with several stations nothing else can say which callsign sent a
+  message; the record arrives with the sender's id (the source byte)
+  or, unaddressed, from the one peer. Each peer's is kept with that
+  peer's link, setting or clearing the callsign while the peer is
+  known pushes the record, and the boards report it with every
+  delivered message (`EVT_MSG_FROM`, modem-protocol.md §7.9). A record
+  without it is byte-identical to before (the `test_link` frame-hash
+  pin), and it costs air time only while set: +0.23 s at rung 7, +10 s
+  at EXTREME, where the record is 38 s instead of 28. Since records
+  only go before bulk, a stranger's first chat messages show no
+  callsign; a file or `bulk 8` exchanges the records.
 
-An unanswered probe is *forgiven* by the rate controller — silence
-from an older firmware is a fact about the peer, not the channel — and
-after `CAPS_TRIES` the peer is marked legacy and today's defaults
-apply, re-asked after `CAPS_RETRY_S`. A record older than
+An unanswered probe is a timeout like any other frame's and counts
+against the rate controller: every station answers a record, so the
+silence is the channel's. After `CAPS_TRIES` the peer is marked
+`unanswered` (status `peer_state` 1) and the defaults apply until it is
+re-asked after `CAPS_RETRY_S` — the bound that ends a probe loop on a
+dead link. A probe unanswered while OTHER stations held the channel
+(addressing on, the reply timer's busy rule) is not counted at all,
+neither as a try nor as a loss: the peer could not have answered, and
+counting it marked a stranger busy with a third station `unanswered`
+for five minutes, its capabilities and callsign with it (measured in
+the three-station harness). Until 2026-12-09 the probe was forgiven
+and the verdict was "legacy peer", for builds that predate the
+handshake; there are none now. A record older than
 `CAPS_STALE_S` is re-asked too. The declared streaming bit comes from
 the operator's `burst_stream` knob, **not** from the PHY hooks: a
 streaming receiver leaves `receive_burst` NULL by design.

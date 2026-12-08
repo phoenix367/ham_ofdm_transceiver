@@ -1,6 +1,5 @@
-/* usb_soak: measure the board -> host USB stream for losses.
- * Framing v2 (CRC) boards report lost packets as CRC ERRORS, frames
- * refused whole; a v1 board can only show them as resyncs.
+/* usb_soak: measure the board -> host USB stream for losses. Lost
+ * packets show as CRC ERRORS, frames refused whole.
  *
  *   usb_soak SERIAL SECONDS [TAP_DECIM] [READ_TIMEOUT_MS]
  *
@@ -8,9 +7,8 @@
  * continuous stream of large frames, so almost every read lands
  * mid-frame), reads for SECONDS with the given per-read timeout, and
  * counts what the frame parser saw. A lost packet shows as RESYNCS (the
- * parser hunting for the next sync) and, on framing-v2 firmware, as CRC
- * ERRORS; on v1 firmware also as frames of unknown type. A healthy
- * stream reads 0 everywhere.
+ * parser hunting for the next sync) and as CRC ERRORS. A healthy stream
+ * reads 0 everywhere.
  *
  * OFDM_USB_SYNC_READ=1 selects usb_host.c's old cancelling reader: the
  * A/B that pinned "corrupt compressed stream" on a received file part. */
@@ -31,8 +29,6 @@ static void send(uint8_t type, const void *p, int len)
 {
     uint8_t out[UP_MAX_FRAME];
     int n = up_encode(type, p, len, out, (int)sizeof(out));
-    if (n > 0 && usbh_framing(g_u) < UP_FRAMING_V2)
-        n -= UP_CRC_LEN;                /* old firmware: no trailer */
     if (n > 0 && usbh_write(g_u, out, n) != n)
         fprintf(stderr, "usb write failed\n");
 }
@@ -88,7 +84,6 @@ int main(int argc, char **argv)
     if (!g_u)
         return 1;
     up_parser_init(&p);
-    p.framing = usbh_framing(g_u);
     send(UP_CMD_INFO, 0, 0);
     config(5, decim);                   /* audio_tap */
     t0 = now();
@@ -114,12 +109,11 @@ int main(int argc, char **argv)
     send(UP_CMD_DISCONNECT, 0, 0);
     printf("%s reader, %d ms reads, %d s: %ld bytes in %ld reads (%ld "
            "quiet), %ld frames: %ld audio (%ld B), %ld status, %ld other, "
-           "%ld UNKNOWN; RESYNCS %u; CRC ERRORS %u (framing v%d); "
-           "ring overflow %ld\n",
+           "%ld UNKNOWN; RESYNCS %u; CRC ERRORS %u; ring overflow %ld\n",
            getenv("OFDM_USB_SYNC_READ") ? "old (cancelling)" : "queued",
            tmo, secs, bytes, reads, quiet_reads, g_frames, g_audio,
            g_audio_bytes, g_status, g_other, g_unknown, p.resyncs,
-           p.crc_errors, usbh_framing(g_u), usbh_overflow(g_u));
+           p.crc_errors, usbh_overflow(g_u));
     usbh_close(g_u);
     return 0;
 }

@@ -17,10 +17,10 @@ int tx_frame_len(link_mode_t mode, int pkt_bits_n, mod_type_t mod,
  *   TX_FEC_CC    convolutional code, the article's transpose interleaver
  *   TX_FEC_LDPC  the IRA LDPC data block (not for EXT frames or bursts)
  *   TX_FEC_CC2   convolutional code, the SPREADING interleaver (bits.h):
- *                survives dead subcarriers at every frame length. A
- *                receiver older than ver 3 refuses the header, so send
- *                it only to a peer that declared CAP_IL2 (station.h).
- * 0 and 1 are the values the old `use_ldpc` flag took, unchanged. */
+ *                survives dead subcarriers at every frame length. Every
+ *                link, broadcast and stats frame the stations build;
+ *                TX_FEC_CC stays for the article's own frames (the
+ *                callsign beacon, the golden vectors). */
 #define TX_FEC_CC   0
 #define TX_FEC_LDPC 1
 #define TX_FEC_CC2  2

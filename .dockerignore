@@ -1,0 +1,8 @@
+# The build context is the repository root, but the image needs only
+# these three files (docker/Dockerfile). Everything else -- venv/,
+# results/, the firmware submodules -- would be sent to the daemon for
+# nothing; the checkout is mounted at run time instead (docker/run.sh).
+*
+!bootstrap.sh
+!requirements.txt
+!constraints.txt

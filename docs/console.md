@@ -41,7 +41,7 @@ same layout:
 18:12:41 dbg t=136.1 RX_FAIL      mode=1 (header CRC)                      board log, debug
 ── chat ──────────────────── PgUp/PgDn scroll  Up/Down history  Tab completes ─
 18:12:10 S1: hello from S1, привет!                                        sent: cyan
-18:12:33 peer: Привет от S2: the link works both ways                      received: green
+18:12:33 UB1ABC: Привет от S2: the link works both ways                    received: green
 ── Enter sends  Ctrl-J or Alt-Enter: new line ──────────── 2104 / 4096 bytes ─  a message's size
 > see the log: [Pasted text #1 +41 lines]                                  the input: it grows
   and tell me what you think_                                              upward, 10 rows at most
@@ -56,10 +56,9 @@ same layout:
   - `channel` on the `link` line (USB mode) is the board's own view, from
     the status frame: `TRANSMITTING` (our radio keyed), `RECEIVING` (a
     frame is being decoded), `BUSY` (carrier sense hears something),
-    else `idle`. A board whose firmware predates the report (before
-    2026-12-03) shows `not reported`: the byte was always 0 there, and
-    the console used to read that as `idle` all the time. The plain
-    `status` line prints the same words.
+    else `idle`. A device with no channel to report (the emulator)
+    shows `not reported`, never `idle`. The plain `status` line prints
+    the same words.
   - `peer` is the far station:
     - its callsign and locator, from the newest callsign beacon heard
       (several heard: the newest, plus a count -- `heard` lists them);
@@ -70,9 +69,11 @@ same layout:
       off;
     - on a board, when its last frame arrived.
 
-    A beacon carries no station id, so on a channel with several
-    stations the callsign is the newest one heard, not proven to be the
-    station the link talks to. Until a beacon arrives the line says
+    When the peer's capability record declared a callsign, the line
+    shows that one, marked `declared` -- it IS the station the link
+    talks to. Otherwise: a beacon carries no station id, so on a
+    channel with several stations the callsign is the newest one heard,
+    not proven to be the station the link talks to. Until a beacon arrives the line says
     "unknown": the far station IDs when its operator types `/beacon`,
     or by itself every `beacon_every` (600 s) only if its `beacon_auto`
     is on (default off), and it cannot ID at all without a callsign of
@@ -114,8 +115,19 @@ same layout:
   in yellow. A file logs every part on both ends, the last one included:
   `part k/N delivered` as the peer acknowledges it, `part k/N` as it is
   stored.
-- **Chat.** Sent messages are cyan and received ones green (`#3` when
-  addressing names the sender). Other text is coloured too: files,
+- **Chat.** Sent messages are cyan and received ones green. A received
+  message is labelled with the callsign its sender DECLARED in its
+  capability record (`R9FEU #2`, or `R9FEU` unaddressed); else `#2`
+  when addressing names the sender; else the callsign heard on the
+  channel when it is the only one heard since the console started; else
+  `peer`. A beacon carries no station id, so with two or more callsigns
+  heard only the record can say which one sent a message -- and records
+  are exchanged before bulk traffic only, so a stranger's first chat
+  lines show no callsign until a file or `bulk 8` has gone. Plain output
+  is unchanged. When a second callsign is heard with addressing off,
+  the chat warns in red: several unaddressed stations mix up and lose
+  each other's messages without an error (measured: one of two messages
+  acked and dropped, each sender delivering the other's). Other text is coloured too: files,
   broadcasts and beacons that arrived are green, transfers queued are
   cyan, errors red, and command replies stay plain. A file is a start and
   a verdict in the chat: `queued file ...` then `file ... delivered: ...
@@ -130,8 +142,7 @@ same layout:
     the retransmission limit, refused by the board, or lost with a board
     that restarted). On a terminal that is not UTF-8: `.` `^` `+` `x`.
     The marks come from the station's own counters, the same way file
-    parts do, so they need the 69-byte status frame (firmware of
-    2026-12-03 on); an older board's messages stop at `↑`. `--log`
+    parts do (the 69-byte status frame). `--log`
     writes each change as its own line (`delivered S1: ...`). Plain mode
     prints nothing new.
   - Text from the peer is sanitised: no control character reaches the
@@ -248,7 +259,7 @@ Configuration and diagnostics:
 | `config <key> <val>` | set one, e.g. `rung_ceiling`, `burst_window`, `win_max`, `max_tries` (sends before a message is dropped; 0 = never); every key is in [modem-protocol.md §9](modem-protocol.md) |
 | `debug [on\|off]` | the board's diagnostic event stream + printing (one command does both) |
 | `status` | rung (the next frame's; `last tx N` when it differs), SNR, die temperature, queues, peer capabilities, broadcastfile feed progress |
-| `stats` | frame counters: tx, rx, timeouts, retransmissions, messages dropped at the limit; the USB link's `resyncs` and `crc errors` (both 0 when healthy; a board on framing v1 has no CRC and says so) |
+| `stats` | frame counters: tx, rx, timeouts, retransmissions, messages dropped at the limit; the USB link's `resyncs` and `crc errors` (both 0 when healthy) |
 
 Station addressing (several stations on one channel; [link.md
 "Addressing"](link.md#addressing-several-stations-on-one-channel)):

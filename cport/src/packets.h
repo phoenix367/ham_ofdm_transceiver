@@ -99,4 +99,16 @@ int beacon_pack(const char *call, const char *qth, int mode,
 int beacon_unpack(const uint8_t bits[BEACON_BITS],
                   char call[BEACON_CALL_MAX + 1], char qth[7], int *mode);
 
+/* A station's identity in CALL_QTH_BYTES bytes: the beacon's callsign
+ * (53 bits) and locator (25 bits) values, MSB first, then 2 zero bits --
+ * the beacon's first 78 bits without its mode and CRC-8, because the
+ * frame that carries it has a CRC-16 of its own (the capability record,
+ * station.h). Same rules as beacon_pack; unpack also refuses nonzero pad
+ * bits and an out-of-range value, and returns the callsign trimmed. */
+#define CALL_QTH_BYTES 10
+int call_qth_pack(const char *call, const char *qth,
+                  uint8_t out[CALL_QTH_BYTES]);
+int call_qth_unpack(const uint8_t in[CALL_QTH_BYTES],
+                    char call[BEACON_CALL_MAX + 1], char qth[7]);
+
 #endif /* OFDM_PACKETS_H */

@@ -68,10 +68,7 @@ FREQ_MAX_HZ = 15 * FREQ_STEP_HZ  # +-120 Hz per frame
 # +20 dB link (measured on the two-board stand, 3 of 4 replies).
 # Genuine measurements therefore clamp into codes 1..15 = -22..+6 dB;
 # anything at or below -22 dB caps the peer to rung 0 either way, so the
-# lost code costs nothing. Old peers pack their "no measurement"
-# sentinel into this same code 0, so a patched receiver reads them
-# correctly too, and an unpatched receiver reads code 0 as -24 dB
-# exactly as before.
+# lost code costs nothing.
 LC_SNR_NONE = -99.0
 LC_SNR_NONE_MAX = -90.0    # anything this low means "no measurement"
 
@@ -149,6 +146,14 @@ class LinkController:
         self.peer_req_time = now
         self.peer_report_db = lc.snr_db
         self.consecutive_losses = 0
+        # Re-evaluate the request from this measurement now, not at the
+        # next build: the silence decay is charged at build and decays
+        # from the stored request, so evaluated only there a measurement
+        # taken between two builds was discarded with the stale history
+        # whenever the next build came more than rx_stale_s later, and a
+        # one-sided exchange walked the request down a rung per message.
+        # The silence here is zero, so the decay branch cannot fire.
+        self.rx_request(now)
 
     def filtered_snr(self, now: float = None) -> float:
         """Fade-aware statistic: second-lowest of the recent, non-expired

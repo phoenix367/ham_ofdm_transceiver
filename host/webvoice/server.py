@@ -721,7 +721,7 @@ class Link:
                 if name == "status" and isinstance(p, dict):
                     self.tx_status = p
                     self._bcfree = p.get("bc_free", self._bcfree)
-                    r = p.get("rung_now", p.get("rung"))
+                    r = p.get("rung_now")
                     if r is not None and r >= 0:
                         self.rung = r
                 elif name == "log":

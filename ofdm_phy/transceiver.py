@@ -43,9 +43,9 @@ MAPPERS = {
 HEADER_CODEC = CCLTEBPSK_13
 # fec= argument -> header ver: "cc" the article's convolutional code and
 # transpose interleaver, "ldpc" the IRA LDPC (data block only), "cc2" the
-# convolutional code with the SPREADING interleaver (interleaver.py) -- a
-# frame a receiver older than ver 3 refuses at the header instead of
-# misdecoding. The header itself always uses the transpose.
+# convolutional code with the SPREADING interleaver (interleaver.py),
+# which the C stations use for every link frame; the reproduction keeps
+# the article's "cc". The header itself always uses the transpose.
 FEC_VER = {"cc": 1, "ldpc": 2, "cc2": 3}
 HEADER_MAPPER = BPSKMapper
 

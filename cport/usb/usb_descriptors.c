@@ -42,10 +42,9 @@ static const uint8_t desc_config[] = {
 
     /* The interface is written out rather than built with
      * TUD_VENDOR_DESCRIPTOR, which hardcodes bInterfaceSubClass and
-     * bInterfaceProtocol to zero. usb_desc.h declares 0x4F and 0x01 to
-     * identify this protocol version ON THE WIRE, so that a future
-     * incompatible framing can be told apart by a host before it opens
-     * anything -- and a declared identity that is not actually
+     * bInterfaceProtocol to zero. usb_desc.h declares 0x4F and 0x02 to
+     * identify this protocol ON THE WIRE, so that a host can tell it
+     * from anything else on the test PID before it opens anything -- and a declared identity that is not actually
      * transmitted is worse than no declaration at all. lsusb showed the
      * macro's zeros, which is how this was caught. */
     9, TUSB_DESC_INTERFACE, ITF_VENDOR, 0, 2,

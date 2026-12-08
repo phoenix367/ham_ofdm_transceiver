@@ -134,8 +134,8 @@ class Station(bc.Console):
             self._bc = [now(), pl[0] & 0x0F, bytearray()]
             self.say(f"<< broadcast starting (ptype {pl[0] & 0x0F})")
         elif pl[0] & 0x40:
-            fo = int.from_bytes(pl[1:3], "little") if len(pl) >= 5 else 0
-            lo = int.from_bytes(pl[3:5], "little") if len(pl) >= 5 else 0
+            fo = int.from_bytes(pl[1:3], "little") if len(pl) >= 7 else 0
+            lo = int.from_bytes(pl[3:5], "little") if len(pl) >= 7 else 0
             if self._bc is None:
                 self._bc = [now(), 0, bytearray()]
             t0, ptype, buf = self._bc
@@ -262,7 +262,7 @@ class Stand:
                 time.sleep(2.0)
             if not info:
                 raise RuntimeError(f"board {name} did not answer INFO in {tries} tries")
-            s = Station(m, name, info.get("msg_max", bc.BOARD_MSG_MAX), self.verbose)
+            s = Station(m, name, info["msg_max"], self.verbose)
             s.info = info
             self.st[name] = s
             p = Pump(s)

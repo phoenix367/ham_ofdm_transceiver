@@ -139,8 +139,8 @@ smoke runs can't clobber the reference):
   reassembly buffers) — an urgent message injected mid-bulk arrives ~23 s
   before the bulk completes instead of after it.
 - **Spreading interleaver** (`interleaver.py` `spread_interleave`,
-  `build_frame(fec="cc2")`, header ver=3; C `TX_FEC_CC2`, negotiated by
-  the capability bit `CAP_IL2`). The article's 16-column transpose turns
+  `build_frame(fec="cc2")`, header ver=3; C `TX_FEC_CC2`, every frame
+  the C stations build). The article's 16-column transpose turns
   a dead subcarrier into a contiguous 128-coded-bit hole whenever the row
   count is a multiple of 64, so decoding over an FM radio's sub-audio
   high-pass failed by frame LENGTH, all-or-nothing (QAM16 R1/2 at 57 B,

@@ -12,7 +12,40 @@ Pure NumPy/SciPy, no build step, no packaging.
 ## Commands
 
 Everything runs through the local venv (`./venv/bin/python`); install deps with
-`./venv/bin/pip install -r requirements.txt`.
+`./venv/bin/pip install -r requirements.txt -c constraints.txt`.
+
+- `./bootstrap.sh [--firmware] [--report] [--check] [--hw] [--steps ...]`
+  -- a shell in the BUILD CONTAINER (docker/, Ubuntu 24.04; the checkout
+  mounted at its own path, your uid and groups): builds the image if
+  missing, builds the checkout in it (deps,build; `--check` adds every C
+  suite + the article checks), opens bash. Every terminal that runs it
+  joins the SAME container (`docker/run.sh --session`: one /tmp, so the
+  demo's driver and consoles meet); the last shell out removes it.
+  `--native` sets up the host instead (apt packages, `./venv` pinned by
+  `constraints.txt`, build, check). `docker/run.sh [--hw] [--report]
+  CMD` runs one command in a container of its own. USB (/dev/bus/usb,
+  bind-mounted so a re-enumerated board appears, cgroup rule c 189) is
+  passed by default on Linux hosts, so the consoles reach the boards;
+  `--hw` = all of /dev + host network (probe, flashing). The image has
+  /tmp/.hushlogin: bash.bashrc's sudo hint runs `groups`, which warns
+  about every host gid the image cannot name. Invariants: the apt
+  package lists live ONLY in `bootstrap.sh` (the Dockerfile runs it with
+  `--native` -- without it the script would try to start a container
+  inside the image build); the container's venv is `/opt/venv`, named by
+  `OFDM_VENV`, which `cport/Makefile` reads for `gen_vectors.py` -- a host
+  `./venv` was built against the host's Python and must not be used in
+  there, so inside it is `python ...` where the commands below say
+  `./venv/bin/python`. Build outputs belong to the system that built
+  them: the build step rebuilds `cport/build`/`demoapp/build` when their
+  program does not load (`ldd`), since make sees a host-built binary as up
+  to date. `constraints.txt` is the pip freeze the golden vectors were
+  validated with: regenerating them under it must be byte-identical (it
+  was, on a fresh clone and in the image); a version bump is a change to
+  check that way, not a free upgrade. The image builds the radio firmware
+  byte-identical to the host's (same packaged arm-none-eabi), and the
+  `report` image (mermaid-cli pinned at 11.12.0) re-renders every
+  committed diagram byte-identical. Both scripts run under macOS's bash
+  3.2 (tested in `bash:3.2`): no empty `"${arr[@]}"` under `set -u`.
 
 - `./venv/bin/python experiments/verify_article.py` — the test suite: 44 bit-exact
   checks against worked examples from the article (CRCs, Base38/QTH, conv-code
@@ -131,6 +164,29 @@ tone preamble + two-stage detection).
 
 Cross-module invariants that are easy to break:
 
+- **NO BACKWARD COMPATIBILITY between builds of this project**
+  (2026-12-09). Every board and every host program is built from one
+  tree and updated together, so nothing tolerates an OLDER build: one
+  USB framing (`UP_PROTO_VER` 2, CRC always), status and INFO decoded
+  only at full length (69 / 26 bytes), `EVT_MSG_FROM` always 17 bytes,
+  file envelopes 0x03/0x04 only, capability records >= `CAPS_LEN`, no
+  JTAG beacon field tags, every station frame at header ver 3, no
+  "legacy peer" verdict. Consequence: FLASH BOTH BOARDS AND REBUILD THE
+  CONSOLES TOGETHER -- a console from this tree refuses an older
+  board's status frames. What stays, because it is not version
+  compatibility: the ARTICLE's formats (header ver 1, the transpose,
+  the 90-bit Beacon, CRCs, net key 0 -- every C receiver decodes ver
+  1-3, and the golden vectors are ver 1); real runtime states (a lost
+  or unanswered record, a fade forging NOACK, a peer that declares no
+  streaming, the emulator's missing sensor/channel/transmitter caps,
+  "no status yet"); FORWARD tolerance (longer payloads read as far as
+  known, unknown types and keys ignored -- it costs nothing and keeps
+  experiments cheap); debug A/B switches (`OFDM_USB_SYNC_READ`,
+  `ZC_ANCHOR_LEGACY`); and "legacy" as the name of the stop-and-wait
+  path (`legacy_partial`, `assembly[0]`). Retired numbers are never
+  reused: INFO caps bit 5 (`UP_CAP_ADDR`), record bit 6 (`CAP_IL2`),
+  envelope magics 0x01/0x02. Do not add version shims back: when a
+  format changes, change every side in the same commit.
 - **LLR sign convention: positive = logical 1** (matches BPSK map bit1→+1).
   The Viterbi `EXPECTED_SYMS` (+1 ⇔ bit 1), `descramble` (sign flip), and hard
   decisions (`llr > 0`) all assume it. The article's prose claims the opposite
@@ -209,13 +265,14 @@ Cross-module invariants that are easy to break:
 - Streamed burst windows (`station.c`, `burst_stream = 1`) put a whole
   selective-repeat window in one transmission. Invariants: the packets
   stay byte-identical to per-frame fragments (bit 7 of the sub-header
-  index byte is the only marker), so a peer without streaming still
-  decodes block 0 — that property IS the fallback; a stream carries only
-  full-size fragments, because the receiver derives the message length
-  from the last fragment's own length (`brx.last_len`); the ack request
-  rides on the FIRST block as well as the last, so a peer that cannot
-  follow the stream still replies and the sender falls back by bitmap
-  (`ST_SOFF_NOACK`) instead of by timeout. Every timeout of a streamed
+  index byte is the only marker), so a receiver whose walk fails after
+  block 0 still holds block 0 — that property IS the fallback; a stream
+  carries only full-size fragments, because the receiver derives the
+  message length from the last fragment's own length (`brx.last_len`);
+  the ack request rides on the FIRST block as well as the last, so a
+  walk that fails after block 0 (or loses the last block) still gets a
+  bitmap back and the sender falls back by bitmap (`ST_SOFF_NOACK`)
+  instead of by timeout. Every timeout of a streamed
   window is a strike even the forgiven first one — forgiveness is about
   not poisoning the rate controller, not about the evidence. Two
   receivers continue a burst differently: `rxd_receive_burst` re-runs the
@@ -227,18 +284,23 @@ Cross-module invariants that are easy to break:
   measured ~12 s hole that ate the peer's next burst and produced an
   endless retransmit loop). The stop signal is the ack-request bit on the
   burst's last block, "set AND not the first block of this stream"
-  (the first carries it too, for peers that cannot stream), plus a
+  (the first carries it too, for walks that fail), plus a
   consecutive-failure bound for when that last block is itself lost.
 - The CAPABILITY HANDSHAKE (`station.c` `FLAG_CAPS` = flags 7, the third
   impossible combination) declares what a peer can do instead of
   discovering it by failing. Invariants: the record goes out only when
   BULK is waiting and nothing is in flight (`caps_probe_wanted`); an
-  unanswered probe is FORGIVEN by the rate controller (`caps_inflight`
-  in the timeout path) -- silence is a fact about an older peer, not the
-  channel -- and after `CAPS_TRIES` the peer is `legacy` and the old
-  defaults apply; a declared "no stream" sets `peer_stream_retry = -1`,
-  which `rto_sample`'s optimistic reset and the engage re-probe both
-  respect (do not reset it to 0 anywhere). `CAP_STREAM` is advertised
+  unanswered probe is a TIMEOUT like any frame's, charged to the rate
+  controller (every station answers a record, so the silence is the
+  channel's) -- forgiven only by the busy rule below -- and after
+  `CAPS_TRIES` the peer is `unanswered` (status `peer_state` 1) and the
+  defaults apply until `CAPS_RETRY_S`, which is what ends a probe loop
+  on a dead link. Until 2026-12-09 the probe was forgiven and the
+  verdict was "legacy peer": that was compatibility with builds that
+  predate the handshake, removed with the rest (see NO BACKWARD
+  COMPATIBILITY). A record shorter than `CAPS_LEN` (11) is refused. A
+  peer whose record lacks CAP_STREAM is never streamed to (the engage
+  test reads the record; nothing is remembered). `CAP_STREAM` is advertised
   from the `burst_stream` KNOB, never from `phy.receive_burst`: the
   streaming receivers (demoapp, firmware) leave that hook NULL by
   design and the first version masked on it -- smoke test went 5 -> 29
@@ -259,7 +321,27 @@ Cross-module invariants that are easy to break:
   station.c). Requests go through `st_rx_request()` for the same
   reason. A config change while the peer is known sets
   `caps_reply_due` so the refreshed record is pushed rather than
-  waiting for the next transfer.
+  waiting for the next transfer. The record also carries the station's
+  CALLSIGN (bytes 11-20, `CAPS_ID_LEN`, `station_set_ident`; the
+  beacon's call+qth values, `call_qth_pack`) ONLY while one is set --
+  a beacon carries no station id, and on the virtual channel three
+  stations' messages all read `peer`; the record is what ties a
+  callsign to the sender, per peer in `st_caps_t` (so `link_save`
+  carries it), reported to hosts in `EVT_MSG_FROM` (17 bytes pushed
+  with EVERY message: src, call[10], qth[6], blank = none declared).
+  Unset, the
+  record is byte-identical (the frame-hash pin did not move); set, it
+  is +10 s at EXTREME, so do not make it unconditional. The reply
+  budget assumes the long form (`reply_len_guess`). And a probe
+  unanswered while OTHER stations held the channel (addressing on,
+  busy > reply air + `ST_BUSY_FORGIVE_S`) is NOT a `caps_tries` try and
+  not a ladder loss: counting it marked a stranger busy with a third
+  station `unanswered` for `CAPS_RETRY_S` -- `test_caps_ident` fails
+  without that rule. Cost
+  +1024 B of the radio image (132320 B, 1248 B into sector 1) and
+  160 B of SRAM4 (`g_st` 63496 B, 2 kB left); the compatibility
+  removal then took 664 B and 72 B back (131656 B -- text 131224 +
+  data 432 -- 584 B into sector 1; `g_st` 63424 B).
 - The radio boards hold 3328-byte messages (`-DST_MSG_MAX=3328`,
   `-DBURST_STREAM_MAX=16` in radiofw). Placement: `g_st` (~63 kB with
   the addressing peer table; 2.5 kB of SRAM4 left)
@@ -289,12 +371,16 @@ Cross-module invariants that are easy to break:
   still splits conservatively (window 8): the caps handshake is
   triggered BY that transfer, so its record arrives too late to size
   it -- prime with any small bulk item when it matters.
-- `ST_SOFF_NOACK` is the ONLY streaming failure that is a peer property,
-  and the only one remembered across transfers (`peer_stream_ok`,
-  re-probed after `PEER_STREAM_RETRY`). `ST_SOFF_TIMEOUT`/`ST_SOFF_BUILD`
-  describe the channel and local buffers and must stay per-transfer — a
-  fading channel raises TIMEOUT against a peer that streams fine, so
-  making it sticky would kill streaming on a capable link.
+- Every streaming verdict (`ST_SOFF_NOACK`/`TIMEOUT`/`BUILD`) is PER
+  TRANSFER: the next transfer streams again. A TIMEOUT is the channel
+  (a fading channel raises it against a peer that streams fine, so
+  making it sticky would kill streaming on a capable link), and a NOACK
+  is a walk that failed after block 0, which a fade forges as well. The
+  cross-transfer NOACK memory (`peer_stream_ok`, `PEER_STREAM_RETRY`)
+  existed for peers built without a streaming receiver and went with
+  the compatibility code (2026-12-09); what a peer cannot do it
+  DECLARES (no CAP_STREAM in its record). Cost of a walk that keeps
+  failing: two windows per transfer instead of two per eight.
 - The burst window (`btx.win`) is fixed at engage: min(ceiling, buffer
   cap, fragment count), clipped by `BURST_WIN_MAX_AIR_S`. Do NOT add
   dynamic resizing — it was implemented and reverted: halving the window
@@ -319,10 +405,11 @@ Cross-module invariants that are easy to break:
   teaching it). `test_link` "rto per mode" fails on a shared estimate.
 - File transfers are DEFLATEd whole before splitting into parts
   (`demoapp/app.c`, magic 0x04 vs 0x03; the part index and count are
-  16-bit LE — the byte-indexed 0x01/0x02 envelope is still RECEIVED
-  but its 255-part cap refused a 68 kB PNG over USB at ~230 B/part,
-  and both consoles + `test_board_console.py` moved together because
-  nothing at run time reports an envelope mismatch) — per-part
+  16-bit LE — the byte-indexed 0x01/0x02 envelope is RETIRED, neither
+  sent nor received (its 255-part cap refused a 68 kB PNG over USB at
+  ~230 B/part), and both consoles + `test_board_console.py` move
+  together because nothing at run time reports an envelope mismatch) —
+  per-part
   compression would throw the ratio away. Compression lives in the app, not `cport/`, so
   the C port stays dependency-free; an MCU build swaps zlib for
   miniz/heatshrink. Measured 2.82x on a 14 KB config file, which is
@@ -581,7 +668,8 @@ Cross-module invariants that are easy to break:
   retransmission 8.4 s later. A host replay with `interf_rx` HIDES it:
   it keeps NORMAL active from sample 0, NORMAL's finder notches first and
   EXTREME survives. On the board the receiver of a no-data ack has
-  nothing to send, and `my_req` (which `follow_rung` follows) moves only
+  nothing to send, and the request `follow_rung` follows (`my_req`
+  then, `ctl.req_sent` since 2026-12-09) moves only
   when the station BUILDS a frame (`st_rx_request`), so it listened on
   EXTREME alone through the second frame -- replay a back-to-back
   failure with EXTREME alone. `test_stream` "an EXTREME frame 0.58 s
@@ -676,10 +764,24 @@ Cross-module invariants that are easy to break:
     the ack-cap test's chat became one frame (54 -> 20 B: a longer chat
     now bursts, and that test is about the stop-and-wait ack; the
     interactive-burst station change itself moves nothing -- the pin is
-    the same with it disabled). A station change
-    that moves it changed unaddressed behaviour -- deliberate or not,
-    say which; add new tests AFTER the pin line, or the hash moves for
-    no behavioural reason.
+    the same with it disabled) -- and three deliberate moves with the
+    compatibility removal (2026-12-09): de8bae4b / 830 (an unanswered
+    record probe is now a ladder loss, which changes the records-lost
+    case of `test_caps`, and the hand-driven stream-memory test runs
+    with `caps_disabled`), 9d4fe5b6 / 824 (CAP_IL2 gone from every
+    record's flags byte, and the il2 test -- before the pin -- became
+    one ver-3 transfer instead of two), c99103d0 / 815 (the
+    stream-memory test rewritten: five engagements instead of up to
+    ten) -- and d3725efb / 815 since a decode re-evaluates the request
+    (same day, deliberate): in `test_caps`'s transfer and the
+    interactive-burst chat case a station hears a +24.7 dB frame and
+    then a stream whose blocks read 0 dB before it next builds; the
+    request now climbs to 12 at that decode and the blocks hold it at 9
+    (keep margin), where evaluated only at the build it climbed from 0
+    to 8 (up margin) -- 23 frames carry request 9 or go at rung 9. A
+    station change that moves it changed unaddressed behaviour --
+    deliberate or not, say which; add new tests AFTER the pin line, or
+    the hash moves for no behavioural reason.
   * Destination = header CRC seed (`0xFF ^ key ^ h(dst)`, h = *0x9D,
     for DATA/EXT_DATA/BCSTAT only); the decoder picks the seed by the
     typ bits it reads, so tries per header are unchanged. Source = a
@@ -774,7 +876,10 @@ Cross-module invariants that are easy to break:
     copies they replaced), 88 B since the chat delivery marks' status
     fields (130984 B). The channel byte (below) overflowed it by 112 B,
     so the linker region is now bank-1 sectors 0-1 (256 KB,
-    `stm32h743_flash.ld`): 131184 B, 112 B into sector 1. `ab_flash`
+    `stm32h743_flash.ld`): 131184 B, 112 B into sector 1; 132320 B with
+    the callsign in the capability record, 131656 B after the
+    compatibility removal (2026-12-09), 131696 B with the request
+    as sent (`req_sent`, same day). `ab_flash`
     erases whatever the ELF covers, so flashing is unchanged;
     `backup-flash`/`restore-flash` still handle sector 0 alone -- the
     board's ORIGINAL firmware, which fitted in it.
@@ -1121,8 +1226,8 @@ Cross-module invariants that are easy to break:
     the peer is a stranger (`caps_kick`): same ladder movement as a
     LINK frame, and the record is filled before release, so `status`
     answers "who is out there" mid-broadcast and bcastfile warns if
-    the known peer never declared CAP_BCAST (legacy peers fall back to
-    a plain LINK probe). The hold ALSO engages when the default rung is
+    the known peer never declared CAP_BCAST (a peer that left the
+    probes `unanswered` gets a plain LINK probe). The hold ALSO engages when the default rung is
     a DECAYED memory (ctl_diag req_age_s > 90 on entry AND on release):
     the staleness decay walks a remembered rung 12 down one rung per
     90 s of silence, and an operator 10 minutes after the last exchange
@@ -1181,9 +1286,7 @@ Cross-module invariants that are easy to break:
   * BLOCK STATS (CAP_BC_STATS in the capability record): when the
     sender HOLDS a peer record with the bit, the stream is cut into
     ~45 s blocks, each ended by an EOB marker -- a dataless
-    single-frame group (SYNC, dlen 0, no EOS), which an old receiver
-    appends zero bytes for and walks past, so the wire stays
-    backward-compatible. The sender then PAUSES for a reply window and
+    single-frame group (SYNC, dlen 0, no EOS). The sender then PAUSES for a reply window and
     the receiver answers with typ BCSTAT (frames ok, lost, SNR,
     desired rung); the sender logs it and RE-RUNGS the next groups --
     legal because every group re-announces its geometry. Invariants
@@ -1303,11 +1406,10 @@ Cross-module invariants that are easy to break:
   internal pull both ways). Both channels are preselected (PCSEL) and
   timed (SMPR1/SMPR2) at init, and the tick switches SQR1 between
   conversions only with ADSTART clear, so a switch is one register
-  write. The beacon is read BY LENGTH: a field appended to `beacon_t`
-  reads as whatever follows the struct on an older image, so
-  `rx_input` carries a tag (0x5258xxxx) and `radio_beacon.py` says "not
-  reported" without it -- tag any future appended field the same way.
-  Verified on board1: channel 16 / 3 applied, distinct noise on each.
+  write. `beacon_t` is append-only and `radio_beacon.py`'s FIELDS
+  mirror it; the image and the reader come from one tree, so fields
+  carry no version tags (the 0x52xx tags that told an older image's
+  trailing memory from a field were removed 2026-12-09). Verified on board1: channel 16 / 3 applied, distinct noise on each.
 - The radio MIC output is DAC channel 2 (PA5), written with channel 1
   in ONE DHR12RD store (`DAC_OUT`) at every DAC site -- tick, lead,
   underrun, init and the mid-rail park -- so the two pins never
@@ -1541,7 +1643,8 @@ Cross-module invariants that are easy to break:
   the wire: both boards idle on EXTREME alone (one detector), and after
   the ladder climbed to my_req 9/7 they listen on NORMAL+EXTREME, with
   cap_overruns 0 throughout. The other half of the contract is the
-  SENDER's: `my_req` moves only when the station builds a frame, so a
+  SENDER's: the request a board listens on (`ctl.req_sent`, the one it
+  last SENT) moves only when the station builds a frame, so a
   silent receiver keeps listening on its last request's mode while the
   sender's view of that request decays one rung per 90 s. Every rung
   the sender picks on its own -- that decay, the 2-loss drop, the cap
@@ -1685,8 +1788,10 @@ Cross-module invariants that are easy to break:
   with every counter healthy on both boards.
 - SPREADING INTERLEAVER, header ver 3. Twins: `interleaver.py`
   `spread_interleave` (float/fixed `fec="cc2"`) and C
-  `spread_interleave_u8` (`TX_FEC_CC2`). The article's transpose stays
-  the default and the only interleaver the article checks see.
+  `spread_interleave_u8` (`TX_FEC_CC2`). The C stations build EVERY
+  link, broadcast and BCSTAT frame with it; the article's transpose
+  stays the Python default, the only interleaver the article checks
+  see, and the callsign beacon's (the article's own packet).
   * Why: the transpose turns a dead subcarrier into a CONTIGUOUS
     128-coded-bit hole whenever R = n_syms*mu is a multiple of 64 (a
     50 %-dense window at R % 64 == 32). Over an FM radio's sub-audio
@@ -1700,18 +1805,21 @@ Cross-module invariants that are easy to break:
   * Cost: 491, and transpose-then-LCG, were worse. At most ~0.1 dB on
     the article's synthetic channel at QPSK R1/2 (pooled p ~0.01; the
     fresh replication alone was n.s.).
-  * Signalling: `fec` = ver - 1 everywhere in C, so 0/1 keep the old
-    `use_ldpc` meaning. Receivers refuse any other ver (old firmware
-    refuses ver 3 at the header rather than misdecoding).
-  * When it is used: only to a peer that declared `CAP_IL2` (bit 6),
-    via `station_tx_fec()`, which the firmware and demo-app build
-    callbacks consult. CAPS frames are ALWAYS ver 1 (`building_caps`,
-    the record a stranger or a downgraded peer must read), and so are
-    broadcasts and BCSTAT (public).
-  * Consequence: a link runs ver 1 until its first caps exchange.
+  * Signalling: `fec` = ver - 1 everywhere in C (1 = LDPC). Every C
+    receiver still decodes ver 1-3 -- the golden vectors and the
+    article's frames are ver 1 -- and refuses any other ver.
+  * When it is used: always, by the build callbacks (`usb_radio_main.c`
+    `phy_build`/`phy_build_burst`, `demoapp/app.c` the same), and by
+    the broadcast group and BCSTAT builds. It was negotiated through a
+    record bit (`CAP_IL2`, bit 6, RETIRED -- never reuse it) with CAPS
+    frames, broadcasts and BCSTAT held at ver 1 for older builds, until
+    2026-12-09. The broadcast harnesses (`bcrepro`, `bcsoak`, `bcfade`,
+    `burstrepro`) build ver 3 as the firmware does: 6/6, 720/720,
+    adaptive 5316 vs fixed 4107 B (4865 / 4012 at ver 1, one seed).
   * Regressions: `test_stream` "dead carriers" (cheby1 SOS from
     gen_vectors; ver 1 must FAIL as the control, ver 3 must decode);
-    `test_rx`/`test_bits` goldens; `test_link` "il2".
+    `test_rx`/`test_bits` goldens; `test_link` "ver 3 link" (the whole
+    exchange, records included, through the real builder).
 - ACK RUNG CAP (`station.h` `ST_ACK_RUNG_MAX` = 7, Python
   `ACK_RUNG_MAX`). No-data acks, bitmap acks and CAPS records go at
   min(control rung, 7). Data frames are not capped.
@@ -1723,7 +1831,9 @@ Cross-module invariants that are easy to break:
   * Measured: B->A stalls of 70-150 s every 3rd-4th message, ending
     only when B's ladder fell to EXTREME.
   * Rung 7 decodes every content under both interleavers. Rung 8 is
-    clean only under ver 3, and CAPS records are ver 1.
+    clean only under ver 3 -- which every frame now uses, CAPS records
+    included, so 8 is a candidate; it stays 7 until the stand measures
+    it.
   * Do not raise the cap to "rung - 1 for margin": the control class
     already does that, and it is the wrong kind of margin.
   * The reply budget assumes the capped rung for an ack reply. An
@@ -1795,8 +1905,8 @@ Cross-module invariants that are easy to break:
     transfers into a stale partial with the same n and fragment size,
     which is exactly what equal-size file parts look like.
   * Hosts: an `EVT_LOG` "message dropped: ..." line is sent even with
-    `diag_stream` off, and the status frame grew to 46 bytes for
-    `dropped` (u16 at 44, absent = 0). "Queues empty, nothing pending"
+    `diag_stream` off, and the status frame carries `dropped` (u16 at
+    44). "Queues empty, nothing pending"
     no longer implies "delivered". Check `dropped`.
 - `rto_backoff` is reset by any CLEAN exchange, not only by one that
   produces a usable timing sample. `rto_sample` was its only reset and
@@ -1885,6 +1995,28 @@ Cross-module invariants that are easy to break:
   the parity trace pins it (three asks at one instant, one answer).
   Any state a getter mutates must be idempotent -- prefer charging
   against a marker over recomputing from an event timestamp.
+  * A DECODE RE-EVALUATES THE REQUEST (`ctl_on_rx_frame` /
+    `on_rx_frame` call it; the silence there is zero, so the decay
+    cannot fire). The decay is still charged only at build, but it now
+    starts from what the latest frame supports. Evaluated only at
+    build, a measurement taken between two of our frames was thrown
+    away with the stale history whenever the next build came > 45 s
+    later, so a one-sided exchange (A sends a message a minute, B only
+    acks) walked A's request down a rung per message. Measured on the
+    stand (2026-12-09): `my_req` 11 after one 64.6-s pause, B's ack read
+    at +22.9 dB. A pause still costs one rung -- that is the decay --
+    but never two. Pinned by the parity trace (the one-sided case: 11,
+    not 10) and `test_link` "request as sent" (12, 11, 11; the old
+    controller gives 12, 11, 10).
+  * So `my_req` can now say what the peer has NOT been told. The peer
+    transmits at `ctl.req_sent` (set in `st_rx_request`, the only path
+    a request takes to the wire, ceiling applied), and that is what
+    `follow_rung` listens for, for the active peer and the table's.
+    Following `my_req` would switch a detector on for a request still
+    unsent, for up to `RX_MODE_STALE_S` in the one-sided case -- a
+    third detector, which the part cannot afford. The beacon's
+    `my_req` field reports `req_sent`. +40 B of the radio image
+    (131696 B); `g_st` is unchanged (the int fills padding).
 - `make sanitize-ship` runs the suites at the SHIPPING geometries
   (3328 radio, 4096 demoapp) as well as the default 256. UBSan catches
   an out-of-bounds index at any size, but ASan only sees an underflow
@@ -1950,10 +2082,7 @@ Cross-module invariants that are easy to break:
   as 19-second EXTREME acks on a +20 dB wire. A peer that has really
   gone away is still caught by the request's staleness decay (1 rung
   per 90 s), which is the mechanism that was doing the real work all
-  along. Backward compatible in both directions: an old sender's
-  sentinel lands in the same code 0 (so a patched receiver fixes the
-  exchange unilaterally), and an old receiver reads code 0 exactly as
-  it always did.
+  along.
 - The DIE TEMPERATURE (`src/temp.h`, in the status frame) is read on
   **ADC3**, not the audio converter: on this part VSENSE is bonded to
   ADC3_INP18 (VBAT/4 on INP17, VREFINT on INP19) and ADC1/2 cannot
@@ -1977,9 +2106,11 @@ Cross-module invariants that are easy to break:
   `UP_HDR_LEN + 40`, `up_encode` refused the frame, and the boards
   stopped pushing STATUS ALTOGETHER while INFO, commands and
   enumeration still worked -- it looks like a wedged firmware and is
-  arithmetic. `test_usb.c` now pins the exact fit, the one-byte-short
-  refusal, and that a 40-byte status still decodes with the
-  temperature ABSENT rather than 0 C.
+  arithmetic. `test_usb.c` pins the exact fit and the one-byte-short
+  refusal on BOTH sides: the encoder's buffer, and the decoders, which
+  refuse a status shorter than `UP_STATUS_LEN` (69) and read a longer
+  one as far as they know. `UP_TEMP_NONE` stays: the emulator has no
+  sensor.
 - CHANNEL DEBUG MODE (`cport/src/chanimp.c`, keys `chan_snr` /
   `chan_fade` / `chan_delay`, UP_CFG 12-14): the board impairs its OWN
   transmit samples on the way into the DAC FIFO -- AWGN at a set SNR
@@ -2020,10 +2151,11 @@ Cross-module invariants that are easy to break:
   what made it look like a board-side problem. Same rule for
   `USB_MSG_CAP` in `demoapp/app.c` vs `ST_MSG_MAX`.
 - The host must NEVER CANCEL A BULK IN TRANSFER THAT MAY HOLD DATA
-  (`demoapp/usb_host.c`, modem-protocol.md §4.2). Framing v1 had no
-  checksum, so lost bytes did not drop a frame, they CORRUPTED one: the
-  parser filled the hole from the following frames. FRAMING v2
-  (`bInterfaceProtocol` = INFO `proto_ver` = 2) appends a CRC-16/CCITT-FALSE
+  (`demoapp/usb_host.c`, modem-protocol.md §4.2). The first framing had
+  no checksum, so lost bytes did not drop a frame, they CORRUPTED one:
+  the parser filled the hole from the following frames. The framing
+  (`bInterfaceProtocol` = INFO `proto_ver` = `UP_PROTO_VER` = 2) appends
+  a CRC-16/CCITT-FALSE
   (`up_crc16`, Python `crc16` = `binascii.crc_hqx(.., 0xFFFF)`) over type,
   len and payload. Invariants:
   * A bad CRC slips ONE byte, never the declared length. The header may
@@ -2031,13 +2163,13 @@ Cross-module invariants that are easy to break:
     `crc_errors` counts the refusals.
   * Size every frame buffer with `UP_FRAME_LEN(n)`. `UP_HDR_LEN + n` is
     two bytes short (the status-frame lesson again).
-  * The hosts speak v1 AND v2, chosen by the descriptor at open. They
-    always encode v2 and strip the trailer for a v1 board: the C console
-    and `usb_soak` in `usb_send_frame`, Python in `_UsbTransport.write`
-    (`to_v1`), so the bridges' raw `t.write(encode(..))` work unchanged.
+  * The hosts open only an interface whose protocol is 2 (that is also
+    the guard against other 1209:0001 devices); there is no v1 path
+    left on either side (removed 2026-12-09 -- the boards reported
+    framing v2 since 2026-12-01).
   * Both suites pin the goodbye `A5 5A 07 00 00 0C 49` and re-enact the
-    field failure: v2 drops the holed part and delivers every status
-    frame, and v1, as the control, delivers it corrupted.
+    field failure: the holed part is dropped and every status frame
+    arrives.
   * Cost: +64 B of the radio image (130304 of the 131072-B sector 0).
 - BULK DELIVERY REPORT (status frame bytes 49-60, `UP_STATUS_LEN` 61, 69 since the chat marks;
   `station.stats.msgs_acked[3]` / `msgs_dropped[3]`,
@@ -2058,14 +2190,15 @@ Cross-module invariants that are easy to break:
     paths and the drop.
   * The receiver's length is an upper bound (n x fragment) until a
     burst's last fragment arrives, and 0 for stop-and-wait.
-  * Absent from older firmware all or none (`xfer` = 0, Python
-    `"xfer": None`); the console then says delivery cannot be seen.
+  * Always present (a status shorter than `UP_STATUS_LEN` is refused);
+    the console's transfer view says "no report yet" only until the
+    first status frame.
   * Cost: +512 B of the radio image, 130816 of the 131072-B sector 0:
     256 B left.
   * The frame hash pin is unchanged.
   * CHAT DELIVERY MARKS (2026-12-03): the same report for the other two
     classes -- `ctl_acked`/`ctl_dropped`/`inter_acked`/`inter_dropped`
-    at status bytes 61-68 (`msgs` decoded flag, Python `"msgs"`), and
+    at status bytes 61-68 (Python `"msgs"`), and
     the console's full-screen view marks every sent chat line `◷` queued
     / `↑` on the air / `✓` delivered / `✗` failed (`tui_msg(..., mark)`
     returns an id, `tui_msg_state` moves it; `app.c` `mq_*`). Queued ->

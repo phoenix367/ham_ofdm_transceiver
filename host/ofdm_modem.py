@@ -41,11 +41,11 @@ from collections import deque
 VID = 0x1209          # pid.codes
 PID = 0x0001          # TEST pid -- see cport/src/usb_desc.h
 EP_OUT, EP_IN = 0x01, 0x81
-# bInterfaceProtocol = the framing version (usb_desc.h). 2: every frame
-# ends with a CRC-16 trailer; 1: the firmware before it. Both are spoken
-# (_UsbTransport.framing), so the tools work with boards not yet
-# reflashed -- they just get no protection from those.
-IF_PROTOCOLS = (1, 2)
+# bInterfaceProtocol = the framing version (usb_desc.h, UP_PROTO_VER):
+# every frame ends with a CRC-16 trailer. Boards and hosts are built
+# from one tree, so there is one version; anything else on the shared
+# test PID is not this modem.
+IF_PROTOCOL = 2
 
 SYNC = b"\xA5\x5A"
 HDR = 5
@@ -66,14 +66,15 @@ CRC_LEN = 2
 
 CMD_INFO, CMD_SUBMIT, CMD_CONFIG, CMD_PING, CMD_RESET = 1, 2, 3, 4, 5
 CMD_DISCONNECT = 7     # the host program is closing; no payload
-# station addressing (UP_CAP_ADDR): submit to a named station, list peers
+# station addressing: submit to a named station, list peers
 CMD_SUBMIT_TO, CMD_PEERS = 8, 9
 RSP_INFO, EVT_MESSAGE, EVT_STATUS, EVT_DIAG, RSP_PONG, EVT_LOG, EVT_AUDIO = (
     0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87)
-# EVT_MSG_FROM (src:u8) rides immediately before the EVT_MESSAGE it names;
-# events() folds it into that message as "src"
+# EVT_MSG_FROM (src:u8 call[10] qth[6], 17 B) rides immediately before
+# every EVT_MESSAGE; events() folds it into that message as "src" and,
+# when the sender's capability record declared a callsign, "call"/"qth"
 EVT_MSG_FROM, EVT_PEERS = 0x89, 0x8A
-UP_CAP_ADDR = 1 << 5
+# INFO caps bit 5 is retired (it was UP_CAP_ADDR); do not reuse it
 PEER_ENTRY_LEN = 12
 # CALLSIGN BEACON (UP_CAP_BEACON): set the identity (op 0: call[10]
 # qth[6], space-padded) or key one beacon now (op 1: rung, 0xFF = the
@@ -188,22 +189,11 @@ def crc16(data, crc=0xFFFF):
 
 
 def encode(type_, payload=b""):
-    """One framing-v2 frame (with its CRC). For a v1 board the transport
-    strips the trailer (to_v1)."""
+    """One frame, CRC trailer included."""
     if len(payload) > MAX_PAYLOAD:
         raise ValueError(f"payload {len(payload)} > {MAX_PAYLOAD}")
     body = bytes([type_]) + struct.pack("<H", len(payload)) + payload
     return SYNC + body + struct.pack("<H", crc16(body))
-
-
-def to_v1(data):
-    """v2 frames -> v1: each frame without its trailer (old firmware)."""
-    out, off = bytearray(), 0
-    while off + HDR <= len(data):
-        n = struct.unpack_from("<H", data, off + 3)[0]
-        out += data[off:off + HDR + n]
-        off += HDR + n + CRC_LEN
-    return bytes(out)
 
 
 class Parser:
@@ -214,11 +204,10 @@ class Parser:
     rather than assumed to arrive one per read.
     """
 
-    def __init__(self, framing=2):
+    def __init__(self):
         self.buf = bytearray()
         self.resyncs = 0
-        self.crc_errors = 0     # frames refused for their CRC (framing 2)
-        self.framing = framing
+        self.crc_errors = 0     # frames refused for their CRC
 
     def push(self, data):
         self.buf += data
@@ -233,11 +222,11 @@ class Parser:
             n = struct.unpack_from("<H", self.buf, 3)[0]
             if n > MAX_PAYLOAD:
                 del self.buf[0]; self.resyncs += 1; continue
-            tail = CRC_LEN if self.framing >= 2 else 0
+            tail = CRC_LEN
             if len(self.buf) < HDR + n + tail:
                 return out
-            if tail and (crc16(bytes(self.buf[2:HDR + n]))
-                         != struct.unpack_from("<H", self.buf, HDR + n)[0]):
+            if (crc16(bytes(self.buf[2:HDR + n]))
+                    != struct.unpack_from("<H", self.buf, HDR + n)[0]):
                 # a corrupted frame or a false header: drop ONE byte and
                 # hunt on, so a real frame inside the span is still found
                 self.crc_errors += 1
@@ -246,18 +235,25 @@ class Parser:
             del self.buf[:HDR + n + tail]
 
 
+INFO_LEN = 26        # usb_proto.h UP_INFO_LEN
+STATUS_LEN = 69      # usb_proto.h UP_STATUS_LEN
+
+
+# Every board and host is built from one tree: a payload shorter than its
+# layout is refused (None), never read with defaults; a LONGER one -- a
+# field a later build appended -- is read as far as this layout goes.
 def decode_info(p):
-    if len(p) < 24:
+    if len(p) < INFO_LEN:
         return None
     ver, nmodes, fw = p[0], p[1], struct.unpack_from("<H", p, 2)[0]
     uid = p[4:16]
     caps, rate = struct.unpack_from("<II", p, 16)
-    # msg_max: the station's ST_MSG_MAX; an older firmware omits it
-    msg_max = struct.unpack_from("<H", p, 24)[0] if len(p) >= 26 else 256
+    # msg_max: the station's ST_MSG_MAX
+    msg_max = struct.unpack_from("<H", p, 24)[0]
     return {"proto_ver": ver, "n_modes": nmodes,
             "fw": f"{fw >> 8}.{fw & 0xFF}",
             "serial": uid.hex().upper(), "caps": caps, "sample_rate": rate,
-            "msg_max": msg_max or 256}
+            "msg_max": msg_max}
 
 
 def decode_audio(p):
@@ -273,80 +269,60 @@ def decode_audio(p):
 
 
 def decode_status(p):
-    if len(p) < 32:
+    if len(p) < STATUS_LEN:
         return None
     rung, snr_q8, tx, rx, to, rt = struct.unpack_from("<iiIIII", p, 0)
     qc, qi, qb = struct.unpack_from("<HHH", p, 24)
-    d = {"rung": rung, "snr_db": snr_q8 / 256.0, "tx": tx, "rx": rx,
-         "timeouts": to, "retransmissions": rt,
-         "queues": (qc, qi, qb),
-         # byte 30, the channel (usb_proto.h UP_CHAN_*): "busy" stays the
-         # carrier bit; "chan" is None from a firmware that does not
-         # report it (bit 7 clear -- the byte was always 0 before)
-         "busy": bool(p[30] & 0x01),
-         "chan": ({"carrier": bool(p[30] & 0x01), "tx": bool(p[30] & 0x02),
-                   "rx": bool(p[30] & 0x04)} if p[30] & 0x80 else None),
-         "pending": bool(p[31]),
-         # the peer's declared capabilities (capability handshake):
-         # peer_state 0 unknown, 1 legacy, 2 held, 3 held + confirmed
-         "peer_state": 0, "peer_caps": 0, "peer_msg_max": 0,
-         "peer_win_max": 0,
-         # free bytes in the board's broadcast source buffer -- the
-         # chunk-pacing signal a broadcastfile feeds against. It was
-         # never decoded here, so board_console.py's pacing loop read
-         # a default of 0 and the command fed nothing, forever.
-         "bc_free": 0,
-         # die temperature in C, or None when the board has no reading
-         # (older firmware, emulator, a part whose calibration words
-         # did not check out). None, not a number: 0 is a plausible
-         # temperature and must not stand in for "no sensor".
-         "temp_c": None, "rung_now": None, "peer_codecs": 0,
-         # messages abandoned at the retransmission limit; 0 from a
-         # firmware that predates the limit (it never dropped one)
-         "dropped": 0}
-    if len(p) >= 40:
-        d["peer_state"], d["peer_caps"] = p[32], p[33]
-        d["peer_msg_max"] = struct.unpack_from("<H", p, 34)[0]
-        d["peer_win_max"] = p[36]
-        d["peer_max_rung1"] = p[37]
-        d["bc_free"] = struct.unpack_from("<H", p, 38)[0]
-    if len(p) >= 42:
-        q8 = struct.unpack_from("<h", p, 40)[0]
-        d["temp_c"] = None if q8 == -32768 else q8 / 256.0
-    if len(p) >= 44:
+    q8 = struct.unpack_from("<h", p, 40)[0]
+    a, dr, td, tl, rd, rl = struct.unpack_from("<6H", p, 49)
+    ca, cd, ia, idr = struct.unpack_from("<4H", p, 61)
+    return {
+        "rung": rung, "snr_db": snr_q8 / 256.0, "tx": tx, "rx": rx,
+        "timeouts": to, "retransmissions": rt,
+        "queues": (qc, qi, qb),
+        # byte 30, the channel (usb_proto.h UP_CHAN_*): "busy" stays the
+        # carrier bit; "chan" is None when the station has no channel to
+        # report (bit 7 clear: the emulator, the host builds)
+        "busy": bool(p[30] & 0x01),
+        "chan": ({"carrier": bool(p[30] & 0x01), "tx": bool(p[30] & 0x02),
+                  "rx": bool(p[30] & 0x04)} if p[30] & 0x80 else None),
+        "pending": bool(p[31]),
+        # the peer's declared capabilities (capability handshake):
+        # peer_state 0 unknown, 1 no answer to our probes, 2 held,
+        # 3 held + confirmed
+        "peer_state": p[32], "peer_caps": p[33],
+        "peer_msg_max": struct.unpack_from("<H", p, 34)[0],
+        "peer_win_max": p[36], "peer_max_rung1": p[37],
+        # free bytes in the board's broadcast source buffer -- the
+        # chunk-pacing signal a broadcastfile feeds against
+        "bc_free": struct.unpack_from("<H", p, 38)[0],
+        # die temperature in C, or None when the board has no reading
+        # (the emulator, a part whose calibration words did not check
+        # out). None, not a number: 0 is a plausible temperature and
+        # must not stand in for "no sensor".
+        "temp_c": None if q8 == -32768 else q8 / 256.0,
+        # the rung the NEXT frame would use, as opposed to "rung" above
+        # which is the last one transmitted. -1 = none yet.
+        "rung_now": struct.unpack_from("<b", p, 42)[0],
         # what the PEER declared it can decode (station.h CODEC_*).
         # 0 = never said, which is not "supports none".
-        d["peer_codecs"] = p[43]
-    if len(p) >= 46:
-        d["dropped"] = struct.unpack_from("<H", p, 44)[0]
-    # station addressing: this board's id, its default destination (whose
-    # record the peer_* fields describe) and the station it is talking to
-    # now; 0 when off or from an older firmware
-    d["station_id"] = p[46] if len(p) >= 49 else 0
-    d["dst"] = p[47] if len(p) >= 49 else 0
-    d["active"] = p[48] if len(p) >= 49 else 0
-    # bulk delivery (usb_proto.h): None from a firmware that predates it.
-    # acked/dropped WRAP at 2^16 -- take differences mod 65536. tx/rx are
-    # (bytes done, length) of the bulk message being sent / received;
-    # length 0 = none (rx: or a stop-and-wait transfer, which has none).
-    d["xfer"] = None
-    if len(p) >= 61:
-        a, dr, td, tl, rd, rl = struct.unpack_from("<6H", p, 49)
-        d["xfer"] = {"bulk_acked": a, "bulk_dropped": dr,
-                     "tx": (td, tl), "rx": (rd, rl)}
-    # control / interactive delivery, the bulk pair's twins (wrapping
-    # u16): None from a firmware that predates them
-    d["msgs"] = None
-    if len(p) >= 69:
-        ca, cd, ia, idr = struct.unpack_from("<4H", p, 61)
-        d["msgs"] = {"ctl_acked": ca, "ctl_dropped": cd,
-                     "inter_acked": ia, "inter_dropped": idr}
-    if len(p) >= 43:
-        # the rung the NEXT frame would use, as opposed to "rung" above
-        # which is the last one transmitted. -1 = none yet; None here
-        # means the firmware predates the field.
-        d["rung_now"] = struct.unpack_from("<b", p, 42)[0]
-    return d
+        "peer_codecs": p[43],
+        # messages abandoned at the retransmission limit
+        "dropped": struct.unpack_from("<H", p, 44)[0],
+        # station addressing: this board's id, its default destination
+        # (whose record the peer_* fields describe) and the station it
+        # is talking to now; 0 when off
+        "station_id": p[46], "dst": p[47], "active": p[48],
+        # bulk delivery (usb_proto.h): acked/dropped WRAP at 2^16 -- take
+        # differences mod 65536. tx/rx are (bytes done, length) of the
+        # bulk message being sent / received; length 0 = none (rx: or a
+        # stop-and-wait transfer, which has none).
+        "xfer": {"bulk_acked": a, "bulk_dropped": dr,
+                 "tx": (td, tl), "rx": (rd, rl)},
+        # control / interactive delivery, the bulk pair's twins
+        "msgs": {"ctl_acked": ca, "ctl_dropped": cd,
+                 "inter_acked": ia, "inter_dropped": idr},
+    }
 
 
 class _PipeTransport:
@@ -395,8 +371,10 @@ WRITE_TIMEOUT_MS = 5000
 # timeout and DISCARDS what was transferred -- on top of the host
 # controller losing packets on the cancel, which is what corrupted a file
 # part in the C console (128 bytes gone at a packet boundary). The
-# framing has no checksum: lost bytes do not drop a frame, the parser
-# fills the hole from the next frames and delivers it corrupted.
+# framing then had no checksum: lost bytes did not drop a frame, the
+# parser filled the hole from the next frames and delivered it
+# corrupted. The CRC refuses such a frame now; the reader keeps it from
+# happening.
 #
 # So a reader thread reads ONE PACKET per transfer with a timeout longer
 # than any healthy silence (the board pushes status every 0.5 s and
@@ -486,13 +464,13 @@ class _UsbTransport:
                                      idProduct=PID))
         # bInterfaceProtocol is the framing version on the wire: a
         # device with another value is a stranger on the shared test
-        # PID, or a modem whose framing this driver cannot parse.
-        # Either is told apart HERE, not by decoding garbage.
+        # PID, or firmware from another build. Either is told apart
+        # HERE, not by decoding garbage.
         strangers = [d for d in matches
-                     if _if_protocol(d) not in IF_PROTOCOLS]
+                     if _if_protocol(d) != IF_PROTOCOL]
         for d in strangers:
             print(f"skipping 1209:0001 device with interface protocol "
-                  f"{_if_protocol(d)} (this driver speaks {IF_PROTOCOLS})",
+                  f"{_if_protocol(d)} (this driver speaks {IF_PROTOCOL})",
                   file=sys.stderr)
         matches = [d for d in matches if d not in strangers]
         if not matches:
@@ -519,11 +497,6 @@ class _UsbTransport:
                 "(or serial= from Python). "
                 f"Found: {have}")
         self.dev = matches[0]
-        self.framing = _if_protocol(self.dev)
-        if self.framing < 2:
-            print("this board's firmware predates the frame CRC (USB "
-                  "framing v1): a lost USB packet corrupts a message "
-                  "instead of dropping it -- reflash it", file=sys.stderr)
         try:
             self.dev.set_configuration()
             usb.util.claim_interface(self.dev, 0)
@@ -636,8 +609,6 @@ class _UsbTransport:
         return n
 
     def write(self, data):
-        if self.framing < 2:
-            data = to_v1(data)          # old firmware: no trailers
         try:
             self.dev.write(EP_OUT, data, timeout=WRITE_TIMEOUT_MS)
             self.write_failed = False
@@ -703,8 +674,7 @@ class _UsbTransport:
 class OfdmModem:
     def __init__(self, serial=None, emulate=None):
         self.t = _PipeTransport(emulate) if emulate else _UsbTransport(serial)
-        # the emulator is built from the same usb_proto.c: framing 2
-        self.parser = Parser(framing=getattr(self.t, "framing", 2))
+        self.parser = Parser()
         self.q = deque()
         self.lock = threading.Lock()
 
@@ -811,15 +781,26 @@ class OfdmModem:
             t, p = self.q.popleft()
             name = TYPE_NAME.get(t, f"0x{t:02x}")
             if t == EVT_MSG_FROM:
-                # the board pushes it together with the message it names
-                self._next_src = p[0] if p else 0
+                # the board pushes it with every message, just before it;
+                # a blank callsign means the sender declared none
+                if len(p) >= 17:
+                    call = p[1:11].decode("ascii", "replace").strip()
+                    self._next_src = p[0]
+                    self._next_ident = (
+                        (call, p[11:17].decode("ascii", "replace"))
+                        if call else None)
                 continue
             if t == EVT_STATUS:
                 yield name, decode_status(p)
             elif t == EVT_MESSAGE:
-                yield name, {"qos": p[0], "data": p[1:],
-                             "src": getattr(self, "_next_src", 0)}
+                msg = {"qos": p[0], "data": p[1:],
+                       "src": getattr(self, "_next_src", 0)}
+                ident = getattr(self, "_next_ident", None)
+                if ident:
+                    msg["call"], msg["qth"] = ident
+                yield name, msg
                 self._next_src = 0
+                self._next_ident = None
             elif t == EVT_PEERS:
                 yield name, decode_peers(p)
             elif t == EVT_BEACON:

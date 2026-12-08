@@ -341,11 +341,14 @@ the first run, p ≈ 0.01. 491 has less of that cost but gives back much of
 the dead-carrier and fading gain. Reproduce with
 `experiments/interleaver_ab.py`.
 
-ver 3 is **opt-in**:
-- the float and fixed models build it with `fec="cc2"`, C with
+Who uses which:
+- the float and fixed models build ver 3 with `fec="cc2"`, C with
   `TX_FEC_CC2`;
-- the station sends it only to a peer that declared `CAP_IL2`, never in a
-  CAPS frame or a broadcast;
+- the C stations (boards and demo app) build EVERY link, record,
+  broadcast and stats frame as ver 3; only the callsign beacon, the
+  article's own packet, stays ver 1 (until 2026-12-09 ver 3 was
+  negotiated per link through a record bit, `CAP_IL2`, now retired);
+- every C receiver decodes ver 1-3;
 - the article reproduction and its checks still see only the transpose.
 
 ## Transmit chain

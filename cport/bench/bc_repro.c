@@ -89,7 +89,7 @@ static int bc_open_group(void)
     g_tx_total = 0;
     g_txs = txs_open(ladder_mode(RUNG), blocks, pkt_n, nf, PKT_TYP_BCAST,
                      ladder_mod(RUNG), ladder_spd(RUNG), BURST_STREAM_RESYNC,
-                     0, &g_tx_total);
+                     TX_FEC_CC2, &g_tx_total);
     printf("  group: %d frames, pkt_n %d, %d samples (rung %d, mode %d)\n",
            nf, pkt_n, g_tx_total, RUNG, (int)ladder_mode(RUNG));
     return g_txs ? g_tx_total : -1;

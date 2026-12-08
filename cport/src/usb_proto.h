@@ -52,12 +52,11 @@
  * With the CRC such a frame is dropped and counted (`crc_errors`), and
  * the frames after it still arrive.
  *
- * A v1 frame is the v2 frame without its last UP_CRC_LEN bytes, which is
- * how a host still talks to firmware that predates this: encode v2,
- * strip the trailer, and run its parser with framing = 1. */
+ * Every board and host is built from one tree: there is no other
+ * framing, and a device reporting another bInterfaceProtocol is not
+ * this modem. */
 #define UP_CRC_LEN 2
-#define UP_FRAMING_V1 1
-#define UP_FRAMING_V2 2
+#define UP_PROTO_VER 2
 /* bytes on the wire for an n-byte payload: size EVERY frame buffer with
  * this, never UP_HDR_LEN + n (that is one CRC short) */
 #define UP_FRAME_LEN(n) (UP_HDR_LEN + (n) + UP_CRC_LEN)
@@ -87,7 +86,7 @@ enum {
                             * the "host attached" indication at once
                             * instead of after HOST_ALIVE_MS of missed
                             * pings; changes no station state. */
-    /* STATION ADDRESSING (UP_CAP_ADDR; docs/link.md "Addressing") */
+    /* STATION ADDRESSING (docs/link.md "Addressing") */
     UP_CMD_SUBMIT_TO = 0x08, /* dst:u8, qos:u8, data[] -- SUBMIT to a
                             * named station (1..254). Refused (a log
                             * line) when addressing is off or dst is
@@ -124,11 +123,14 @@ enum {
                             * payload = reassembled data bytes as they
                             * decode -- STREAMED, the host stores or
                             * prints them; gaps are never repaired. */
-    UP_EVT_MSG_FROM = 0x89, /* src:u8 -- the station the NEXT
-                            * UP_EVT_MESSAGE came from (addressing on).
-                            * Always pushed together with that message,
-                            * never alone; a host that ignores it still
-                            * gets every message. */
+    UP_EVT_MSG_FROM = 0x89, /* src:u8 call[10] qth[6] -- the station
+                            * the NEXT UP_EVT_MESSAGE came from: its id
+                            * (0 = addressing off) and the callsign and
+                            * locator its capability record declared
+                            * (ASCII, space-padded as in UP_EVT_BEACON;
+                            * all blank = none declared). Pushed with
+                            * EVERY message, immediately before it,
+                            * never alone. */
     UP_EVT_BEACON  = 0x8B, /* a callsign beacon was heard: rung:u8 (the
                             * rung it was sent at, 0xFF unknown),
                             * snr_q8:i16le, mode:u8 (the packet's mode
@@ -145,6 +147,7 @@ enum {
 };
 
 #define UP_BEACON_EVT_LEN (4 + UP_BEACON_CALL_LEN + 6)   /* 20 */
+#define UP_MSG_FROM_LEN (1 + UP_BEACON_CALL_LEN + 6)     /* 17 */
 #define UP_PEER_ENTRY_LEN 12
 #define UP_PEERS_MAX 16        /* bound for decoders; a station has fewer */
 
@@ -260,25 +263,27 @@ enum {
 /* --- payload layouts, all little-endian, all fixed size ------------- */
 
 typedef struct {
-    uint8_t  proto_ver;      /* this protocol's version, 1 */
+    uint8_t  proto_ver;      /* UP_PROTO_VER (2) */
     uint8_t  n_modes;        /* 3 */
     uint16_t fw_ver;         /* (major<<8)|minor */
     uint8_t  uid[12];        /* STM32 96-bit unique ID, as read */
     uint32_t caps;           /* UP_CAP_* */
     uint32_t sample_rate;    /* 12000 */
     uint16_t msg_max;        /* the station's ST_MSG_MAX: the largest
-                              * message SUBMIT accepts (0 from an older
-                              * firmware: assume 256) */
+                              * message SUBMIT accepts */
 } up_info_t;
+
+/* Wire size of the INFO payload; a shorter one is refused, a longer one
+ * (fields appended by a later build) is read as far as this */
+#define UP_INFO_LEN 26
 
 #define UP_CAP_LDPC       (1u << 0)
 #define UP_CAP_EXT_FRAMES (1u << 1)
 #define UP_CAP_BURST      (1u << 2)
 #define UP_CAP_AUDIO_TAP  (1u << 3)
 #define UP_CAP_BCAST      (1u << 4)
-#define UP_CAP_ADDR       (1u << 5)  /* station addressing: SUBMIT_TO,
-                                      * PEERS, MSG_FROM, config keys
-                                      * station_id / peer */
+/* bit 5 is RETIRED (it was UP_CAP_ADDR, "the station can address",
+ * set by every build); do not reuse it */
 #define UP_CAP_BEACON     (1u << 6)  /* callsign beacon: CMD_BEACON,
                                       * EVT_BEACON, keys 28-30 */
 
@@ -291,42 +296,34 @@ typedef struct {
                               * UP_CHAN_* bits; 0 = not reported */
     uint8_t  pending;        /* a frame awaiting acknowledgement */
     /* what the PEER declared in the capability handshake (station.h
-     * FLAG_CAPS). peer_state: 0 unknown, 1 legacy (never answered),
-     * 2 record held, 3 record held and ours confirmed. Absent from an
-     * older firmware's status frame; decoders default it to 0. */
+     * FLAG_CAPS). peer_state: 0 unknown, 1 no answer to our probes
+     * (defaults until CAPS_RETRY_S), 2 record held, 3 record held and
+     * ours confirmed. */
     uint8_t  peer_state, peer_caps;
     uint16_t peer_msg_max;
     uint8_t  peer_win_max;
     uint8_t  peer_max_rung1; /* peer's declared rung ceiling + 1; 0 =
-                              * unspecified (an older record) */
+                              * no ceiling declared, or no record */
     uint16_t bc_free;        /* free bytes in the broadcast source
                               * buffer (chunked broadcastfile pacing) */
     int8_t   rung_now;       /* the rung the next frame would go out at,
                               * as opposed to `rung` above, which is the
                               * last one actually TRANSMITTED and may be
-                              * hours old. -1 = no rung yet,
-                              * UP_RUNG_ABSENT = older firmware did not
-                              * send the field at all. */
+                              * hours old. -1 = no rung yet. */
     int16_t  temp_q8;        /* die temperature, degrees C in Q8, from
                               * the part's internal sensor (src/temp.h).
                               * UP_TEMP_NONE when there is no sensor:
                               * every host build, and a board whose
-                              * calibration words did not check out.
-                              * Absent from an older firmware's frame;
-                              * decoders default it to UP_TEMP_NONE. */
+                              * calibration words did not check out. */
     uint8_t  peer_codecs;    /* CODEC_* the PEER declared it can decode
                               * (station.h). 0 = it never said, which is
-                              * NOT "supports none": a peer predating the
-                              * field, or one whose host never called
-                              * config("codecs", ...). A sender chooses a
-                              * codec from this; what it does about 0 is
-                              * its own policy. Absent from an older
-                              * firmware's frame; decoders default 0. */
+                              * NOT "supports none": its host never
+                              * called config("codecs", ...). A sender
+                              * chooses a codec from this; what it does
+                              * about 0 is its own policy. */
     uint16_t dropped;        /* messages abandoned at the retransmission
-                              * limit (UP_CFG_MAX_TRIES), saturating.
-                              * Absent from an older firmware's frame --
-                              * which never dropped one: decode as 0. */
-    /* station addressing; 0 when off, and from an older firmware */
+                              * limit (UP_CFG_MAX_TRIES), saturating. */
+    /* station addressing; 0 when off */
     uint8_t  station_id;     /* this station's id */
     uint8_t  dst;            /* default destination (UP_CFG_PEER); the
                               * peer_* fields above describe ITS record */
@@ -334,9 +331,7 @@ typedef struct {
     /* BULK DELIVERY. The queue depth above drops when a message starts
      * transmitting, not when it arrives, so a host could not tell a file
      * part delivered from one in flight -- nor the last part from a
-     * finished file. All six are absent from an older firmware's frame:
-     * decoders then clear `xfer` (and the fields). */
-    uint8_t  xfer;           /* decoded only: 1 = the fields below were sent */
+     * finished file. */
     uint16_t bulk_acked;     /* bulk messages the peer acknowledged WHOLE;
                               * WRAPS at 2^16 -- hosts take differences */
     uint16_t bulk_dropped;   /* bulk messages given up on (stats.dropped's
@@ -352,17 +347,15 @@ typedef struct {
      * so a host can show each chat (interactive) or control message as
      * delivered or failed the way it shows file parts -- a FIFO of what
      * it submitted, retired one per counter step, each class sent in
-     * queue order one message at a time. Absent from an older
-     * firmware's frame, all four or none: decoders then clear `msgs`. */
-    uint8_t  msgs;           /* decoded only: 1 = the four below were sent */
+     * queue order one message at a time. */
     uint16_t ctl_acked, ctl_dropped;     /* wrap at 2^16, like bulk_* */
     uint16_t inter_acked, inter_dropped;
 } up_status_t;
 
-/* Status byte 30 (`busy`): the channel as the board sees it. It was
- * reserved and always 0 -- the console read that as "idle" forever --
- * so a firmware that reports it sets UP_CHAN_VALID, and 0 means "not
- * reported", never "idle". */
+/* Status byte 30 (`busy`): the channel as the board sees it. A station
+ * with a channel to sense (the radio firmware) sets UP_CHAN_VALID; the
+ * emulator and the host builds have none and leave the byte 0, which
+ * means "not reported", never "idle". */
 #define UP_CHAN_CARRIER 0x01  /* carrier sense: something is on the air */
 #define UP_CHAN_TX      0x02  /* our own transmitter is keyed */
 #define UP_CHAN_RX      0x04  /* a frame is being received (a decoder is
@@ -373,7 +366,8 @@ typedef struct {
 /* "no reading" -- must equal TEMP_Q8_NONE in src/temp.h */
 #define UP_TEMP_NONE ((int16_t)-32768)
 
-/* Wire size of the status payload. It GROWS as fields are appended, so
+/* Wire size of the status payload. Decoders refuse a shorter one and
+ * read a longer one as far as this. It GROWS as fields are appended, so
  * every buffer that must hold one is sized from this and never from a
  * literal: the temperature field turned a hardcoded `out[UP_HDR_LEN +
  * 40]` (today UP_FRAME_LEN(40)) in usb_modem.c into a buffer two bytes too small, up_encode
@@ -381,9 +375,6 @@ typedef struct {
  * enumeration and commands all still worked, which is what made it
  * look like a firmware hang rather than an arithmetic slip. */
 #define UP_STATUS_LEN 69
-
-/* the status frame carried no rung_now (firmware older than this field) */
-#define UP_RUNG_ABSENT ((int8_t)-128)
 
 /* --- encoding ------------------------------------------------------- */
 
@@ -423,13 +414,12 @@ typedef struct {
     uint32_t resyncs;        /* bytes dropped hunting for a sync -- 0 on a
                               * healthy link; a rising count means the
                               * stream lost alignment */
-    uint32_t crc_errors;     /* frames refused for their CRC (v2) -- 0 on
-                              * a healthy link; each is a frame that a v1
-                              * parser would have delivered corrupted */
-    int framing;             /* UP_FRAMING_V2 (the default) or _V1 */
+    uint32_t crc_errors;     /* frames refused for their CRC -- 0 on a
+                              * healthy link; each is a frame that a
+                              * parser without the CRC would have
+                              * delivered corrupted */
 } up_parser_t;
 
-/* framing UP_FRAMING_V2; set p->framing = UP_FRAMING_V1 for old firmware */
 void up_parser_init(up_parser_t *p);
 
 /* Feed n bytes; cb is called once per complete frame. Returns the

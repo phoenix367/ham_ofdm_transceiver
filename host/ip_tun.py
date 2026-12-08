@@ -83,10 +83,7 @@ class Tunnel:
 
     # -- what the board is doing ---------------------------------------
     def rung(self):
-        r = self.status.get("rung_now")
-        if r is None:
-            r = self.status.get("rung", -1)
-        return r
+        return self.status.get("rung_now", -1)
 
     def air_time(self, n):
         return estimate_air_time(self.rung(), n)

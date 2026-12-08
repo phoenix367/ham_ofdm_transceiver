@@ -56,6 +56,12 @@ clean.
 key-ups 7, last (ms cs floor): 138040 13911 3837 ...
 ```
 
+- `my_req` is the request this board last SENT (`ctl.req_sent`), which
+  is what the peer transmits at and what `listening` follows. A board
+  that heard the peer after a pause may already want a higher rung
+  (the console's `we ask`); it says so with its next frame. A board
+  that sent after a pause of more than 45 s asks one rung lower: that
+  is the inbound-silence decay, and the next exchange restores it.
 - `rx_decodes` counts every decoded block, burst blocks included --
   a receiver of one 8-block stream shows 8 more decodes than the
   sender shows frames. `bursts: starts N blocks M misses 0` is a

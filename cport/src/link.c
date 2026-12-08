@@ -83,6 +83,19 @@ void ctl_on_rx_frame(link_ctl_t *c, double snr_db, const lc_word_t *lc,
     c->peer_req_time = now;
     c->peer_report_db = lc->snr_db;
     c->consecutive_losses = 0;
+    /* Re-evaluate the request from this measurement NOW, not at the next
+     * build. The silence decay (ctl_rx_request) is charged when the
+     * station builds a frame, and it decays from my_req: evaluated only
+     * there, a measurement that arrived between two builds was thrown
+     * away with the stale history whenever the next build came more than
+     * RX_STALE_S later -- so a one-sided exchange (A sends every minute,
+     * B only acks) walked A's request down one rung per message on a
+     * channel it measured at +22.9 dB (the radio stand, 2026-12-09: rung
+     * 11 after one 64.6-s pause, and nothing could bring it back but a
+     * frame of A's within 45 s of hearing B). Here the silence is zero,
+     * so the decay branch cannot fire; a later pause costs one rung below
+     * what the latest measurement supports, never more. */
+    (void)ctl_rx_request(c, now);
 }
 
 double ctl_filtered_snr(const link_ctl_t *c, double now)

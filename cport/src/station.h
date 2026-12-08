@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include "link.h"
+#include "packets.h"
 
 #define QOS_CONTROL 0
 #define QOS_INTERACTIVE 1
@@ -66,22 +67,26 @@
  *   A -> B  (any frame)     A's ack of B's seq is the third leg: B now
  *                           knows A holds B's record
  *
- * An older peer reads flags 7 as no-data (it ignores the payload and
- * does not reply), so the probe is FORGIVEN by the rate controller and
- * after CAPS_TRIES the peer is assumed legacy and today's defaults
- * apply -- the fallback property streaming already relied on. */
+ * An unanswered probe is a timeout like any other frame's: silence is
+ * the channel's evidence (every station is the same build, and all of
+ * them answer), so it is charged to the rate controller -- unless other
+ * stations held the channel meanwhile -- and after CAPS_TRIES the peer
+ * is marked `unanswered` and the defaults apply until CAPS_RETRY_S has
+ * passed. That bound is what ends a probe loop on a dead link. */
 #define FLAG_CAPS (FLAG_NO_DATA | FLAG_LAST_FRAGMENT | FLAG_PRIO_STREAM) /* 7 */
 #define CAPS_VER 1
-/* GROW-ONLY, and the version does NOT move with it. A record is accepted
- * on CAPS_MIN_LEN so an older 10-byte record from a peer that predates a
- * field still parses (its new fields read as "unspecified"), and an
- * older peer reading OUR longer record takes the prefix it knows and
- * ignores the rest -- the same contract the status frame uses for
- * temp_q8. Bumping CAPS_VER instead would make both directions refuse
- * each other, which is exactly what a capability record must not do. */
-#define CAPS_MIN_LEN 10      /* ver flags msg_max(2) win pool fw(2) frags
-                              * max_rung+1 (0 = unspecified: older record) */
-#define CAPS_LEN 11          /* + codecs: which voice codecs we DECODE */
+/* A record shorter than CAPS_LEN is refused. A LONGER one is read as far
+ * as this build knows (fields appended later), and the identity tail
+ * below is optional by design. */
+#define CAPS_LEN 11          /* ver flags msg_max(2) win pool fw(2) frags
+                              * max_rung+1 (0 = no ceiling) codecs */
+/* + the station's callsign and locator (CALL_QTH_BYTES, packets.h), sent
+ * ONLY while it has one set: a record without it is byte-identical to
+ * the 11-byte one, and costs no air time. A beacon carries no station id,
+ * so this is what ties a callsign to the station a message came from.
+ * The tail is read only when all of it is there and it unpacks; anything
+ * else reads as "no identity declared". */
+#define CAPS_ID_LEN (CAPS_LEN + CALL_QTH_BYTES)
 #define CAP_STREAM (1 << 0)  /* can follow streamed burst windows */
 #define CAP_EXT    (1 << 1)  /* EXT_DATA frames (255-byte payloads) */
 #define CAP_LDPC   (1 << 2)
@@ -90,33 +95,30 @@
 #define CAP_BC_STATS (1 << 5) /* will ANSWER a broadcast's end-of-block
                                * marker with a stats frame (typ BCSTAT):
                                * frames ok, lost, SNR, desired rung */
-#define CAP_IL2    (1 << 6)  /* decodes header ver 3: the SPREADING
-                              * interleaver (bits.h), which survives dead
-                              * subcarriers at every frame length. A peer
-                              * that declared it gets ver-3 frames
-                              * (station_tx_fec); everyone else, every
-                              * CAPS frame and every broadcast stay on the
-                              * article's transpose (ver 1) */
+/* bit 6 is RETIRED (it was CAP_IL2, "decodes header ver 3"): every link
+ * frame is ver 3 now, built so by the PHY callbacks; do not reuse it */
 #define CAP_ACK    (1 << 7)  /* this record answers yours */
 /* Codec bitmap (record byte 10). Which codecs this station can DECODE --
  * a sender picks one the peer declares rather than transmitting into a
  * receiver that will store bytes it cannot turn into audio. 0 means the
- * peer never said (an older record), which is NOT "none": the caller
- * decides what an unspecified peer gets, and today that is the historical
- * behaviour of sending anyway. */
+ * peer's host never said (config codecs), which is NOT "none": the
+ * caller decides what an unspecified peer gets, and today that is
+ * sending anyway. */
 #define CODEC_LSCODEC_25 (1 << 0)   /* 250 bit/s, ptype BC_PT_LSCODEC_25 */
 #define CODEC_CODEC2_700 (1 << 1)
 #define CODEC_CODEC2_450 (1 << 2)
-#define CAPS_TRIES 2         /* unanswered probes before "legacy peer" */
+#define CAPS_TRIES 2         /* unanswered probes before `unanswered` */
 #define CAPS_RETRY_S 300.0   /* ...and how long that verdict holds */
 #define CAPS_STALE_S 900.0   /* a record older than this is re-asked */
 
 typedef struct {
     int valid;      /* a record has been received */
-    int legacy;     /* probes went unanswered: assume nothing */
+    int unanswered; /* CAPS_TRIES probes went unanswered: defaults */
     int flags, msg_max, win_max, pool_slots, fw_ver, max_frags;
     int max_rung;   /* fastest rung the peer accepts; -1 = unspecified */
     int codecs;     /* CODEC_* the peer decodes; 0 = it never said */
+    int has_ident;  /* the record carried a callsign and locator */
+    uint8_t ident[CALL_QTH_BYTES];
     double t;       /* when the record arrived */
 } st_caps_t;
 
@@ -249,8 +251,9 @@ typedef struct {
  * failures sit on rungs 9, 11 and 12 at every payload length from 1 to
  * 27 bytes, with both interleavers, unchanged from 25 to 40 dB SNR
  * (a distortion floor, not noise). Rung 7 decodes every content under
- * both interleavers. Rung 8 is clean only under ver 3, and CAPS records
- * are always ver 1. Cost: 0.09 s per ack against rung 11-12.
+ * both interleavers. Rung 8 is clean only under ver 3 -- which every
+ * frame now uses, so 8 is a candidate, but the cap stays at 7 until the
+ * stand measures it. Cost: 0.09 s per ack against rung 11-12.
  *
  * A data frame is NOT capped. Its failures time out at the sender,
  * whose ladder learns from them. A min() with the controller's choice,
@@ -265,21 +268,13 @@ typedef struct {
 #define ST_SOFF_NOACK   2  /* windows streamed, ~nothing came back acked */
 #define ST_SOFF_TIMEOUT 3  /* streamed windows kept timing out */
 
-/* Only ST_SOFF_NOACK is a statement about the PEER: a bitmap that acks
- * one fragment out of a window of eight is what a receiver unable to
- * follow a stream looks like, and that does not change between
- * transfers. ST_SOFF_TIMEOUT and ST_SOFF_BUILD are statements about the
- * CHANNEL and the local buffers, so they stay per-transfer -- measured:
- * a fading channel produces ST_SOFF_TIMEOUT against a peer that streams
- * perfectly well, and remembering that would disable streaming forever
- * on a capable link.
- *
- * The peer verdict is not permanent either: a deep fade can forge the
- * NOACK signature, so streaming is probed again after this many burst
- * transfers. Wrong "peer cannot stream" costs one window per retry
- * period; a peer that really cannot costs two windows per period
- * instead of two per transfer. */
-#define PEER_STREAM_RETRY 8
+/* Every verdict is PER TRANSFER. A NOACK (a bitmap acking one fragment
+ * of a window of eight) is a walk that failed after its first block --
+ * a fade can forge it as well as a receiver could -- and a TIMEOUT is
+ * the channel: measured, a fading channel produces ST_SOFF_TIMEOUT
+ * against a peer that streams perfectly well. The next transfer streams
+ * again. What a peer CANNOT do it declares (CAP_STREAM in its record:
+ * a station with `burst_stream` off), and that is never streamed to. */
 
 /* per-transfer fragment size, fixed at engage time (uniform size ->
  * random-access placement at idx*frag_size). Larger fragments ride
@@ -445,7 +440,6 @@ typedef struct {
     link_ctl_t ctl;
     int seq, last_rx_seq, last_tx_rung;
     st_caps_t peer;
-    int peer_stream_ok, peer_stream_retry;
     int caps_reply_due, caps_sent, caps_confirmed, caps_inflight;
     int caps_tries, caps_seq, caps_kick;
     double caps_next_t;
@@ -485,13 +479,14 @@ typedef struct {
      * build_burst/receive_burst. Opt-in: 0 keeps the per-frame burst
      * behaviour (and is what every window degrades to on failure). */
     int burst_stream;
-    /* peer capability, remembered across transfers (see
-     * PEER_STREAM_RETRY): 1 = believed able to follow streamed bursts */
-    int peer_stream_ok, peer_stream_retry;
     /* capability handshake (see FLAG_CAPS) */
     st_caps_t peer;        /* what the peer declared */
     int my_caps;           /* what we declare (CAP_*, set by the caller) */
     int my_codecs;         /* CODEC_* we can decode (set by the caller) */
+    /* our callsign and locator, declared in the record while set
+     * (station_set_ident; CAPS_ID_LEN) */
+    int my_ident_set;
+    uint8_t my_ident[CALL_QTH_BYTES];
     /* operator knobs, declared in the record and enforced locally:
      * my_win_max caps the streamed window we ASK a peer to follow (and
      * the one we send); my_max_rung is the fastest rung we transmit at
@@ -509,10 +504,11 @@ typedef struct {
                             * exchange moves the ladder AND fills the
                             * record) -- consumed by the next probe */
     int fw_ver;            /* advertised in the record; caller sets */
-    int caps_disabled;     /* test knob: behave like a peer that predates
-                            * the handshake (ignore CAPS, never send) */
-    int building_caps;     /* a CAPS frame is being built: ver 1 */
-    double caps_next_t;    /* not before: retry pacing, legacy re-probe */
+    int caps_disabled;     /* test knob: no handshake at all -- ignore
+                            * CAPS frames and never send one (a station
+                            * driven by hand expects its first frame to
+                            * be its own, not a probe) */
+    double caps_next_t;    /* not before: retry pacing, re-probe */
     st_btx_t btx;
     /* transfer ids the peer may still hold a PARTIAL reassembly for:
      * set when a transfer is abandoned, never reused while set, cleared
@@ -628,6 +624,16 @@ int station_select(station_t *st, int id, double t);
 int station_peer_link(const station_t *st, int id, st_link_t *out);
 /* n-th used table entry's id (for listing), 0 past the end */
 int station_peer_at(const station_t *st, int n);
+/* This station's callsign and locator, declared in its capability record
+ * (CAPS_ID_LEN) while set; call NULL clears. -1 (and unchanged) for an
+ * invalid one -- beacon_pack's rules. A change while the peer's record is
+ * held pushes ours again, like the operator knobs. */
+int station_set_ident(station_t *st, const char *call, const char *qth);
+/* The callsign and locator station `id` declared in its record (with
+ * addressing off, `id` is ignored: there is one peer). 0, or -1 when the
+ * station is unknown or declared none. */
+int station_peer_ident(const station_t *st, int id,
+                       char call[BEACON_CALL_MAX + 1], char qth[7]);
 /* station_tx_rung for peer `id` (the active one or a remembered one),
  * clamped by our ceiling and the ceiling it declared; -1 if unknown.
  * Read-only: no controller getter that mutates is called. */
@@ -701,15 +707,6 @@ void station_tx_progress(const station_t *st, int *done, int *len);
  * a stop-and-wait transfer carries none, so it reads 0 there. 0, 0 =
  * nothing being reassembled. */
 void station_rx_progress(const station_t *st, int *done, int *len);
-/* Which FEC/interleaver the frame being built right now should use, for
- * the PHY's build callbacks: ST_FEC_CC2 (header ver 3, the spreading
- * interleaver) when the peer DECLARED CAP_IL2 and the frame is not a
- * capability record, else ST_FEC_CC (ver 1). Values match tx.h TX_FEC_*.
- * A CAPS frame is always ver 1: it is what a stranger -- or a peer
- * reflashed to an older image -- has to be able to read. */
-#define ST_FEC_CC  0
-#define ST_FEC_CC2 2
-int station_tx_fec(const station_t *st);
 /* The rung the next bulk frame would go out at, as of t: the controller
  * clamped by the operator ceiling and the peer's declared one. This is
  * NOT stats.last_rung, which is a record of the last frame actually
@@ -787,7 +784,7 @@ enum {
                          * burst disengaged, legacy path carries the
                          * message. a=frag_size b=rung c=nfrags */
     ST_EV_CAPS,         /* a=0 sent b=1 sent as reply 2=received
-                         * 3=peer assumed legacy; b=flags c=msg_max
+                         * 3=no answer, defaults; b=flags c=msg_max
                          * d=win_max */
     ST_EV_GIVEUP,       /* message dropped at the retransmission limit:
                          * a=qos b=length c=tries d=bytes acked */

@@ -305,8 +305,8 @@ struct rxs_state {
     int64_t gated;            /* commits the gate refused */
     int64_t cs_abs, start_abs, cfo_word;
     int64_t cw; /* coarse tone word */
-    int sym_idx, n_hdr, n_data, mu, cap, use_ldpc;
-    int fec;           /* header ver - 1: tx.h TX_FEC_* */
+    int sym_idx, n_hdr, n_data, mu, cap;
+    int fec;           /* header ver - 1: tx.h TX_FEC_* (1 = LDPC) */
     /* streamed bursts: data_base is the first symbol of the CURRENT
      * block, so continuing a burst is a matter of stepping it on */
     int64_t data_base;
@@ -1504,7 +1504,7 @@ static int finish_frame(rxs_t *r, rxs_event_t *ev)
         }
         if (r->mu <= 2) {
             int ncod_d;
-            if (r->use_ldpc) {
+            if (r->fec == 1) {
                 ldpc_encode(ev->bits, r->pkt_bits_count, coded);
                 ncod_d = ldpc_cc_elements(r->pkt_bits_count);
             } else {
@@ -1714,14 +1714,13 @@ static int advance(rxs_t *r, rxs_event_t *ev)
                 rearm(r, r->start_abs + r->n_hdr * r->demod.symbol_len);
                 return 1;
             }
-            r->use_ldpc = r->hdr.ver == 2;
             r->fec = r->hdr.ver - 1;
             r->mu = r->hdr.mod == 2 ? 4 : (r->hdr.mod == 1 ? 2 : 1);
             r->cap = N_DATA_CARRIERS * r->mu;
             {
                 int coded_len;
                 r->pkt_bits_count = PKT_BITS_FROM_HDR(r->hdr.typ, r->hdr.len);
-                coded_len = r->use_ldpc
+                coded_len = r->fec == 1
                                     ? ldpc_cc_elements(r->pkt_bits_count)
                                     : conv_cc_elements((cc_rate_t)r->hdr.spd,
                                                        r->pkt_bits_count);
