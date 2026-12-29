@@ -69,5 +69,5 @@ Reference clean runs, for comparison rather than nostalgia:
 
 Invariants (group size a power of two, EOB as a dataless SYNC, one
 start event per stream, head loss counted from seq 0, stats bit in the
-capability record) are in CLAUDE.md; the narrative with the numbers is
-report Section 12.12.
+capability record) are in CLAUDE.md, in full in docs/invariants.md
+"Broadcast"; the narrative with the numbers is report Section 12.12.

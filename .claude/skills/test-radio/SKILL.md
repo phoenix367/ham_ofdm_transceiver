@@ -99,7 +99,7 @@ its target). AXI is full to within ~450 B -- the linker errors on
 overflow; ISR-hot or oversized objects go to DTCM via the linker
 script (`g_d64`, `g_bring` are there already).
 
-## Invariants that bite here (full list in CLAUDE.md)
+## Invariants that bite here (all of them: CLAUDE.md, in full: docs/invariants.md)
 
 - The beacon struct is APPEND-ONLY and `radio_beacon.py`'s FIELDS list
   must match it -- the inline-parser era produced one field-order slip.

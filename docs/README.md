@@ -21,6 +21,7 @@ fixed-point RTL reference.
 | [c-port-plan.md](c-port-plan.md) | Plan: pure-C port of the fixed model + DSP/MCU feasibility gates |
 | [design-notes.md](design-notes.md) | What was added beyond the article and what each addition measured: AFC, LLR calibration, HARQ/LDPC/16-QAM, the adaptive modes, link budgets, co-channel interference, and the known deviations from the article |
 | [performance.md](performance.md) | All measured results in one place |
+| [invariants.md](invariants.md) | Every rule that is easy to break, with its reason and the measurement behind it (CLAUDE.md carries the short form), and every command's options |
 | [experiments.md](experiments.md) | Validation and experiment scripts guide |
 
 ## The system at a glance

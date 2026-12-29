@@ -61,7 +61,8 @@ from what was measured.
 ## Invariants worth keeping
 
 Depth for all of these is in the report (`technical-report`, the
-"voice at 250 bit/s" section) and CLAUDE.md; the load-bearing points:
+"voice at 250 bit/s" section) and docs/invariants.md; the load-bearing
+points:
 
 **Ingest is decoupled from encode.** `/api/audio` only queues; a worker
 does resample, encode and send at its own pace. The encode used to run
